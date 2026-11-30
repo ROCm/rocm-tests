@@ -12,6 +12,8 @@ only the required target rather than compiling unrelated HIP runtime binaries:
   (HIP kernel code; requires ``--gpu-arch`` so ``-DGPU_ARCH`` can be forwarded).
 - ``_split_barrier_stress_build_dir`` — builds ``split_barrier_stress``
   (standalone cooperative-groups stress sample; requires ``--gpu-arch``).
+- ``_cgroup_memory_exhaustion_build_dir`` — builds ``cgroup_memory_exhaustion_workload``
+  (HIP submission under a saturated memory cgroup; requires ``--gpu-arch``).
 - ``_ipc_module_load_build_dir``  — builds ``ipc_alltoall_module_load``,
   ``ipc_dup_import_module_load``, and ``noop.hsaco`` (HIP IPC regression tests;
   requires ``--gpu-arch``).
@@ -35,6 +37,7 @@ Build output layout::
     output/test-binaries/hip_runtime/host_build/hip_invalid_codeobject_load_test
     output/test-binaries/hip_runtime/stream_build/multi_stream_serialization
     output/test-binaries/hip_runtime/split_barrier_stress/split_barrier_stress
+    output/test-binaries/hip_runtime/cgroup_memory_exhaustion/cgroup_memory_exhaustion_workload
     output/test-binaries/hip_runtime/ipc_module_load/ipc_alltoall_module_load
     output/test-binaries/hip_runtime/ipc_module_load/ipc_dup_import_module_load
     output/test-binaries/hip_runtime/ipc_module_load/noop.hsaco
@@ -58,6 +61,9 @@ import pytest
 logger = logging.getLogger(__name__)
 _SRC_DIR = "tests/e2e/hip_runtime/src"
 _SPLIT_BARRIER_SRC_DIR = "tests/e2e/hip_runtime/src/split_barrier_stress"
+_CGROUP_MEM_SRC_DIR = "tests/e2e/hip_runtime/src/cgroup_memory_exhaustion"
+_CGROUP_V1_MEMORY_ROOT = "/sys/fs/cgroup/memory"
+_CGROUP_MEM_MIN_AVAILABLE_KIB = 32 * 1024 * 1024
 _IPC_MODULE_LOAD_SRC_DIR = "tests/e2e/hip_runtime/src/ipc_module_load"
 _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
@@ -392,3 +398,43 @@ def mixbench_hip_binary(cmake_build_dir, _mixbench_repo: str, built_binary) -> s
         label="hip_runtime/mixbench",
     )
     return built_binary(os.path.join(build_dir, "mixbench-hip"), "mixbench-hip")
+
+
+@pytest.fixture(scope="session")
+def _cgroup_memory_exhaustion_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
+    """Build ``cgroup_memory_exhaustion_workload`` (HIP kernel code; requires ``--gpu-arch``)."""
+    require_gpu_arch_for("hip_runtime/cgroup_memory_exhaustion")
+    return cmake_build_dir(
+        src=_CGROUP_MEM_SRC_DIR,
+        subdir="hip_runtime/cgroup_memory_exhaustion",
+        gpu_arch=gpu_arch,
+        compiler_mode="optional_cxx_hip",
+        label="hip_runtime/cgroup_memory_exhaustion",
+        sync_dirs=[_CGROUP_MEM_SRC_DIR],
+        artifact="cgroup_memory_exhaustion_workload",
+        target="cgroup_memory_exhaustion_workload",
+    )
+
+
+@pytest.fixture(scope="session")
+def cgroup_memory_exhaustion_binary(_cgroup_memory_exhaustion_build_dir: str, built_binary) -> str:
+    """Compiled ``cgroup_memory_exhaustion_workload`` binary path."""
+    return built_binary(
+        os.path.join(_cgroup_memory_exhaustion_build_dir, "cgroup_memory_exhaustion_workload"),
+        "cgroup_memory_exhaustion_workload",
+    )
+
+
+@pytest.fixture
+def memory_cgroup_v1_host(target_executor) -> None:
+    """Skip unless the node offers passwordless sudo, a cgroup v1 memory controller and enough free RAM."""
+    sudo = target_executor.run("sudo -n true", timeout=30.0)
+    if not sudo.ok:
+        pytest.skip("passwordless sudo is not available on this node")
+    controller = target_executor.run(f"test -r {_CGROUP_V1_MEMORY_ROOT}/memory.limit_in_bytes", timeout=30.0)
+    if not controller.ok:
+        pytest.skip(f"cgroup v1 memory controller not mounted at {_CGROUP_V1_MEMORY_ROOT}")
+    meminfo = target_executor.run("awk '/^MemAvailable:/ {print $2}' /proc/meminfo", timeout=30.0)
+    available_kib = int(meminfo.stdout.strip() or 0) if meminfo.ok else 0
+    if available_kib < _CGROUP_MEM_MIN_AVAILABLE_KIB:
+        pytest.skip(f"needs >= 32 GiB available host RAM (MemAvailable={available_kib} KiB)")
