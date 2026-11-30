@@ -11,9 +11,9 @@ fill, the harness exits `ERROR`. The scored session then issues one more submit
 
 ## Prerequisites
 
-- Linux host with the cgroup v1 memory controller under `/sys/fs/cgroup/memory`.
-- `sudo` rights to create and write the cgroup.
-- About 32 GiB of free host RAM so the fill can reach the cap without killing system processes.
+- Linux host with the cgroup v1 memory controller under `/sys/fs/cgroup/memory` and sudo rights to create and write the
+  cgroup.
+- About 32 GiB of free host RAM headroom so the cgroup fill can reach the cap without killing system processes.
 - ROCm with `amdclang++`, HIP, `cmake`, `timeout` and `runuser`.
 - An AMD GPU visible to ROCm. `run.sh` detects the arch via `rocm_agent_enumerator`, `amdgpu-arch` or `rocminfo`.
 

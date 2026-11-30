@@ -8,9 +8,14 @@ Validates:
        10 seconds. Any HIP status counts, including ``hipErrorLaunchTimeOut``.
     2. The workload reports no hang and no harness error.
 
-Prerequisites: passwordless sudo, cgroup v1 memory controller, >= 32 GiB free
-host RAM. Without them the test skips. Markers are injected by the
-``tests/e2e/hip_runtime`` category profile; only ``runtime.*`` is explicit.
+Prerequisites:
+    - Linux host with the cgroup v1 memory controller under ``/sys/fs/cgroup/memory``
+      and sudo rights to create and write the cgroup.
+    - About 32 GiB of free host RAM headroom so the cgroup fill can reach the cap
+      without killing system processes.
+
+Without them the test skips. Markers are injected by the ``tests/e2e/hip_runtime``
+category profile; only ``runtime.*`` is explicit.
 """
 
 from __future__ import annotations

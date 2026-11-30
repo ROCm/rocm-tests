@@ -434,6 +434,14 @@ def memory_cgroup_v1_host(target_executor) -> None:
     controller = target_executor.run(f"test -r {_CGROUP_V1_MEMORY_ROOT}/memory.limit_in_bytes", timeout=30.0)
     if not controller.ok:
         pytest.skip(f"cgroup v1 memory controller not mounted at {_CGROUP_V1_MEMORY_ROOT}")
+    # The fill can only reach the 32 GiB cap if sudo can create a child cgroup here and no parent limit is tighter.
+    writable = target_executor.run(f"sudo -n test -w {_CGROUP_V1_MEMORY_ROOT}/memory.limit_in_bytes", timeout=30.0)
+    if not writable.ok:
+        pytest.skip(f"cgroup v1 memory hierarchy at {_CGROUP_V1_MEMORY_ROOT} is not writable (read-only mount?)")
+    parent = target_executor.run(f"cat {_CGROUP_V1_MEMORY_ROOT}/memory.limit_in_bytes", timeout=30.0)
+    parent_limit = int(parent.stdout.strip() or 0) if parent.ok and parent.stdout.strip().isdigit() else 0
+    if 0 < parent_limit < _CGROUP_MEM_MIN_AVAILABLE_KIB * 1024:
+        pytest.skip(f"parent memory cgroup limit {parent_limit} B is below the 32 GiB cap; the fill cannot reach it")
     meminfo = target_executor.run("awk '/^MemAvailable:/ {print $2}' /proc/meminfo", timeout=30.0)
     available_kib = int(meminfo.stdout.strip() or 0) if meminfo.ok else 0
     if available_kib < _CGROUP_MEM_MIN_AVAILABLE_KIB:
