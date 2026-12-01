@@ -14,12 +14,14 @@ import argparse
 import asyncio
 import contextlib
 from dataclasses import dataclass, field
+import fcntl
 import json
 import os
 import pathlib
 import random
 import re
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -40,10 +42,14 @@ ERROR_LINE_PATTERN = re.compile(r"Traceback|Error|Exception|Failed|FATAL")
 
 PRODUCER = "kv_producer"
 CONSUMER = "kv_consumer"
-PREFILL_PORT_BASE = 8010
-DECODE_PORT_BASE = 8020
-BOOTSTRAP_PORT_BASE = 8998
 LOCALHOST = "127.0.0.1"
+
+# Below the Linux ephemeral range (32768+) so outgoing connections cannot take a port reserved here.
+PORT_RANGE = (20000, 29999)
+PORT_ATTEMPTS = 256
+PORT_CLAIM_DIR = pathlib.Path(tempfile.gettempdir()) / "vllm_mooncake_ports"
+PORT_CLAIM_DIR_MODE = 0o1777
+PORT_CLAIM_FILE_MODE = 0o666
 
 FAKE_OOM_MARGIN = GIB
 PRESSURE_CHUNK = GIB
@@ -143,16 +149,79 @@ class VramMonitor(threading.Thread):
         self.join()
 
 
-def plan_topology(gpu_count: int, tp: int, log_dir: pathlib.Path) -> tuple[list[Server], list[Server]]:
+class PortAllocator:
+    """Reserves free ports, holding a per-port file lock so concurrent runs never pick the same one.
+
+    vLLM binds its port only after the model has loaded, so a bind probe alone would let a second run choose
+    the same port in the meantime; the lock stays held until ``release``.
+    """
+
+    def __init__(self):
+        PORT_CLAIM_DIR.mkdir(exist_ok=True)
+        with contextlib.suppress(PermissionError):
+            PORT_CLAIM_DIR.chmod(PORT_CLAIM_DIR_MODE)
+        self._rng = random.Random()
+        self._claims: dict[int, int] = {}
+
+    @staticmethod
+    def _bindable(port: int) -> bool:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind(("", port))
+            except OSError:
+                return False
+        return True
+
+    def _claim(self, port: int) -> bool:
+        try:
+            fd = os.open(PORT_CLAIM_DIR / str(port), os.O_CREAT | os.O_RDWR, PORT_CLAIM_FILE_MODE)
+        except OSError:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return False
+        self._claims[port] = fd
+        return True
+
+    def _claim_all(self, ports: range) -> bool:
+        for port in ports:
+            if not self._claim(port):
+                for taken in range(ports.start, port):
+                    os.close(self._claims.pop(taken))
+                return False
+        return True
+
+    def allocate(self, count: int = 1) -> int:
+        """Return the first of ``count`` consecutive ports that are free and claimed by this run."""
+        low, high = PORT_RANGE
+        for _ in range(PORT_ATTEMPTS):
+            first = self._rng.randint(low, high - count + 1)
+            ports = range(first, first + count)
+            if all(self._bindable(p) for p in ports) and self._claim_all(ports):
+                return first
+        raise RuntimeError(f"no {count} consecutive free ports in {low}-{high} after {PORT_ATTEMPTS} attempts")
+
+    def release(self) -> None:
+        for fd in self._claims.values():
+            os.close(fd)
+        self._claims.clear()
+
+
+def plan_topology(
+    gpu_count: int, tp: int, log_dir: pathlib.Path, ports: PortAllocator
+) -> tuple[list[Server], list[Server]]:
     """Split GPUs evenly into prefill and decode instances of ``tp`` GPUs each."""
     per_role = gpu_count // (2 * tp)
     if per_role < 1:
         raise SystemExit(f"{gpu_count} GPUs cannot host prefill and decode instances at tensor-parallel {tp}")
+    # MooncakeConnector opens one bootstrap port per tensor-parallel rank, counting up from the base port.
     prefills = [
         Server(
             PRODUCER,
-            PREFILL_PORT_BASE + i,
-            BOOTSTRAP_PORT_BASE + i,
+            ports.allocate(),
+            ports.allocate(tp),
             list(range(i * tp, (i + 1) * tp)),
             log_dir / f"prefill{i}.log",
         )
@@ -162,7 +231,7 @@ def plan_topology(gpu_count: int, tp: int, log_dir: pathlib.Path) -> tuple[list[
     decodes = [
         Server(
             CONSUMER,
-            DECODE_PORT_BASE + i,
+            ports.allocate(),
             0,
             list(range(first_decode_gpu + i * tp, first_decode_gpu + (i + 1) * tp)),
             log_dir / f"decode{i}.log",
@@ -385,7 +454,8 @@ def main() -> int:
     gpu_count = torch.cuda.device_count()
     log_dir = args.log_dir or pathlib.Path(tempfile.mkdtemp(prefix="vllm_mooncake_"))
     log_dir.mkdir(parents=True, exist_ok=True)
-    prefills, decodes = plan_topology(gpu_count, args.tp, log_dir)
+    ports = PortAllocator()
+    prefills, decodes = plan_topology(gpu_count, args.tp, log_dir, ports)
     servers = prefills + decodes
 
     monitor = VramMonitor([pci_address(g) for g in range(gpu_count)])
@@ -443,6 +513,7 @@ def main() -> int:
                 torch.cuda.empty_cache()
         for server in servers:
             terminate(server)
+        ports.release()
 
     leak = wait_for_baseline(monitor, baseline, args.drift_limit)
     summary = {
