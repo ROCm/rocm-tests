@@ -174,7 +174,7 @@ class PortAllocator:
 
     def _claim(self, port: int) -> bool:
         try:
-            fd = os.open(PORT_CLAIM_DIR / str(port), os.O_CREAT | os.O_RDWR, PORT_CLAIM_FILE_MODE)
+            fd = os.open(PORT_CLAIM_DIR / str(port), os.O_CREAT | os.O_RDWR, 0o600)
         except OSError:
             return False
         try:
