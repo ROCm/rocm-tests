@@ -50,9 +50,23 @@ DTYPE_FLAG = "--roofline-data-type"
 # ---------------------------------------------------------------------------
 
 
-def _run(target_executor, cmd: str, *, timeout: int) -> str:
+def _env_prefix(rock_dir: str) -> str:
+    """Return shell environment setup prefix for rocprof-compute to find tools."""
+    if not rock_dir:
+        return ""
+    rock = rock_dir.rstrip("/")
+    return (
+        f"export ROCM_PATH={shlex.quote(rock)}; "
+        f"export PATH={shlex.quote(rock)}/bin:{shlex.quote(rock)}/llvm/bin:$PATH; "
+        f"export LD_LIBRARY_PATH={shlex.quote(rock)}/lib:$LD_LIBRARY_PATH; "
+    )
+
+
+def _run(target_executor, cmd: str, *, timeout: int, rock_dir: str = "") -> str:
     """Run *cmd* via target_executor; fail the test on non-zero exit."""
-    result = target_executor.run(cmd, timeout=timeout)
+    env_pfx = _env_prefix(rock_dir)
+    full_cmd = f"{env_pfx}{cmd}" if env_pfx else cmd
+    result = target_executor.run(full_cmd, timeout=timeout)
     if not result.ok:
         tail = (result.stdout + "\n" + result.stderr)[-4000:]
         pytest.fail(f"command failed (exit={result.exit_code}): {cmd}\n{tail}")
@@ -75,8 +89,9 @@ def _list_remote(target_executor, pattern: str) -> list[str]:
 
 def _gpu_label(target_executor, rock_dir: str) -> str:
     """Return a human-readable GPU name from rocminfo."""
+    env_pfx = _env_prefix(rock_dir)
     rocminfo = f"{rock_dir.rstrip('/')}/bin/rocminfo"
-    result = target_executor.run(rocminfo, timeout=60)
+    result = target_executor.run(f"{env_pfx}{rocminfo}", timeout=60)
     text = (result.stdout or "") + (result.stderr or "")
     gpu_blocks = [b for b in re.split(r"(?=Agent \d+)", text) if re.search(r"Device Type:\s+GPU", b)]
     if not gpu_blocks:
@@ -92,17 +107,24 @@ def _gpu_label(target_executor, rock_dir: str) -> str:
     return " ".join(parts) or "unknown GPU"
 
 
-def _supports_datatype_flag(target_executor, rocprof: str, workdir: str) -> bool:
-    result = target_executor.run(f"{shlex.quote(rocprof)} analyze --help", timeout=60)
+def _supports_datatype_flag(target_executor, rocprof: str, workdir: str, rock_dir: str) -> bool:
+    env_pfx = _env_prefix(rock_dir)
+    result = target_executor.run(
+        f"{env_pfx}{shlex.quote(rocprof)} analyze --help", timeout=60
+    )
     return DTYPE_FLAG in ((result.stdout or "") + (result.stderr or ""))
 
 
-def _profile(target_executor, rocprof: str, workdir: str, name: str, binary: str) -> str:
+def _profile(target_executor, rocprof: str, workdir: str, name: str, binary: str, rock_dir: str) -> str:
     """Run rocprof-compute profile; return the workload directory containing roofline.csv."""
+    # Resolve binary to absolute path before cd'ing to workdir.
+    abs_binary_cmd = f"abs_binary=$(readlink -f {shlex.quote(binary)})"
+    # Change to workdir so rocprof-compute writes output to workdir/workloads/<name>/<asic>/.
     _run(
         target_executor,
-        f"{shlex.quote(rocprof)} profile --name {shlex.quote(name)} -- {shlex.quote(binary)}",
+        f"{abs_binary_cmd} && cd {shlex.quote(workdir)} && {shlex.quote(rocprof)} profile --name {shlex.quote(name)} -- $abs_binary",
         timeout=PROFILE_TIMEOUT_S,
+        rock_dir=rock_dir,
     )
     # Find the single asic-named sub-directory that holds roofline.csv.
     csvs = _list_remote(target_executor, f"{shlex.quote(workdir)}/workloads/{shlex.quote(name)}/*/roofline.csv")
@@ -121,12 +143,14 @@ def _analyze(
     workload_dir: str,
     datatype: str | None,
     dest: str,
+    rock_dir: str,
 ) -> str:
     """Analyze a workload; copy its empirRoof HTML to *dest* and return *dest*."""
     cmd = f"{shlex.quote(rocprof)} analyze --path {shlex.quote(workload_dir)}"
     if datatype is not None:
         cmd += f" {DTYPE_FLAG} {shlex.quote(datatype)}"
-    _run(target_executor, cmd, timeout=ANALYZE_TIMEOUT_S)
+    # Change to workload_dir so rocprof-compute finds its output there.
+    _run(target_executor, f"cd {shlex.quote(workload_dir)} && {cmd}", timeout=ANALYZE_TIMEOUT_S, rock_dir=rock_dir)
 
     html_paths = _list_remote(target_executor, f"{shlex.quote(workload_dir)}/empirRoof_gpu-*.html")
     try:
@@ -134,7 +158,7 @@ def _analyze(
     except FrameCheckError as exc:
         pytest.fail(str(exc))
 
-    _run(target_executor, f"cp {shlex.quote(chosen)} {shlex.quote(dest)}", timeout=30)
+    _run(target_executor, f"cp {shlex.quote(chosen)} {shlex.quote(dest)}", timeout=30, rock_dir=rock_dir)
     return dest
 
 
@@ -166,18 +190,19 @@ def test_rocprof_compute_roofline_html_stable_frame(
     logger.info("running roofline stable-frame check on %s", gpu)
 
     # Allocate a temporary working directory on the target node.
-    workdir = _run(target_executor, "mktemp -d", timeout=30).strip()
+    workdir = _run(target_executor, "mktemp -d", timeout=30, rock_dir=rock_dir).strip()
     try:
         _run(
             target_executor,
             f"mkdir -p {shlex.quote(workdir)}/workloads",
             timeout=30,
+            rock_dir=rock_dir,
         )
 
         # Profile two workloads in the same working directory so rocprof-compute
         # writes both under workdir/workloads/<name>/<asic>/.
-        roof_a = _profile(target_executor, rocprof, workdir, "roofA", mem_stream_binary)
-        roof_b = _profile(target_executor, rocprof, workdir, "roofB", fma_chain_binary)
+        roof_a = _profile(target_executor, rocprof, workdir, "roofA", mem_stream_binary, rock_dir)
+        roof_b = _profile(target_executor, rocprof, workdir, "roofB", fma_chain_binary, rock_dir)
 
         # Copy roofA's roofline.csv onto roofB so both reports share the same
         # machine metadata — this is the key operation the test validates.
@@ -186,31 +211,32 @@ def test_rocprof_compute_roofline_html_stable_frame(
             target_executor,
             f"cp {shlex.quote(shared_csv_path)} {shlex.quote(roof_b)}/roofline.csv",
             timeout=30,
+            rock_dir=rock_dir,
         )
         shared_csv = _read_remote(target_executor, shared_csv_path)
 
         html_dir = f"{workdir}/html"
-        _run(target_executor, f"mkdir -p {shlex.quote(html_dir)}", timeout=30)
+        _run(target_executor, f"mkdir -p {shlex.quote(html_dir)}", timeout=30, rock_dir=rock_dir)
 
-        if _supports_datatype_flag(target_executor, rocprof, workdir):
+        if _supports_datatype_flag(target_executor, rocprof, workdir, rock_dir):
             reports = {
                 "roofA_fp32": _analyze(
-                    target_executor, rocprof, roof_a, "FP32", f"{html_dir}/roofA_fp32.html"
+                    target_executor, rocprof, roof_a, "FP32", f"{html_dir}/roofA_fp32.html", rock_dir
                 ),
                 "roofA_fp64": _analyze(
-                    target_executor, rocprof, roof_a, "FP64", f"{html_dir}/roofA_fp64.html"
+                    target_executor, rocprof, roof_a, "FP64", f"{html_dir}/roofA_fp64.html", rock_dir
                 ),
                 "roofB_fp32": _analyze(
-                    target_executor, rocprof, roof_b, "FP32", f"{html_dir}/roofB_fp32.html"
+                    target_executor, rocprof, roof_b, "FP32", f"{html_dir}/roofB_fp32.html", rock_dir
                 ),
             }
         else:
             reports = {
                 "roofA": _analyze(
-                    target_executor, rocprof, roof_a, None, f"{html_dir}/roofA.html"
+                    target_executor, rocprof, roof_a, None, f"{html_dir}/roofA.html", rock_dir
                 ),
                 "roofB": _analyze(
-                    target_executor, rocprof, roof_b, None, f"{html_dir}/roofB.html"
+                    target_executor, rocprof, roof_b, None, f"{html_dir}/roofB.html", rock_dir
                 ),
             }
 
