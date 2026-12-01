@@ -17,8 +17,8 @@ Regression for CLR hardware queue heuristic defects.
 Binary compiled via CMake from:
     tests/e2e/hwq_heuristic/src/hwq_compute_copy_overlap_test.cpp
 
-Args: --compute-streams=4 --copy-streams=4 --elems=1048576 --iters=64
-      --rounds=4 --check-overlap
+Args: --compute-streams=4 --copy-streams=4 --check-overlap, at the binary's
+default sizes, as in the legacy QA cell (rocr-hwq-compute-copy-overlap-test).
 Parametrized over DEBUG_HIP_DYNAMIC_QUEUES modes 0, 1, 2.
 
 runtime.fast is declared explicitly.
@@ -28,7 +28,6 @@ import pytest
 
 
 @pytest.mark.runtime.fast
-@pytest.mark.retry(count=1)
 @pytest.mark.parametrize("dq_mode", [0, 1, 2])
 def test_hwq_compute_copy_overlap(
     target_executor,
@@ -46,8 +45,7 @@ def test_hwq_compute_copy_overlap(
         f"env LD_LIBRARY_PATH={ld}"
         f" DEBUG_HIP_DYNAMIC_QUEUES={dq_mode}"
         f" {hwq_compute_copy_overlap_binary}"
-        f" --compute-streams=4 --copy-streams=4"
-        f" --elems=1048576 --iters=64 --rounds=4 --check-overlap"
+        f" --compute-streams=4 --copy-streams=4 --check-overlap"
     )
     assert result.ok, (
         f"hwq_compute_copy_overlap dq_mode={dq_mode} failed"
