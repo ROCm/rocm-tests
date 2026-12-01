@@ -57,7 +57,8 @@ _PROFILES: dict[str, dict[str, WorkloadProfile]] = {
         "full": WorkloadProfile("--size 4096 --nrhs 1024 --batch 64 --streams 8 --m 256", 3600.0),
     },
     "async_mixed_precision_workflow": {
-        "smoke": WorkloadProfile("--size 2048 --matrices 32 --streams 8", 900.0),
+        # No arguments: the binary sizes itself from free VRAM, as the legacy QA cell runs it.
+        "smoke": WorkloadProfile("", 900.0),
         "full": WorkloadProfile("--size 8192 --matrices 128 --streams 8", 3600.0),
     },
     "sparse_csrrf_analysis_reuse": {
