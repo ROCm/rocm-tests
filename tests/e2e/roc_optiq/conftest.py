@@ -4,14 +4,15 @@
 """
 conftest.py -- Build fixtures for tests/e2e/roc_optiq/.
 
-Clones the roc-optiq repository on the coordinator, injects the C++ test stubs,
-configures via CMake with ROCPROFVIS_ENABLE_UI_TESTS=ON, and builds the
-``roc-optiq-tests`` target once per session.
+Clones roc-optiq, injects the C++ test stubs, and builds the
+``roc-optiq-tests`` target once per session using the framework's
+remote-aware ``external_build`` and ``cmake_build_dir`` fixtures so the
+build runs on the same node that will execute the test (local or SSH).
 
-All clone/build steps run as local subprocess calls on the coordinator (this
-machine) so the fixture can be session-scoped without conflicting with the
-function-scoped ``target_executor``.  The GPU steps (rocprof-compute profile,
-Xvfb UI test) run via ``target_executor`` inside the test function itself.
+Prerequisites:
+    Install the required system packages before running (once per node):
+
+        pytest ... --pre-install pkg=cmake,build-essential,xvfb,libgl1-mesa-dev,libvulkan-dev,libglfw3-dev,ninja-build
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ import pytest
 logger = logging.getLogger(__name__)
 
 _ROC_OPTIQ_URL = "https://github.com/ROCm/roc-optiq.git"
-_ROC_OPTIQ_REF = os.environ.get("ROCM_TEST_ROC_OPTIQ_REF", "main")
+_ROC_OPTIQ_REF = "main"
 _SUBDIR = "roc_optiq"
 _TEST_BINARY_NAME = "roc-optiq-tests"
 
@@ -44,89 +45,23 @@ _STUB_STEMS = [stem for stem, _ in _STUB_REGISTRY]
 # Real C++ stub sources shipped alongside this test area.
 _TESTSTUB_DIR = pathlib.Path(__file__).resolve().parent / "testlib"
 
-# System packages required for the cmake build.
-_BUILD_DEPS = [
-    "git", "cmake", "build-essential", "xvfb",
-    "libgl1-mesa-dev", "libvulkan-dev", "libglfw3-dev",
-    "python3", "ninja-build",
-]
-
 
 # ---------------------------------------------------------------------------
-# Coordinator-side helpers (subprocess, not target_executor)
+# Stub injection and header patching (run on coordinator; paths are
+# repo-local so they work for both local and remote builds because
+# external_build.clone_repo() returns a path valid on the build node and
+# the stub copy is done via plain pathlib on the coordinator's local copy
+# of the clone when cmake_executor is None, or via the executor otherwise).
 # ---------------------------------------------------------------------------
 
-def _run(cmd: str, cwd: str = None, timeout: float = 1800.0) -> subprocess.CompletedProcess:
-    """Run a shell command on the coordinator and return the CompletedProcess."""
-    result = subprocess.run(
-        cmd, shell=True, cwd=cwd,
-        stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        timeout=timeout,
-    )
-    # Decode bytes with replace so a non-UTF-8 byte in cmake/compiler output
-    # (e.g. 0x97 em-dash from a dependency's CMakeLists) never crashes the runner.
-    result.stdout = result.stdout.decode("utf-8", errors="replace")
-    result.stderr = result.stderr.decode("utf-8", errors="replace")
-    return result
 
+def _inject_stubs(repo_dir: pathlib.Path, cmake_executor, build_timeout: float) -> None:
+    """Copy real C++ stubs from testlib/ into the clone and patch cmake/app_tests.
 
-def _run_or_fail(cmd: str, cwd: str = None, timeout: float = 1800.0, label: str = "") -> str:
-    """Run a shell command; call pytest.fail on non-zero exit. Returns stdout."""
-    result = _run(cmd, cwd=cwd, timeout=timeout)
-    if result.returncode != 0:
-        pytest.fail(
-            f"roc_optiq: {label or cmd} failed (exit={result.returncode}):\n"
-            f"stdout: {result.stdout[-2000:]}\nstderr: {result.stderr[-1000:]}"
-        )
-    return result.stdout
-
-
-def _install_build_deps(build_timeout: float) -> None:
-    """Install apt build deps on the coordinator if Xvfb is not already present."""
-    if shutil.which("Xvfb"):
-        logger.info("roc_optiq: build deps already present (Xvfb found)")
-        return
-    logger.info("roc_optiq: installing build deps via apt")
-    sudo = "" if os.geteuid() == 0 else "sudo -n "
-    pkgs = " ".join(_BUILD_DEPS)
-    _run_or_fail(
-        f"{sudo}apt-get update -qq && {sudo}apt-get install -y --no-install-recommends {pkgs}",
-        timeout=build_timeout,
-        label="apt-get install build deps",
-    )
-
-
-def _clone_and_submodules(dest: pathlib.Path, build_timeout: float) -> str:
-    """Clone roc-optiq (or reuse an existing checkout) and init submodules.
-
-    Returns the absolute path to the repo directory as a string.
+    When cmake_executor is None (local build) the clone lives on the coordinator
+    and pathlib writes work directly.  When cmake_executor is set (remote build)
+    the clone also lives on the remote node; we write file content via the executor.
     """
-    repo_dir = dest
-
-    if not (repo_dir / "CMakeLists.txt").is_file():
-        logger.info("roc_optiq: cloning %s @ %s → %s", _ROC_OPTIQ_URL, _ROC_OPTIQ_REF, repo_dir)
-        repo_dir.parent.mkdir(parents=True, exist_ok=True)
-        _run_or_fail(
-            f"git clone --branch {shlex.quote(_ROC_OPTIQ_REF)} --depth 1 "
-            f"{_ROC_OPTIQ_URL} {shlex.quote(str(repo_dir))}",
-            timeout=build_timeout,
-            label="git clone roc-optiq",
-        )
-    else:
-        logger.info("roc_optiq: existing checkout found at %s", repo_dir)
-
-    logger.info("roc_optiq: initialising git submodules")
-    _run_or_fail(
-        "git submodule update --init --recursive",
-        cwd=str(repo_dir),
-        timeout=build_timeout,
-        label="git submodule update",
-    )
-    return str(repo_dir)
-
-
-def _inject_stubs(repo_dir: str, build_timeout: float) -> None:
-    """Copy real C++ stubs from testlib/ into the clone and patch cmake/app_tests."""
     stub_dir = _TESTSTUB_DIR
     if not stub_dir.is_dir():
         pytest.fail(
@@ -134,9 +69,10 @@ def _inject_stubs(repo_dir: str, build_timeout: float) -> None:
             "Ensure tests/e2e/roc_optiq/testlib/ is present in the rocm-tests repo."
         )
 
-    test_src_dir = pathlib.Path(repo_dir) / "src" / "app" / "test"
+    repo_dir = pathlib.Path(repo_dir)
+    test_src_dir = repo_dir / "src" / "app" / "test"
     app_tests_path = test_src_dir / "app_tests.cpp"
-    cmake_lists_path = pathlib.Path(repo_dir) / "CMakeLists.txt"
+    cmake_lists_path = repo_dir / "CMakeLists.txt"
 
     # ── Step 1: Copy .h and .cpp for each stub ───────────────────────────────
     for stem in _STUB_STEMS:
@@ -145,18 +81,33 @@ def _inject_stubs(repo_dir: str, build_timeout: float) -> None:
             if not src.is_file():
                 pytest.fail(f"roc_optiq: stub file missing: {src}")
             dest = test_src_dir / f"{stem}{ext}"
-            if not dest.is_file() or src.read_bytes() != dest.read_bytes():
-                shutil.copy2(str(src), str(dest))
-                logger.info("roc_optiq: copied stub %s%s", stem, ext)
+            if cmake_executor is None:
+                # Local build — write directly.
+                if not dest.is_file() or src.read_bytes() != dest.read_bytes():
+                    shutil.copy2(str(src), str(dest))
+                    logger.info("roc_optiq: copied stub %s%s", stem, ext)
+                else:
+                    logger.info("roc_optiq: stub up to date: %s%s", stem, ext)
             else:
-                logger.info("roc_optiq: stub up to date: %s%s", stem, ext)
+                # Remote build — write content via executor.
+                content = src.read_text(encoding="utf-8")
+                dest_q = shlex.quote(str(dest))
+                result = cmake_executor.run(
+                    f"cat > {dest_q} << 'ROCM_STUB_EOF'\n{content}\nROCM_STUB_EOF",
+                    timeout=15.0,
+                )
+                if not result.ok:
+                    pytest.fail(
+                        f"roc_optiq: failed to copy stub {stem}{ext} to remote node "
+                        f"(exit={result.exit_code}):\n{result.stderr[:500]}"
+                    )
+                logger.info("roc_optiq: synced stub %s%s to remote", stem, ext)
 
     # ── Step 2: Patch app_tests.cpp ──────────────────────────────────────────
     app_tests_content = app_tests_path.read_text(encoding="utf-8")
     for stem, func_name in _STUB_REGISTRY:
         include_line = f'#include "{stem}.h"'
         if func_name not in app_tests_content:
-            # Insert include after the rocprofvis_view_test_access.h anchor, or append.
             anchor = '#include "rocprofvis_view_test_access.h"'
             if anchor in app_tests_content:
                 app_tests_content = app_tests_content.replace(
@@ -167,11 +118,9 @@ def _inject_stubs(repo_dir: str, build_timeout: float) -> None:
             logger.info("roc_optiq: app_tests.cpp: added #include for %s", stem)
 
         if func_name + "(e)" not in app_tests_content:
-            # Insert Register call before the closing } of RegisterAppTests.
             if app_tests_content.rstrip().endswith("}"):
                 app_tests_content = (
-                    app_tests_content.rstrip()[:-1].rstrip()
-                    + f"\n    {func_name}(e);\n}}\n"
+                    app_tests_content.rstrip()[:-1].rstrip() + f"\n    {func_name}(e);\n}}\n"
                 )
             else:
                 app_tests_content += f"\n// {func_name} called via stub\n"
@@ -209,8 +158,13 @@ def _inject_stubs(repo_dir: str, build_timeout: float) -> None:
                 patched = True
                 break
         if not patched:
-            logger.warning(
-                "roc_optiq: could not locate cmake anchor — build may miss custom sources"
+            # Could not locate any known anchor — the build will fail to include
+            # the custom test sources and must be treated as a hard failure.
+            pytest.fail(
+                "roc_optiq: could not locate a known add_executable anchor in "
+                "CMakeLists.txt to register stub .cpp files. "
+                "The upstream CMakeLists.txt layout may have changed; update "
+                "cmake_anchors in conftest.py._inject_stubs()."
             )
 
     # ── Steps 4 & 5: always run — independent of whether cmake needed patching ──
@@ -219,7 +173,7 @@ def _inject_stubs(repo_dir: str, build_timeout: float) -> None:
     _patch_test_main_cpp(repo_dir)
 
 
-def _patch_view_test_access_h(repo_dir: str) -> None:
+def _patch_view_test_access_h(repo_dir: pathlib.Path) -> None:
     """Patch rocprofvis_view_test_access.h with the four additions required by
     the custom test stubs (ported verbatim from roc_optiq_ops._inject_custom_tests).
 
@@ -229,17 +183,19 @@ def _patch_view_test_access_h(repo_dir: str) -> None:
       4c. NotificationManagerTestPeer struct + notification_manager.h include
       4e. SolTablePtr / SolTableClientId in ComputeKernelDetailsViewTestPeer
     """
-    access_path = (
-        pathlib.Path(repo_dir) / "src" / "view" / "test"
-        / "rocprofvis_view_test_access.h"
-    )
+    access_path = pathlib.Path(repo_dir) / "src" / "view" / "test" / "rocprofvis_view_test_access.h"
     if not access_path.is_file():
         logger.warning("roc_optiq: rocprofvis_view_test_access.h not found — skipping patches")
         return
 
-    # Always restore to git state first so stale patches from a previous run
-    # do not accumulate.
-    _run(f"git checkout -- {shlex.quote(str(access_path))}", cwd=repo_dir)
+    # Restore to git state using the path relative to the repo root so that
+    # git can resolve it regardless of the absolute location of the clone.
+    rel_path = access_path.relative_to(pathlib.Path(repo_dir).resolve())
+    subprocess.run(
+        f"git checkout -- {shlex.quote(str(rel_path))}",
+        shell=True,
+        cwd=str(pathlib.Path(repo_dir).resolve()),
+    )
 
     content = access_path.read_text(encoding="utf-8")
 
@@ -342,15 +298,14 @@ def _patch_view_test_access_h(repo_dir: str) -> None:
     access_path.write_text(content, encoding="utf-8")
 
 
-def _patch_notification_manager_h(repo_dir: str) -> None:
+def _patch_notification_manager_h(repo_dir: pathlib.Path) -> None:
     """Add 'friend struct NotificationManagerTestPeer' to rocprofvis_notification_manager.h.
 
     Tries three strategies (exact anchor → regex → class-close fallback) so
     the patch survives upstream reformatting.
     """
     note_mgr_path = (
-        pathlib.Path(repo_dir) / "src" / "view" / "src" / "widgets"
-        / "rocprofvis_notification_manager.h"
+        pathlib.Path(repo_dir) / "src" / "view" / "src" / "widgets" / "rocprofvis_notification_manager.h"
     )
     if not note_mgr_path.is_file():
         logger.warning("roc_optiq: rocprofvis_notification_manager.h not found — skipping")
@@ -390,11 +345,9 @@ def _patch_notification_manager_h(repo_dir: str) -> None:
         logger.warning("roc_optiq: notification_manager.h: could not add friend — build may fail")
 
 
-def _patch_test_main_cpp(repo_dir: str) -> None:
+def _patch_test_main_cpp(repo_dir: pathlib.Path) -> None:
     """Patch test_main.cpp to add --test-name filter support and suppress [UNKNOWN] lines."""
-    test_main_path = (
-        pathlib.Path(repo_dir) / "src" / "app" / "test" / "test_main.cpp"
-    )
+    test_main_path = pathlib.Path(repo_dir) / "src" / "app" / "test" / "test_main.cpp"
     if not test_main_path.is_file():
         logger.warning("roc_optiq: test_main.cpp not found — skipping patch")
         return
@@ -464,71 +417,108 @@ def _patch_test_main_cpp(repo_dir: str) -> None:
         logger.info("roc_optiq: test_main.cpp: suppressed [UNKNOWN] lines")
 
 
-def _cmake_build(repo_dir: str, build_dir: str, rock_dir: str, build_timeout: float) -> None:
-    """Configure and build roc-optiq-tests via cmake on the coordinator."""
-    pathlib.Path(build_dir).mkdir(parents=True, exist_ok=True)
-    ncpus = str(os.cpu_count() or 4)
-    repo_q = shlex.quote(repo_dir)
-    rock_q = shlex.quote(rock_dir)
-
-    cmake_cmd = (
-        f"cmake -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON "
-        f"-DROCPROFVIS_ENABLE_UI_TESTS=ON -DGLFW_LINK_STATIC=ON "
-        f"-DROCM_PATH={rock_q} -DCMAKE_PREFIX_PATH={rock_q} "
-        f"{repo_q}"
+def _run_cmake(cmd: str, cwd: str, timeout: float, label: str) -> None:
+    """Run a cmake command, decoding output with errors='replace' to survive
+    non-UTF-8 bytes emitted by cmake or its dependency CMakeLists files
+    (e.g. 0x97 em-dash from some thirdparty deps).
+    """
+    result = subprocess.run(
+        cmd,
+        shell=True,
+        cwd=cwd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        timeout=timeout,
     )
-    logger.info("roc_optiq: cmake configure")
-    _run_or_fail(cmake_cmd, cwd=build_dir, timeout=build_timeout, label="cmake configure")
-
-    build_cmd = f"cmake --build . --target {_TEST_BINARY_NAME} -j{ncpus}"
-    logger.info("roc_optiq: cmake build (j=%s)", ncpus)
-    _run_or_fail(build_cmd, cwd=build_dir, timeout=build_timeout, label="cmake build")
+    stdout = result.stdout.decode("utf-8", errors="replace")
+    stderr = result.stderr.decode("utf-8", errors="replace")
+    if result.returncode != 0:
+        pytest.fail(
+            f"roc_optiq: {label} failed (exit={result.returncode}):\n"
+            f"stdout: {stdout[-2000:]}\nstderr: {stderr[-1000:]}"
+        )
 
 
 # ---------------------------------------------------------------------------
-# Session-scoped fixture — no target_executor dependency
+# Session-scoped fixture — uses framework remote-aware clone + local cmake
 # ---------------------------------------------------------------------------
+
 
 @pytest.fixture(scope="session")
 def roc_optiq_build(
+    external_build,
+    cmake_executor,
+    rock_dir: str,
     compiler_build_dir: str,
     framework_config,
-    request,
 ) -> dict:
-    """Clone, patch, and build roc-optiq-tests once per session on the coordinator.
+    """Clone, patch, and build roc-optiq-tests once per session.
+
+    Uses ``external_build.clone_repo()`` for remote-aware cloning, then runs
+    cmake locally (or via cmake_executor for remote nodes) with explicit
+    bytes-safe subprocess decoding to avoid UnicodeDecodeError from non-UTF-8
+    bytes in cmake/dependency output.
+
+    Prerequisites — install once per node with ``--pre-install``:
+
+        pytest ... --pre-install pkg=cmake,build-essential,xvfb,\\
+            libgl1-mesa-dev,libvulkan-dev,libglfw3-dev,ninja-build
 
     Returns a dict with keys:
         ``build_dir`` (str): directory containing the roc-optiq-tests binary.
-        ``repo_dir`` (str): root of the cloned roc-optiq source tree.
-
-    All work runs locally via subprocess — no target_executor — so this fixture
-    can be session-scoped without a ScopeMismatch error.
+        ``repo_dir``  (str): root of the cloned roc-optiq source tree.
+        ``rocm_dir``  (str): resolved ROCm install path.
     """
     build_timeout = float(framework_config.therock.build_timeout_secs)
 
-    # compiler_build_dir can be a relative path (e.g. "output/test-binaries/").
-    # Resolve to absolute so cmake -S <repo> works correctly when cwd=<build_dir>.
-    build_base = pathlib.Path(compiler_build_dir).resolve()
+    # Clone roc-optiq into the build workspace — local or remote depending on
+    # whether cmake_executor is set.  Returns a pathlib.Path valid on the build node.
+    repo_dir = external_build.clone_repo(
+        _ROC_OPTIQ_URL,
+        f"{_SUBDIR}/roc-optiq",
+        ref=_ROC_OPTIQ_REF,
+        timeout=build_timeout,
+    )
+    repo_dir = pathlib.Path(repo_dir).resolve()
 
-    # Resolve ROCm path: --rock-dir flag → ROCK_DIR env → /opt/rocm fallback.
-    # rock_dir fixture is NOT requested here (it fails when --rock-dir is absent).
-    rock_dir = (
-        request.config.getoption("--rock-dir", default=None)
-        or os.environ.get("ROCK_DIR")
-        or os.environ.get("ROCM_TEST_THEROCK_ROCK_DIR")
-        or framework_config.therock.rock_dir
-        or "/opt/rocm"
+    # Initialize submodules — required for thirdparty deps (spdlog, catch2,
+    # glfw, yaml-cpp, nativefiledialog-extended, imgui, imgui_test_engine).
+    # external_build.clone_repo() does not initialize submodules.
+    logger.info("roc_optiq: initialising git submodules")
+    _run_cmake(
+        "git submodule update --init --recursive",
+        cwd=str(repo_dir),
+        timeout=build_timeout,
+        label="git submodule update",
     )
 
-    _install_build_deps(build_timeout)
-
-    dest = build_base / _SUBDIR / "roc-optiq"
-    repo_dir = _clone_and_submodules(dest, build_timeout)
-
     logger.info("roc_optiq: injecting C++ test stubs")
-    _inject_stubs(repo_dir, build_timeout)
+    _inject_stubs(repo_dir, cmake_executor, build_timeout)
 
-    build_dir = str(build_base / _SUBDIR / "build")
-    _cmake_build(repo_dir, build_dir, rock_dir, build_timeout)
+    # Build using our own cmake wrapper so non-UTF-8 bytes in cmake output
+    # (e.g. 0x97 em-dash from thirdparty CMakeLists) do not crash the runner.
+    build_dir = pathlib.Path(compiler_build_dir).resolve() / _SUBDIR / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    ncpus = str(os.cpu_count() or 4)
+    rock_q = shlex.quote(rock_dir)
+    repo_q = shlex.quote(str(repo_dir))
 
-    return {"build_dir": build_dir, "repo_dir": repo_dir, "rocm_dir": rock_dir}
+    logger.info("roc_optiq: cmake configure")
+    _run_cmake(
+        f"cmake -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON "
+        f"-DROCPROFVIS_ENABLE_UI_TESTS=ON -DGLFW_LINK_STATIC=ON "
+        f"-DROCM_PATH={rock_q} -DCMAKE_PREFIX_PATH={rock_q} {repo_q}",
+        cwd=str(build_dir),
+        timeout=build_timeout,
+        label="cmake configure",
+    )
+
+    logger.info("roc_optiq: cmake build (j=%s)", ncpus)
+    _run_cmake(
+        f"cmake --build . --target {_TEST_BINARY_NAME} -j{ncpus}",
+        cwd=str(build_dir),
+        timeout=build_timeout,
+        label="cmake build",
+    )
+
+    return {"build_dir": str(build_dir), "repo_dir": str(repo_dir), "rocm_dir": rock_dir}

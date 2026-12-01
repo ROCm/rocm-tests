@@ -4,11 +4,6 @@
 """
 test_tooltip_column.py -- roc-optiq metric tooltip and column-name validation.
 
-Ported from:   private source withheld
-Upstream ref:  private source withheld; approval recorded
-Ported on:     2026-11-27
-OSS license:   MIT (https://github.com/ROCm/roc-optiq/blob/main/LICENSE)
-
 Validates:
     1. (STEP A) Every metric in every Table View category tab has a non-empty
        description (tooltip source is populated).
