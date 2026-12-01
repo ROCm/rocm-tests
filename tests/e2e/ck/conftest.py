@@ -5,16 +5,17 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import pathlib
+import shlex
 
 import pytest
 
 logger = logging.getLogger(__name__)
 
 _ROCM_LIBRARIES_URL = "https://github.com/ROCm/rocm-libraries.git"
-_ROCM_LIBRARIES_REF = os.environ.get("ROCM_TEST_CK_REF", "develop")
 _CK_SPARSE_SUBTREE = "projects/composablekernel"
 _SUBDIR = "ck"
 
@@ -39,14 +40,47 @@ _FMHA_CMAKE_ARGS = [
 ]
 
 
+def _resolve_rocm_libraries_ref(rock_dir: str, cmake_executor) -> str:
+    """Pick the rocm-libraries ref to clone.
+
+    Order: ``ROCM_TEST_CK_REF``, else the commit the installed ROCm was built from
+    (TheRock manifest ``pin_sha``), else ``develop``. The pinned commit keeps the CK
+    sources in step with the installed ROCm, as the legacy QA cell does.
+    """
+    override = os.environ.get("ROCM_TEST_CK_REF")
+    if override:
+        return override
+    manifest = f"{rock_dir}/share/therock/therock_manifest.json"
+    if cmake_executor is not None:
+        result = cmake_executor.run(f"cat {shlex.quote(manifest)}", timeout=60)
+        raw = result.stdout if result.ok else None
+    else:
+        try:
+            raw = pathlib.Path(manifest).read_text()
+        except OSError:
+            raw = None
+    if raw:
+        try:
+            for sm in json.loads(raw).get("submodules", []):
+                if sm.get("submodule_name") == "rocm-libraries" or "rocm-libraries" in sm.get("submodule_url", ""):
+                    sha = sm.get("pin_sha")
+                    if sha:
+                        logger.info("ck: pinning rocm-libraries to manifest commit %s", sha)
+                        return sha
+        except ValueError as exc:
+            logger.warning("ck: TheRock manifest is not valid JSON (%s)", exc)
+    logger.warning("ck: no rocm-libraries pin_sha in %s; falling back to 'develop'", manifest)
+    return "develop"
+
+
 @pytest.fixture(scope="session")
-def ck_repo(external_build, compiler_build_dir: str) -> pathlib.Path:
-    """Sparse-clone rocm-libraries (projects/composablekernel); return checkout path."""
+def ck_repo(external_build, compiler_build_dir: str, rock_dir: str, cmake_executor) -> pathlib.Path:
+    """Sparse-clone rocm-libraries (projects/composablekernel) at the ROCm's pinned commit."""
     dest = pathlib.Path(compiler_build_dir) / _SUBDIR / "rocm-libraries"
     return external_build.clone_repo(
         _ROCM_LIBRARIES_URL,
         dest,
-        ref=_ROCM_LIBRARIES_REF,
+        ref=_resolve_rocm_libraries_ref(rock_dir, cmake_executor),
         sparse_subtree=_CK_SPARSE_SUBTREE,
     )
 
