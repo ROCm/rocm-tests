@@ -52,6 +52,7 @@ Build output layout::
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 import os
 import pathlib
@@ -62,8 +63,12 @@ logger = logging.getLogger(__name__)
 _SRC_DIR = "tests/e2e/hip_runtime/src"
 _SPLIT_BARRIER_SRC_DIR = "tests/e2e/hip_runtime/src/split_barrier_stress"
 _CGROUP_MEM_SRC_DIR = "tests/e2e/hip_runtime/src/cgroup_memory_exhaustion"
+_CGROUP_MEM_NAME = "cgroup_memory_exhaustion_gpu_hang"
 _CGROUP_V1_MEMORY_ROOT = "/sys/fs/cgroup/memory"
-_CGROUP_MEM_MIN_AVAILABLE_KIB = 32 * 1024 * 1024
+_CGROUP_V1_UNLIMITED = 9223372036854771712
+_CGROUP_V2_ROOT = "/sys/fs/cgroup"
+_CGROUP_MEM_LIMIT_BYTES = 32 * 1024**3
+_CGROUP_MEM_MIN_AVAILABLE_KIB = _CGROUP_MEM_LIMIT_BYTES // 1024
 _IPC_MODULE_LOAD_SRC_DIR = "tests/e2e/hip_runtime/src/ipc_module_load"
 _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
@@ -425,24 +430,65 @@ def cgroup_memory_exhaustion_binary(_cgroup_memory_exhaustion_build_dir: str, bu
     )
 
 
+@dataclass(frozen=True)
+class MemoryCgroup:
+    """Memory cgroup layout of the node: where the child cgroup goes and which files cap it."""
+
+    version: str
+    path: str
+    limit_files: tuple[str, ...]
+    limit_values: tuple[str, ...]
+    unlimited_values: tuple[str, ...]
+
+
 @pytest.fixture
-def memory_cgroup_v1_host(target_executor) -> None:
-    """Skip unless the node offers passwordless sudo, a cgroup v1 memory controller and enough free RAM."""
+def memory_cgroup_host(target_executor) -> MemoryCgroup:
+    """Skip unless the node offers passwordless sudo, a writable cgroup v1/v2 memory controller and enough free RAM.
+
+    Returns the layout for the hierarchy found: v1 caps memory+swap together, v2 caps memory and
+    sets ``memory.swap.max=0`` so swap cannot keep usage below the cap.
+    """
     sudo = target_executor.run("sudo -n true", timeout=30.0)
     if not sudo.ok:
         pytest.skip("passwordless sudo is not available on this node")
-    controller = target_executor.run(f"test -r {_CGROUP_V1_MEMORY_ROOT}/memory.limit_in_bytes", timeout=30.0)
-    if not controller.ok:
-        pytest.skip(f"cgroup v1 memory controller not mounted at {_CGROUP_V1_MEMORY_ROOT}")
-    # The fill can only reach the 32 GiB cap if sudo can create a child cgroup here and no parent limit is tighter.
-    writable = target_executor.run(f"sudo -n test -w {_CGROUP_V1_MEMORY_ROOT}/memory.limit_in_bytes", timeout=30.0)
+    fstype = target_executor.run("stat -fc %T /sys/fs/cgroup", timeout=30.0)
+    limit = str(_CGROUP_MEM_LIMIT_BYTES)
+    if fstype.ok and fstype.stdout.strip() == "cgroup2fs":
+        root = _CGROUP_V2_ROOT
+        layout = MemoryCgroup(
+            version="v2",
+            path=f"{root}/{_CGROUP_MEM_NAME}",
+            limit_files=("memory.max", "memory.swap.max"),
+            limit_values=(limit, "0"),
+            unlimited_values=("max", "max"),
+        )
+        # A child only gets memory.max when the memory controller is delegated from the root.
+        delegated = target_executor.run(f"grep -qw memory {root}/cgroup.subtree_control", timeout=30.0)
+        if not delegated.ok:
+            pytest.skip(f"memory controller is not enabled in {root}/cgroup.subtree_control")
+        writable = target_executor.run(f"sudo -n test -w {root}/cgroup.subtree_control", timeout=30.0)
+    else:
+        root = _CGROUP_V1_MEMORY_ROOT
+        layout = MemoryCgroup(
+            version="v1",
+            path=f"{root}/{_CGROUP_MEM_NAME}",
+            limit_files=("memory.limit_in_bytes", "memory.memsw.limit_in_bytes"),
+            limit_values=(limit, limit),
+            unlimited_values=(str(_CGROUP_V1_UNLIMITED),) * 2,
+        )
+        controller = target_executor.run(f"test -r {root}/memory.limit_in_bytes", timeout=30.0)
+        if not controller.ok:
+            pytest.skip(f"no cgroup v1 memory controller at {root} and /sys/fs/cgroup is not cgroup v2")
+        writable = target_executor.run(f"sudo -n test -w {root}/memory.limit_in_bytes", timeout=30.0)
+        # The fill can only reach the 32 GiB cap if no parent limit is tighter.
+        parent = target_executor.run(f"cat {root}/memory.limit_in_bytes", timeout=30.0)
+        parent_limit = int(parent.stdout.strip()) if parent.ok and parent.stdout.strip().isdigit() else 0
+        if 0 < parent_limit < _CGROUP_MEM_LIMIT_BYTES:
+            pytest.skip(f"parent memory cgroup limit {parent_limit} B is below the 32 GiB cap; fill cannot reach it")
     if not writable.ok:
-        pytest.skip(f"cgroup v1 memory hierarchy at {_CGROUP_V1_MEMORY_ROOT} is not writable (read-only mount?)")
-    parent = target_executor.run(f"cat {_CGROUP_V1_MEMORY_ROOT}/memory.limit_in_bytes", timeout=30.0)
-    parent_limit = int(parent.stdout.strip() or 0) if parent.ok and parent.stdout.strip().isdigit() else 0
-    if 0 < parent_limit < _CGROUP_MEM_MIN_AVAILABLE_KIB * 1024:
-        pytest.skip(f"parent memory cgroup limit {parent_limit} B is below the 32 GiB cap; the fill cannot reach it")
+        pytest.skip(f"cgroup {layout.version} memory hierarchy at {root} is not writable (read-only mount?)")
     meminfo = target_executor.run("awk '/^MemAvailable:/ {print $2}' /proc/meminfo", timeout=30.0)
     available_kib = int(meminfo.stdout.strip() or 0) if meminfo.ok else 0
     if available_kib < _CGROUP_MEM_MIN_AVAILABLE_KIB:
         pytest.skip(f"needs >= 32 GiB available host RAM (MemAvailable={available_kib} KiB)")
+    return layout

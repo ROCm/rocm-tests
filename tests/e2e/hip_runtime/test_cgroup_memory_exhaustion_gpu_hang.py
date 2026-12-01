@@ -1,16 +1,18 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
-"""HIP submission must return when the process sits at its cgroup v1 memory cap.
+"""HIP submission must return when the process sits at its cgroup memory cap.
 
 Validates:
     1. A HIP submit (async copy, kernel launch, stream sync) issued after host
-       memory charged to a 32 GiB cgroup v1 cap is exhausted returns in under
-       10 seconds. Any HIP status counts, including ``hipErrorLaunchTimeOut``.
+       memory charged to a 32 GiB cgroup (v1 or v2) cap is exhausted returns in
+       under 10 seconds. Any HIP status counts, including ``hipErrorLaunchTimeOut``.
     2. The workload reports no hang and no harness error.
 
 Prerequisites:
-    - Linux host with the cgroup v1 memory controller under ``/sys/fs/cgroup/memory``
-      and sudo rights to create and write the cgroup.
+    - Linux host with either the cgroup v1 memory controller under ``/sys/fs/cgroup/memory``
+      or a cgroup v2 hierarchy with the memory controller enabled in the root
+      ``cgroup.subtree_control``, and sudo rights to create and write the cgroup.
+      Under v2 swap is disabled for the cgroup (``memory.swap.max=0``) so the cap is enforced.
     - About 32 GiB of free host RAM headroom so the cgroup fill can reach the cap
       without killing system processes.
 
@@ -22,12 +24,13 @@ from __future__ import annotations
 
 import re
 import shlex
+from typing import TYPE_CHECKING
 
 import pytest
 
-_CGROUP = "/sys/fs/cgroup/memory/cgroup_memory_exhaustion_gpu_hang"
-_LIMIT_BYTES = 32 * 1024**3
-_UNLIMITED = 9223372036854771712
+if TYPE_CHECKING:
+    from tests.e2e.hip_runtime.conftest import MemoryCgroup
+
 _WORKLOAD_TIMEOUT_SECS = 300
 _RUN_TIMEOUT_SECS = 420.0
 
@@ -36,16 +39,20 @@ _NO_HANG_RE = re.compile(r"^\s*Assert no hang\s*:\s*met\s*$", re.MULTILINE)
 _IN_TIME_RE = re.compile(r"^\s*Assert < 10 s\s*:\s*met\s*$", re.MULTILINE)
 
 # Static script; every value arrives through the environment (see the test body).
+# LIMIT_FILES/LIMIT_VALUES/UNLIMITED_VALUES are parallel space-separated lists; the first
+# file is mandatory, later ones (swap accounting) are skipped when the kernel lacks them.
 _RUN_SCRIPT = r"""
 set -u
+read -ra FILES <<<"$LIMIT_FILES"
+read -ra VALUES <<<"$LIMIT_VALUES"
+read -ra UNLIMITED <<<"$UNLIMITED_VALUES"
 reap() {
   [ -d "$CG" ] || return 0
   pids="$(cat "$CG/cgroup.procs" 2>/dev/null || true)"
   if [ -n "$pids" ]; then
-    echo $UNLIMITED | sudo -n tee "$CG/memory.limit_in_bytes" >/dev/null || true
-    if [ -e "$CG/memory.memsw.limit_in_bytes" ]; then
-      echo $UNLIMITED | sudo -n tee "$CG/memory.memsw.limit_in_bytes" >/dev/null || true
-    fi
+    for i in "${!FILES[@]}"; do
+      [ -e "$CG/${FILES[$i]}" ] && echo "${UNLIMITED[$i]}" | sudo -n tee "$CG/${FILES[$i]}" >/dev/null || true
+    done
     sleep 0.5
     sudo -n kill -9 $pids 2>/dev/null || true
     sleep 0.2
@@ -56,10 +63,10 @@ WORK="$(mktemp -d)"
 trap 'reap; rm -rf "$WORK"' EXIT
 reap
 sudo -n mkdir -p "$CG" || exit 2
-echo $LIMIT_BYTES | sudo -n tee "$CG/memory.limit_in_bytes" >/dev/null || exit 2
-if [ -e "$CG/memory.memsw.limit_in_bytes" ]; then
-  echo $LIMIT_BYTES | sudo -n tee "$CG/memory.memsw.limit_in_bytes" >/dev/null || exit 2
-fi
+for i in "${!FILES[@]}"; do
+  if [ "$i" -gt 0 ] && [ ! -e "$CG/${FILES[$i]}" ]; then continue; fi
+  echo "${VALUES[$i]}" | sudo -n tee "$CG/${FILES[$i]}" >/dev/null || exit 2
+done
 timeout --foreground $WORKLOAD_TIMEOUT \
   sudo -n env CG_PROCS="$CG/cgroup.procs" TARGET_USER="$(id -un)" ROCM_PATH="$ROCM_PATH" \
     LD_LIBRARY_PATH="$LD_LIBRARY_PATH" WORKLOAD="$WORKLOAD" RESULT_PATH="$WORK/result.txt" \
@@ -74,14 +81,17 @@ case "$rc" in 0|1|2) exit "$rc" ;; *) echo "workload terminated abnormally (stat
 @pytest.mark.runtime.medium
 def test_cgroup_memory_exhaustion_gpu_hang(
     target_executor,
-    memory_cgroup_v1_host: None,
+    memory_cgroup_host: MemoryCgroup,
     cgroup_memory_exhaustion_binary: str,
     ld_path: dict,
     rock_dir: str,
 ):
     """Assert a HIP submit returns within 10 s once the 32 GiB memory cgroup is exhausted."""
     env = (
-        f"env CG={shlex.quote(_CGROUP)} LIMIT_BYTES={_LIMIT_BYTES} UNLIMITED={_UNLIMITED} "
+        f"env CG={shlex.quote(memory_cgroup_host.path)} "
+        f"LIMIT_FILES={shlex.quote(' '.join(memory_cgroup_host.limit_files))} "
+        f"LIMIT_VALUES={shlex.quote(' '.join(memory_cgroup_host.limit_values))} "
+        f"UNLIMITED_VALUES={shlex.quote(' '.join(memory_cgroup_host.unlimited_values))} "
         f"WORKLOAD_TIMEOUT={_WORKLOAD_TIMEOUT_SECS} ROCM_PATH={shlex.quote(rock_dir)} "
         f"LD_LIBRARY_PATH={shlex.quote(ld_path['LD_LIBRARY_PATH'])} "
         f"WORKLOAD={shlex.quote(cgroup_memory_exhaustion_binary)}"

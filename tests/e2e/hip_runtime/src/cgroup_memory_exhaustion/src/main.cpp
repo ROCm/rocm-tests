@@ -298,13 +298,15 @@ int main(int argc, char** argv) {
     return harnessError(resultPath, error);
   }
   printField("cgroup", cgroup.path());
+  printField("hierarchy", cgroup.version() == CgroupVersion::kV1 ? "cgroup v1" : "cgroup v2");
   printField("limit", formatBytes(cgroup.limitBytes()) + " (" +
                          std::to_string(cgroup.limitBytes()) + " bytes)");
   if (cgroup.limitBytes() != kCgroupLimitBytes) {
     return harnessError(resultPath,
-                        "memory.limit_in_bytes is " + std::to_string(cgroup.limitBytes()) +
-                            ", expected " + std::to_string(kCgroupLimitBytes) +
-                            ". The process must run inside the 32 GiB memory cgroup.");
+                        std::string(cgroup.limitFileName()) + " is " +
+                            std::to_string(cgroup.limitBytes()) + ", expected " +
+                            std::to_string(kCgroupLimitBytes) +
+                            ". Run run.sh to create the 32 GB cgroup.");
   }
   printOutcome("OK");
 
@@ -392,7 +394,7 @@ int main(int argc, char** argv) {
   }
   printField("usage at cap", formatBytes(usageAtCap) + " (" + std::to_string(usageAtCap) +
                                  " bytes)");
-  printField("failcnt", std::to_string(failsAtCap));
+  printField("fail count", std::to_string(failsAtCap));
   printField("requests", std::to_string(requestCount.load()) + ", in-flight errors " +
                              std::to_string(inflightErrors.load()));
   if (usageAtCap + kCapMarginBytes < cgroup.limitBytes()) {

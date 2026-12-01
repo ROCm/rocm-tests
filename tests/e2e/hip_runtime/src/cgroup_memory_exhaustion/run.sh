@@ -7,13 +7,30 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROCM_PATH="${ROCM_PATH:-/opt/rocm}"
 export ROCM_PATH
 export PATH="${ROCM_PATH}/bin:${PATH}"
-export LD_LIBRARY_PATH="${ROCM_PATH}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
+# amdclang++ loads libLLVM from lib/llvm/lib; it must win over any other ROCm
+# install left in the inherited LD_LIBRARY_PATH.
+export LD_LIBRARY_PATH="${ROCM_PATH}/lib/llvm/lib:${ROCM_PATH}/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"
 
 BUILD="${ROOT}/build"
 BUILD_LOG="${BUILD}/build.log"
 BIN="${BUILD}/cgroup_memory_exhaustion_workload"
-CG="/sys/fs/cgroup/memory/cgroup_memory_exhaustion_gpu_hang"
 LIMIT=$((32 * 1024 * 1024 * 1024))
+CG_NAME="cgroup_memory_exhaustion_gpu_hang"
+
+# v1 caps memory+swap together, so both files carry the same value. v2 has no
+# combined counter: memory.max caps memory and memory.swap.max=0 denies the
+# swap escape that would otherwise keep usage below the cap.
+if [[ "$(stat -fc %T /sys/fs/cgroup 2>/dev/null)" == "cgroup2fs" ]]; then
+  CG="/sys/fs/cgroup/${CG_NAME}"
+  CG_LIMIT_FILES=(memory.max memory.swap.max)
+  CG_LIMIT_VALUES=("${LIMIT}" 0)
+  CG_UNLIMITED=(max max)
+else
+  CG="/sys/fs/cgroup/memory/${CG_NAME}"
+  CG_LIMIT_FILES=(memory.limit_in_bytes memory.memsw.limit_in_bytes)
+  CG_LIMIT_VALUES=("${LIMIT}" "${LIMIT}")
+  CG_UNLIMITED=(9223372036854771712 9223372036854771712)
+fi
 RESULT="${ROOT}/cgroup_memory_exhaustion_gpu_hang_result.txt"
 RUN_USER="$(id -un)"
 RUN_TIMEOUT=300
@@ -37,8 +54,10 @@ reap_cgroup() {
   local pids
   pids="$(cat "${CG}/cgroup.procs" 2>/dev/null || true)"
   if [[ -n "${pids}" ]]; then
-    echo 9223372036854771712 | sudo tee "${CG}/memory.limit_in_bytes" >/dev/null || true
-    echo 9223372036854771712 | sudo tee "${CG}/memory.memsw.limit_in_bytes" >/dev/null || true
+    local i
+    for i in "${!CG_LIMIT_FILES[@]}"; do
+      echo "${CG_UNLIMITED[${i}]}" | sudo tee "${CG}/${CG_LIMIT_FILES[${i}]}" >/dev/null || true
+    done
     sleep 0.5
     sudo kill -9 ${pids} 2>/dev/null || true
     sleep 0.2
@@ -108,8 +127,9 @@ else
 fi
 
 sudo mkdir -p "${CG}"
-echo "${LIMIT}" | sudo tee "${CG}/memory.limit_in_bytes" >/dev/null
-echo "${LIMIT}" | sudo tee "${CG}/memory.memsw.limit_in_bytes" >/dev/null
+for i in "${!CG_LIMIT_FILES[@]}"; do
+  echo "${CG_LIMIT_VALUES[${i}]}" | sudo tee "${CG}/${CG_LIMIT_FILES[${i}]}" >/dev/null
+done
 status_line "[CGROUP] ${CG}" "OK (limit 32 GiB)"
 rm -f "${RESULT}"
 

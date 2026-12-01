@@ -1,7 +1,7 @@
 # cgroup_memory_exhaustion_gpu_hang
 
-Checks that a HIP inference submission still returns once the process sits at a 32 GiB cgroup v1 memory cap, rather than
-hanging forever.
+Checks that a HIP inference submission still returns once the process sits at a 32 GiB cgroup (v1 or v2) memory cap, rather
+than hanging forever.
 
 Five HIP sessions open on device 0: one scored path and four workers. After a 4 MiB warmup submit, the workers allocate
 random resident host buffers (200 MiB to 5 GiB), charge those pages against the cgroup, and keep running a
@@ -11,8 +11,9 @@ fill, the harness exits `ERROR`. The scored session then issues one more submit
 
 ## Prerequisites
 
-- Linux host with the cgroup v1 memory controller under `/sys/fs/cgroup/memory` and sudo rights to create and write the
-  cgroup.
+- Linux host with either the cgroup v1 memory controller under `/sys/fs/cgroup/memory`, or a cgroup v2 hierarchy with the
+  memory controller enabled in the root `cgroup.subtree_control`, and sudo rights to create and write the cgroup. The
+  hierarchy is detected automatically. Under v2, `memory.swap.max=0` is set so swap cannot keep usage below the cap.
 - About 32 GiB of free host RAM headroom so the cgroup fill can reach the cap without killing system processes.
 - ROCm with `amdclang++`, HIP, `cmake`, `timeout` and `runuser`.
 - An AMD GPU visible to ROCm. `run.sh` detects the arch via `rocm_agent_enumerator`, `amdgpu-arch` or `rocminfo`.
@@ -53,7 +54,7 @@ pytest tests/e2e/hip_runtime/test_cgroup_memory_exhaustion_gpu_hang.py --gpu-arc
 ```
 
 The pytest test builds the workload through the framework builder and runs the same cgroup flow inline. It skips when
-passwordless sudo, the cgroup v1 memory controller, or 32 GiB of available RAM is missing.
+passwordless sudo, a writable cgroup v1/v2 memory controller, or 32 GiB of available RAM is missing.
 
 ## Pass / fail criteria
 
