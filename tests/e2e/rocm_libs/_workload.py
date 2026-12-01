@@ -62,7 +62,8 @@ _PROFILES: dict[str, dict[str, WorkloadProfile]] = {
         "full": WorkloadProfile("--size 8192 --matrices 128 --streams 8", 3600.0),
     },
     "sparse_csrrf_analysis_reuse": {
-        "smoke": WorkloadProfile("-m 5000 -n 15000 -i 5", 900.0),
+        # The legacy QA cell's defaults (matrix size 10000, nnz 30000, 5 iterations).
+        "smoke": WorkloadProfile("-m 10000 -n 30000 -i 5", 900.0),
         "full": WorkloadProfile("-m 50000 -n 150000 -i 20", 3600.0),
     },
 }
