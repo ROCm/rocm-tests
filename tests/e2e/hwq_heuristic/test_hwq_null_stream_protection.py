@@ -20,7 +20,8 @@ Regression for CLR hardware queue heuristic.
 Binary compiled via CMake from:
     tests/e2e/hwq_heuristic/src/hwq_null_stream_protection_regr.cpp
 
-Args: --n=8 --elems=262144 --iters=32
+Args: --n=8, at the binary's default kernel sizes, as in the legacy QA cell
+(rocr-hwq-null-stream-protection-regr).
 Parametrized over DEBUG_HIP_DYNAMIC_QUEUES modes 0, 1, 2.
 
 runtime.fast is declared explicitly.
@@ -43,7 +44,7 @@ def test_hwq_null_stream_protection(
         f"env LD_LIBRARY_PATH={ld}"
         f" DEBUG_HIP_DYNAMIC_QUEUES={dq_mode}"
         f" {hwq_null_stream_protection_binary}"
-        f" --n=8 --elems=262144 --iters=32"
+        f" --n=8"
     )
     assert result.ok, (
         f"hwq_null_stream_protection dq_mode={dq_mode} failed"
