@@ -6,7 +6,6 @@
 Hang classification runs on the execution node as a single bash script so the
 poll loop (sleep) never lives in ``test_*.py``. On current ROCm builds the hang
 is not expected: ``VERDICT=NOHANG`` is success; ``HANG`` / ``WEDGE`` fail.
-Optional KFD mqds / ``rdc.py`` paths from the upstream scenario are omitted.
 """
 
 from __future__ import annotations
@@ -14,7 +13,6 @@ from __future__ import annotations
 import os
 import shlex
 
-# Defaults match upstream ``manifest.env`` / ``detect_hang.sh``.
 DEFAULT_MAX_SECONDS = 1800
 # Elevated producer count: more streams/threads on one AQL ring under GPU_MAX_HW_QUEUES=1.
 DEFAULT_STREAMS = 64

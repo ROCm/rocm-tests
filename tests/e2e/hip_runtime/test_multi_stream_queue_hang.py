@@ -4,11 +4,6 @@
 """
 test_multi_stream_queue_hang.py — multi-thread hipMemset*Async hang regression soak.
 
-Ported from:   private source withheld
-Upstream ref:  private source withheld; approval recorded
-Ported on:     2026-11-18
-OSS license:   MIT
-
 Validates:
     1. Under GPU_MAX_HW_QUEUES=1 and HSA_USE_SVM=0, with elevated producer
        counts (default MSQH_THREADS/MSQH_STREAMS=64) on one AQL ring, continuous
