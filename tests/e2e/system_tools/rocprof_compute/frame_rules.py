@@ -14,8 +14,8 @@ import csv
 import io
 import json
 import math
-import re
 from pathlib import Path
+import re
 from typing import Any
 
 STABLE_SUBTITLE = "Axes fixed to this GPU"
@@ -100,10 +100,7 @@ def frame_problems(html: str, csv_text: str) -> list[str]:
             problems.append(f"frame.{label}={edge} is not a power of ten")
 
     if FALLBACK_SUBTITLE in html and csv_has_device_row(csv_text):
-        problems.append(
-            "subtitle says benchmark ceilings are unavailable while "
-            "roofline.csv has a device row"
-        )
+        problems.append("subtitle says benchmark ceilings are unavailable while " "roofline.csv has a device row")
     if STABLE_SUBTITLE not in html:
         problems.append(f"subtitle does not contain {STABLE_SUBTITLE!r}")
     return problems
@@ -118,7 +115,7 @@ def frames_equal(left: dict[str, Any], right: dict[str, Any]) -> bool:
         right_y = _edge_pair(right, "y")
     except FrameCheckError:
         return False
-    for actual, expected in zip(left_x + left_y, right_x + right_y):
+    for actual, expected in zip(left_x + left_y, right_x + right_y, strict=False):
         if not math.isclose(actual, expected, rel_tol=0, abs_tol=1e-9):
             return False
     return True
@@ -193,11 +190,7 @@ def select_empir_report(names: list[str], datatype: str | None) -> str:
     that still accepts --roofline-data-type writes empirRoof_gpu-0_FP32.html
     alongside the earlier file.
     """
-    htmls = sorted(
-        name
-        for name in names
-        if Path(name).name.startswith("empirRoof_gpu-") and name.endswith(".html")
-    )
+    htmls = sorted(name for name in names if Path(name).name.startswith("empirRoof_gpu-") and name.endswith(".html"))
     if datatype:
         matched = [name for name in htmls if Path(name).stem.endswith(f"_{datatype}")]
         if len(matched) == 1:

@@ -109,9 +109,7 @@ def _gpu_label(target_executor, rock_dir: str) -> str:
 
 def _supports_datatype_flag(target_executor, rocprof: str, workdir: str, rock_dir: str) -> bool:
     env_pfx = _env_prefix(rock_dir)
-    result = target_executor.run(
-        f"{env_pfx}{shlex.quote(rocprof)} analyze --help", timeout=60
-    )
+    result = target_executor.run(f"{env_pfx}{shlex.quote(rocprof)} analyze --help", timeout=60)
     return DTYPE_FLAG in ((result.stdout or "") + (result.stderr or ""))
 
 
@@ -120,9 +118,13 @@ def _profile(target_executor, rocprof: str, workdir: str, name: str, binary: str
     # Resolve binary to absolute path before cd'ing to workdir.
     abs_binary_cmd = f"abs_binary=$(readlink -f {shlex.quote(binary)})"
     # Change to workdir so rocprof-compute writes output to workdir/workloads/<name>/<asic>/.
+    cmd = (
+        f"{abs_binary_cmd} && cd {shlex.quote(workdir)} && "
+        f"{shlex.quote(rocprof)} profile --name {shlex.quote(name)} -- $abs_binary"
+    )
     _run(
         target_executor,
-        f"{abs_binary_cmd} && cd {shlex.quote(workdir)} && {shlex.quote(rocprof)} profile --name {shlex.quote(name)} -- $abs_binary",
+        cmd,
         timeout=PROFILE_TIMEOUT_S,
         rock_dir=rock_dir,
     )
@@ -232,12 +234,8 @@ def test_rocprof_compute_roofline_html_stable_frame(
             }
         else:
             reports = {
-                "roofA": _analyze(
-                    target_executor, rocprof, roof_a, None, f"{html_dir}/roofA.html", rock_dir
-                ),
-                "roofB": _analyze(
-                    target_executor, rocprof, roof_b, None, f"{html_dir}/roofB.html", rock_dir
-                ),
+                "roofA": _analyze(target_executor, rocprof, roof_a, None, f"{html_dir}/roofA.html", rock_dir),
+                "roofB": _analyze(target_executor, rocprof, roof_b, None, f"{html_dir}/roofB.html", rock_dir),
             }
 
         models: dict[str, dict] = {}
@@ -255,9 +253,7 @@ def test_rocprof_compute_roofline_html_stable_frame(
         reference = next(iter(models.values()))["frame"]
         for label, model in models.items():
             if not frames_equal(reference, model["frame"]):
-                pytest.fail(
-                    f"{label} frame differs on {gpu}: {model['frame']} vs {reference}"
-                )
+                pytest.fail(f"{label} frame differs on {gpu}: {model['frame']} vs {reference}")
 
         # The two workloads must plot different kernels (otherwise the comparison is invalid).
         roof_a_label = next(lbl for lbl in models if lbl.startswith("roofA"))
