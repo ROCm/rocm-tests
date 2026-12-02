@@ -49,9 +49,11 @@ Build output layout::
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import pathlib
+import shlex
 
 import pytest
 
@@ -63,11 +65,10 @@ _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
 _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
 
-# HIP samples upstream suite (ROCm/hip-tests "samples/" subtree).
-# Samples are the same sources published in ROCm/hip-tests.
-# Cloned at runtime (never vendored); pin via env override.
-_HIP_TESTS_URL = "https://github.com/ROCm/hip-tests.git"
-_HIP_TESTS_REF = os.environ.get("ROCM_TEST_HIP_TESTS_REF", "develop")
+# HIP samples: rocm-systems projects/hip-tests/samples, cloned at runtime (never
+# vendored) at the commit the installed ROCm was built from.
+_ROCM_SYSTEMS_URL = "https://github.com/ROCm/rocm-systems.git"
+_HIP_SAMPLES_SUBTREE = "projects/hip-tests/samples"
 
 # ekondis/mixbench mixed compute/memory throughput microbenchmark.
 # Cloned at runtime (never vendored); pin the ref via env override.
@@ -269,13 +270,52 @@ def hip_multi_instance_app_binary(_multi_instance_build_dir: str, built_binary) 
 # does not fall back to probing fixed ROCm install paths such as /opt/rocm.
 
 
+def _rocm_systems_ref(rock_dir: str, cmake_executor) -> str:
+    """Pick the rocm-systems ref for the HIP samples.
+
+    Order: ``ROCM_TEST_ROCM_SYSTEMS_REF``, else the commit the installed ROCm was
+    built from (TheRock manifest ``pin_sha``), else ``develop``. The pinned commit
+    keeps the samples in step with the installed ROCm, as the legacy QA cell builds
+    the samples that ship with the build.
+    """
+    override = os.environ.get("ROCM_TEST_ROCM_SYSTEMS_REF")
+    if override:
+        return override
+    manifest = f"{rock_dir}/share/therock/therock_manifest.json"
+    if cmake_executor is not None:
+        result = cmake_executor.run(f"cat {shlex.quote(manifest)}", timeout=60)
+        raw = result.stdout if result.ok else None
+    else:
+        try:
+            raw = pathlib.Path(manifest).read_text()
+        except OSError:
+            raw = None
+    if raw:
+        try:
+            for sm in json.loads(raw).get("submodules", []):
+                if sm.get("submodule_name") == "rocm-systems" or "rocm-systems" in sm.get("submodule_url", ""):
+                    sha = sm.get("pin_sha")
+                    if sha:
+                        logger.info("hip samples: pinning rocm-systems to manifest commit %s", sha)
+                        return sha
+        except ValueError as exc:
+            logger.warning("hip samples: TheRock manifest is not valid JSON (%s)", exc)
+    logger.warning("hip samples: no rocm-systems pin_sha in %s; falling back to 'develop'", manifest)
+    return "develop"
+
+
 @pytest.fixture(scope="session")
-def hip_samples_repo(external_build, compiler_build_dir: str) -> str:
-    """Clone the ROCm/hip-tests ``samples/`` subtree once per session; return its path."""
-    dest = pathlib.Path(compiler_build_dir) / "hip_runtime" / "hip-tests"
-    samples_dir = external_build.clone_repo(_HIP_TESTS_URL, dest, ref=_HIP_TESTS_REF, sparse_subtree="samples")
-    # Cone-mode sparse checkout materialises top-level files (LICENSE.md) at the
-    # repo root, one level above the samples subtree — verify provenance there.
+def hip_samples_repo(external_build, compiler_build_dir: str, rock_dir: str, cmake_executor) -> str:
+    """Clone the HIP ``samples/`` subtree at the ROCm's pinned commit once per session; return its path."""
+    dest = pathlib.Path(compiler_build_dir) / "hip_runtime" / "rocm-systems"
+    samples_dir = external_build.clone_repo(
+        _ROCM_SYSTEMS_URL,
+        dest,
+        ref=_rocm_systems_ref(rock_dir, cmake_executor),
+        sparse_subtree=_HIP_SAMPLES_SUBTREE,
+    )
+    # Cone-mode sparse checkout materialises the files of each parent directory,
+    # so hip-tests' LICENSE.md sits one level above the samples subtree.
     external_build.assert_license_present(samples_dir.parent)
     return str(samples_dir)
 
@@ -290,13 +330,20 @@ def hip_sample_build(cmake_build_dir, hip_samples_repo: str, built_binary):
     ensure each sample is configured/built at most once per session.
     """
 
-    def _build(sample_relpath: str, exec_name: str) -> str:
+    def _build(
+        sample_relpath: str,
+        exec_name: str,
+        *,
+        compiler_mode: str = "optional_cxx_hip",
+        extra_cmake_args: list[str] | None = None,
+    ) -> str:
         sample_src = os.path.join(hip_samples_repo, *sample_relpath.split("/"))
         subdir = "hip_runtime/hip_samples/" + sample_relpath.replace("/", "_")
         build_dir = cmake_build_dir(
             src=sample_src,
             subdir=subdir,
-            compiler_mode="optional_cxx_hip",
+            compiler_mode=compiler_mode,
+            extra_cmake_args=extra_cmake_args,
             artifact=exec_name,
             label="hip_samples/" + sample_relpath,
         )
