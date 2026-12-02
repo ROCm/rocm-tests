@@ -55,7 +55,7 @@ _TESTSTUB_DIR = pathlib.Path(__file__).resolve().parent / "testlib"
 # Build + patch script
 #
 # Everything that must run ON THE BUILD NODE lives here as a single shell
-# script.  This is the RAJA pattern: one script dispatched via
+# script.
 # cmake_executor.run() (remote) or _blocking_stream_run() (local) so there
 # are zero coordinator-side pathlib reads/writes against remote paths.
 #
@@ -429,10 +429,6 @@ def roc_optiq_build(
     rock_dir: str,
 ) -> dict:
     """Clone, patch, and build roc-optiq-tests once per session.
-
-    Follows the RAJA conftest pattern: ``external_build.clone_repo()`` for
-    remote-aware cloning, then a single shell script dispatched via
-    ``cmake_executor.run()`` (remote) or ``_blocking_stream_run()`` (local).
 
     All file operations — stub copy, header patching, cmake — run inside the
     script on the build node so there are no coordinator-side reads/writes
