@@ -20,6 +20,9 @@ import pytest
 
 from tests.e2e.rocm_libs._workload import solver_workload
 
+# Output tokens that fail the run.
+_FAIL_TOKENS = ("FAILED", "Error", "ERROR", "Aborted")
+
 
 @pytest.mark.runtime.medium
 def test_sparse_csrrf_analysis_reuse(
@@ -46,3 +49,6 @@ def test_sparse_csrrf_analysis_reuse(
     assert (
         "Iterative refactorization workflow PASSED!" in result.stdout
     ), f"Expected 'Iterative refactorization workflow PASSED!' in stdout:\n{result.stdout[:3000]}"
+    output = result.stdout + result.stderr
+    found = [token for token in _FAIL_TOKENS if token in output]
+    assert not found, f"Failure tokens {found} in output:\n{output[-3000:]}"

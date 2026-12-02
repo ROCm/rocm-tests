@@ -25,6 +25,9 @@ import pytest
 
 from tests.e2e.rocm_libs._workload import solver_workload
 
+# Output tokens that fail the run.
+_FAIL_TOKENS = ("FAILED", "Error", "ERROR", "Aborted", "failed!")
+
 
 @pytest.mark.runtime.medium
 def test_async_mixed_precision_workflow(
@@ -50,3 +53,6 @@ def test_async_mixed_precision_workflow(
     assert re.search(r"(?i)total:\s+\d+", result.stdout), f"Expected 'Total: <N>' in stdout:\n{result.stdout[:3000]}"
     assert re.search(r"(?i)passed:\s+\d+", result.stdout), f"Expected 'Passed: <N>' in stdout:\n{result.stdout[:3000]}"
     assert re.search(r"(?i)failed:\s+0", result.stdout), f"Expected 'Failed: 0' in stdout:\n{result.stdout[:3000]}"
+    output = result.stdout + result.stderr
+    found = [token for token in _FAIL_TOKENS if token in output]
+    assert not found, f"Failure tokens {found} in output:\n{output[-3000:]}"
