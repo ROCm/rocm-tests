@@ -336,6 +336,7 @@ def hip_sample_build(cmake_build_dir, hip_samples_repo: str, built_binary):
         *,
         compiler_mode: str = "optional_cxx_hip",
         extra_cmake_args: list[str] | None = None,
+        gpu_arch: str | None = None,
     ) -> str:
         sample_src = os.path.join(hip_samples_repo, *sample_relpath.split("/"))
         subdir = "hip_runtime/hip_samples/" + sample_relpath.replace("/", "_")
@@ -344,6 +345,7 @@ def hip_sample_build(cmake_build_dir, hip_samples_repo: str, built_binary):
             subdir=subdir,
             compiler_mode=compiler_mode,
             extra_cmake_args=extra_cmake_args,
+            gpu_arch=gpu_arch,
             artifact=exec_name,
             label="hip_samples/" + sample_relpath,
         )

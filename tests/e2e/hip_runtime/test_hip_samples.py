@@ -98,6 +98,9 @@ class _FullSample:
     cmake_args: tuple[str, ...] = field(default=())
     compiler_mode: str = "optional_cxx_hip"
     only_arch: str | None = None
+    # These samples append amdgpu-arch's result to GPU_ARCH themselves, so passing
+    # -DGPU_ARCH as well gives the offload bundler a duplicate target.
+    own_arch_detection: bool = False
 
 
 def _sample(path: str, exe: str, rule: str = "passed", **kwargs) -> _FullSample:
@@ -129,8 +132,8 @@ _FULL_SAMPLES = [
     _sample("2_Cookbook/14_gpu_arch", "gpuarch", "success", only_arch="gfx908"),
     _sample("2_Cookbook/15_static_library/device_functions", "test_device_static"),
     _sample("2_Cookbook/15_static_library/host_functions", "test_opt_static"),
-    _sample("2_Cookbook/16_assembly_to_executable", "square_asm.out"),
-    _sample("2_Cookbook/17_llvm_ir_to_executable", "square_ir.out"),
+    _sample("2_Cookbook/16_assembly_to_executable", "square_asm.out", own_arch_detection=True),
+    _sample("2_Cookbook/17_llvm_ir_to_executable", "square_ir.out", own_arch_detection=True),
     _sample("2_Cookbook/18_cmake_hip_device", "test_cpp"),
     _FullSample(
         "2_Cookbook/19_cmake_lang",
@@ -165,7 +168,11 @@ def _run_full_sample(target_executor, ld_path: dict, rock_dir: str, hip_sample_b
     first_exe = sample.executables[0][0]
     cmake_args = [arg.format(rock_dir=rock_dir) for arg in sample.cmake_args]
     binary = hip_sample_build(
-        sample.path, first_exe, compiler_mode=sample.compiler_mode, extra_cmake_args=cmake_args or None
+        sample.path,
+        first_exe,
+        compiler_mode=sample.compiler_mode,
+        extra_cmake_args=cmake_args or None,
+        gpu_arch="" if sample.own_arch_detection else None,
     )
     build_dir = os.path.dirname(binary)
     ld = ld_path["LD_LIBRARY_PATH"]
