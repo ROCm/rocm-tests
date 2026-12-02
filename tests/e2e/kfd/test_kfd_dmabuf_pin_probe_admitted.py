@@ -4,11 +4,6 @@
 """
 test_kfd_dmabuf_pin_probe_admitted.py — KFD / amdgpu pin accounting after dma-buf pin.
 
-Ported from:   private source withheld
-Upstream ref:  private source withheld; approval recorded
-Ported on:     2026-11-19
-OSS license:   MIT
-
 Five pytest sub-cases (``@pytest.mark.parametrize``, same pattern as
 ``test_hip_invalid_codeobject_load`` / ``test_rccl_pat_algo``):
 

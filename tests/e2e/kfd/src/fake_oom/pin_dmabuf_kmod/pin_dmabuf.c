@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: GPL-2.0 */
+/* Copyright Advanced Micro Devices, Inc. */
 /*
  * pin_dmabuf: ioctl wrapper that matches RDMA's dma-buf pin sequence:
  *   dma_buf_get → dynamic_attach(allow_peer2peer) → dma_buf_pin → map
  *
  * hipMalloc → hsa_amd_portable_export_dmabuf(fd) → PIN ioctl.
  * No InfiniBand. A plain dma_buf_attach() to the exporter pins GTT (or
- * skips VRAM), which does not raise adev->vram_pin_size and misses the
- * KFD double-count bug.
+ * skips VRAM), so it would not exercise the VRAM pin accounting path.
  */
 #include <linux/dma-buf.h>
 #include <linux/dma-resv.h>
@@ -31,8 +31,10 @@ struct pin_entry {
 	bool used;
 };
 
-static DEFINE_MUTEX(pin_lock);
-static struct pin_entry table[PIN_DMABUF_MAX];
+struct pin_file_ctx {
+	struct mutex lock;
+	struct pin_entry table[PIN_DMABUF_MAX];
+};
 
 /* dma_buf_dynamic_attach() rejects importer_ops without move_notify.
  * We pin, so the buffer cannot move while attached; nothing to do here.
@@ -112,7 +114,8 @@ static void drop_attach(struct pin_entry *e)
 	e->held_pdev = NULL;
 }
 
-static int pin_one(const struct pin_dmabuf_arg *req, u32 *id_out)
+static int pin_one(struct pin_file_ctx *ctx,
+		   const struct pin_dmabuf_arg *req, u32 *id_out)
 {
 	struct dma_buf *dmabuf;
 	struct dma_buf_attachment *attach;
@@ -124,6 +127,15 @@ static int pin_one(const struct pin_dmabuf_arg *req, u32 *id_out)
 	dmabuf = dma_buf_get(req->fd);
 	if (IS_ERR(dmabuf))
 		return PTR_ERR(dmabuf);
+
+	/*
+	 * drm_gem_prime_export() reports exp_name "drm" for amdgpu buffers,
+	 * so validate the owner module before treating priv as a GEM object.
+	 */
+	if (!dmabuf->owner || strcmp(module_name(dmabuf->owner), "amdgpu")) {
+		dma_buf_put(dmabuf);
+		return -EINVAL;
+	}
 
 	exp = exporter_dev(dmabuf);
 	if (!exp) {
@@ -185,9 +197,9 @@ static int pin_one(const struct pin_dmabuf_arg *req, u32 *id_out)
 		pr_info_once("pin_dmabuf: pin ok attach_dev=%s peer2peer=%d\n",
 			     dev_name(dev), attach->peer2peer);
 
-	mutex_lock(&pin_lock);
+	mutex_lock(&ctx->lock);
 	for (i = 0; i < PIN_DMABUF_MAX; i++) {
-		if (!table[i].used)
+		if (!ctx->table[i].used)
 			break;
 	}
 	if (i == PIN_DMABUF_MAX) {
@@ -198,40 +210,41 @@ static int pin_one(const struct pin_dmabuf_arg *req, u32 *id_out)
 			.held_pdev = held,
 		};
 
-		mutex_unlock(&pin_lock);
+		mutex_unlock(&ctx->lock);
 		drop_attach(&tmp);
 		return -ENOSPC;
 	}
-	table[i].dmabuf = dmabuf;
-	table[i].attach = attach;
-	table[i].sgt = sgt;
-	table[i].held_pdev = held;
-	table[i].used = true;
-	mutex_unlock(&pin_lock);
+	ctx->table[i].dmabuf = dmabuf;
+	ctx->table[i].attach = attach;
+	ctx->table[i].sgt = sgt;
+	ctx->table[i].held_pdev = held;
+	ctx->table[i].used = true;
+	mutex_unlock(&ctx->lock);
 	*id_out = (u32)i;
 	return 0;
 }
 
-static int unpin_one(u32 id)
+static int unpin_one(struct pin_file_ctx *ctx, u32 id)
 {
 	struct pin_entry e;
 
 	if (id >= PIN_DMABUF_MAX)
 		return -EINVAL;
-	mutex_lock(&pin_lock);
-	if (!table[id].used) {
-		mutex_unlock(&pin_lock);
+	mutex_lock(&ctx->lock);
+	if (!ctx->table[id].used) {
+		mutex_unlock(&ctx->lock);
 		return -ENOENT;
 	}
-	e = table[id];
-	memset(&table[id], 0, sizeof(table[id]));
-	mutex_unlock(&pin_lock);
+	e = ctx->table[id];
+	memset(&ctx->table[id], 0, sizeof(ctx->table[id]));
+	mutex_unlock(&ctx->lock);
 	drop_attach(&e);
 	return 0;
 }
 
 static long pin_dmabuf_ioctl(struct file *f, unsigned int cmd, unsigned long arg)
 {
+	struct pin_file_ctx *ctx = f->private_data;
 	struct pin_dmabuf_arg req;
 	int ret;
 
@@ -239,40 +252,55 @@ static long pin_dmabuf_ioctl(struct file *f, unsigned int cmd, unsigned long arg
 	case PIN_DMABUF_IOC_PIN:
 		if (copy_from_user(&req, (void __user *)arg, sizeof(req)))
 			return -EFAULT;
-		ret = pin_one(&req, &req.id);
+		ret = pin_one(ctx, &req, &req.id);
 		if (ret)
 			return ret;
 		if (copy_to_user((void __user *)arg, &req, sizeof(req))) {
-			unpin_one(req.id);
+			unpin_one(ctx, req.id);
 			return -EFAULT;
 		}
 		return 0;
 	case PIN_DMABUF_IOC_UNPIN:
 		if (copy_from_user(&req, (void __user *)arg, sizeof(req)))
 			return -EFAULT;
-		return unpin_one(req.id);
+		return unpin_one(ctx, req.id);
 	default:
 		return -ENOTTY;
 	}
 }
 
+static int pin_dmabuf_open(struct inode *inode, struct file *file)
+{
+	struct pin_file_ctx *ctx;
+
+	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
+	if (!ctx)
+		return -ENOMEM;
+	mutex_init(&ctx->lock);
+	file->private_data = ctx;
+	return 0;
+}
+
 static int pin_dmabuf_release(struct inode *inode, struct file *file)
 {
+	struct pin_file_ctx *ctx = file->private_data;
 	int i;
 
-	mutex_lock(&pin_lock);
+	mutex_lock(&ctx->lock);
 	for (i = 0; i < PIN_DMABUF_MAX; i++) {
-		if (!table[i].used)
+		if (!ctx->table[i].used)
 			continue;
-		drop_attach(&table[i]);
-		memset(&table[i], 0, sizeof(table[i]));
+		drop_attach(&ctx->table[i]);
+		memset(&ctx->table[i], 0, sizeof(ctx->table[i]));
 	}
-	mutex_unlock(&pin_lock);
+	mutex_unlock(&ctx->lock);
+	kfree(ctx);
 	return 0;
 }
 
 static const struct file_operations pin_dmabuf_fops = {
 	.owner = THIS_MODULE,
+	.open = pin_dmabuf_open,
 	.unlocked_ioctl = pin_dmabuf_ioctl,
 	.compat_ioctl = pin_dmabuf_ioctl,
 	.release = pin_dmabuf_release,
@@ -305,5 +333,5 @@ MODULE_IMPORT_NS("DMA_BUF");
 #else
 MODULE_IMPORT_NS(DMA_BUF);
 #endif
-MODULE_AUTHOR("AMD KFD VRAM accounting repro");
-MODULE_DESCRIPTION("Pin GEM dma-buf via dma_buf_pin without RDMA");
+MODULE_AUTHOR("Advanced Micro Devices, Inc.");
+MODULE_DESCRIPTION("Pin GEM dma-buf via dynamic attach for VRAM accounting tests");
