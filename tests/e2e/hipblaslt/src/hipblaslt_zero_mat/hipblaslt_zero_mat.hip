@@ -10,6 +10,8 @@ SPDX-License-Identifier: MIT
 //
 //   e4m3_azero / e4m3_bzero / e5m2_azero / e5m2_bzero   (or "all")
 //
+// argv[1] == "legacy" runs the full-size scenario instead (see run_legacy).
+//
 // The FP8 encoding follows the device: FNUZ on gfx94x, OCP on gfx950 and newer.
 //
 // Output/compute are FP32 so the zero check is exact. FP8 scale pointers are set
@@ -19,6 +21,7 @@ SPDX-License-Identifier: MIT
 #include <hip/hip_runtime.h>
 #include <hipblaslt/hipblaslt.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -41,6 +44,17 @@ SPDX-License-Identifier: MIT
       return false;                                                                       \
     }                                                                                      \
   } while (0)
+
+// Counts elements of a BF16 buffer that are not +0 or -0. Inf and NaN have
+// nonzero magnitude bits, so they are counted too.
+__global__ void count_nonzero_bf16(const uint16_t* d, size_t n, unsigned long long* bad) {
+  unsigned long long local = 0;
+  for (size_t i = blockIdx.x * static_cast<size_t>(blockDim.x) + threadIdx.x; i < n;
+       i += static_cast<size_t>(gridDim.x) * blockDim.x) {
+    if (d[i] & 0x7FFF) ++local;
+  }
+  if (local) atomicAdd(bad, local);
+}
 
 namespace {
 
@@ -136,6 +150,113 @@ bool run_check(const std::string& name, hipDataType in_type, bool a_zero) {
   return ok;
 }
 
+// The full-size scenario: D = 1 * A^T * B + 1 * C
+// with A E4M3 (nonzero), B E5M2 (all zero), C BF16 (all zero) and D BF16, at
+// m=8192 n=32768 k=1024, one heuristic algorithm, 1000 runs. D is re-poisoned with
+// 0xCC bytes before each run, so a kernel that leaves any of D unwritten, or writes
+// a non-zero, Inf or NaN value, fails. The check runs on the GPU and has the same
+// rule as a host-side scan.
+bool run_legacy(hipDataType e4m3, hipDataType e5m2) {
+  constexpr int m = 8192, n = 32768, k = 1024, kIterations = 1000;
+  hipblasLtHandle_t handle;
+  HBLT_CHECK(hipblasLtCreate(&handle));
+
+  const size_t a_bytes = static_cast<size_t>(k) * m;
+  const size_t b_bytes = static_cast<size_t>(k) * n;
+  const size_t cd_elems = static_cast<size_t>(m) * n;
+  const size_t cd_bytes = cd_elems * sizeof(uint16_t);
+
+  // 0x01..0x7E are the finite positive values in every E4M3 encoding (OCP and FNUZ).
+  std::vector<uint8_t> hA(a_bytes);
+  for (size_t i = 0; i < a_bytes; ++i) hA[i] = static_cast<uint8_t>(1 + i % 0x7E);
+
+  void *dA = nullptr, *dB = nullptr, *dC = nullptr, *dD = nullptr;
+  HIP_CHECK(hipMalloc(&dA, a_bytes));
+  HIP_CHECK(hipMalloc(&dB, b_bytes));
+  HIP_CHECK(hipMalloc(&dC, cd_bytes));
+  HIP_CHECK(hipMalloc(&dD, cd_bytes));
+  HIP_CHECK(hipMemcpy(dA, hA.data(), a_bytes, hipMemcpyHostToDevice));
+  HIP_CHECK(hipMemset(dB, 0x00, b_bytes));
+  HIP_CHECK(hipMemset(dC, 0x00, cd_bytes));
+
+  float *dScaleA = nullptr, *dScaleB = nullptr;
+  unsigned long long* dBad = nullptr;
+  float one = 1.0f;
+  HIP_CHECK(hipMalloc(&dScaleA, sizeof(float)));
+  HIP_CHECK(hipMalloc(&dScaleB, sizeof(float)));
+  HIP_CHECK(hipMalloc(&dBad, sizeof(*dBad)));
+  HIP_CHECK(hipMemcpy(dScaleA, &one, sizeof(float), hipMemcpyHostToDevice));
+  HIP_CHECK(hipMemcpy(dScaleB, &one, sizeof(float), hipMemcpyHostToDevice));
+
+  hipblasLtMatmulDesc_t op;
+  HBLT_CHECK(hipblasLtMatmulDescCreate(&op, HIPBLAS_COMPUTE_32F, HIP_R_32F));
+  hipblasOperation_t opT = HIPBLAS_OP_T, opN = HIPBLAS_OP_N;
+  HBLT_CHECK(hipblasLtMatmulDescSetAttribute(op, HIPBLASLT_MATMUL_DESC_TRANSA, &opT, sizeof(opT)));
+  HBLT_CHECK(hipblasLtMatmulDescSetAttribute(op, HIPBLASLT_MATMUL_DESC_TRANSB, &opN, sizeof(opN)));
+  HBLT_CHECK(hipblasLtMatmulDescSetAttribute(op, HIPBLASLT_MATMUL_DESC_A_SCALE_POINTER, &dScaleA, sizeof(dScaleA)));
+  HBLT_CHECK(hipblasLtMatmulDescSetAttribute(op, HIPBLASLT_MATMUL_DESC_B_SCALE_POINTER, &dScaleB, sizeof(dScaleB)));
+
+  hipblasLtMatrixLayout_t lA, lB, lC, lD;
+  HBLT_CHECK(hipblasLtMatrixLayoutCreate(&lA, e4m3, k, m, k));
+  HBLT_CHECK(hipblasLtMatrixLayoutCreate(&lB, e5m2, k, n, k));
+  HBLT_CHECK(hipblasLtMatrixLayoutCreate(&lC, HIP_R_16BF, m, n, m));
+  HBLT_CHECK(hipblasLtMatrixLayoutCreate(&lD, HIP_R_16BF, m, n, m));
+
+  hipblasLtMatmulPreference_t pref;
+  HBLT_CHECK(hipblasLtMatmulPreferenceCreate(&pref));
+  size_t max_ws = 64 * 1024 * 1024;
+  HBLT_CHECK(hipblasLtMatmulPreferenceSetAttribute(pref, HIPBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES, &max_ws,
+                                                   sizeof(max_ws)));
+  hipblasLtMatmulHeuristicResult_t heur;
+  int found = 0;
+  hipblasStatus_t hs = hipblasLtMatmulAlgoGetHeuristic(handle, op, lA, lB, lC, lD, pref, 1, &heur, &found);
+  if (hs != HIPBLAS_STATUS_SUCCESS || found == 0) {
+    std::printf("FAIL: No valid hipBLASLt algorithms returned for the test configuration (status=%d).\n", (int)hs);
+    return false;
+  }
+  void* ws = nullptr;
+  if (heur.workspaceSize) HIP_CHECK(hipMalloc(&ws, heur.workspaceSize));
+
+  std::printf("Running zero-matrix validation for %d iterations (A:FP8, B:BF8 zero, C:BF16 zero, D:BF16).\n",
+              kIterations);
+  float alpha = 1.0f, beta = 1.0f;
+  bool ok = true;
+  for (int it = 0; it < kIterations; ++it) {
+    HIP_CHECK(hipMemset(dD, 0xCC, cd_bytes));
+    HIP_CHECK(hipMemset(dBad, 0, sizeof(*dBad)));
+    HBLT_CHECK(hipblasLtMatmul(handle, op, &alpha, dA, lA, dB, lB, &beta, dC, lC, dD, lD, &heur.algo, ws,
+                               heur.workspaceSize, nullptr));
+    hipLaunchKernelGGL(count_nonzero_bf16, dim3(1024), dim3(256), 0, 0, static_cast<const uint16_t*>(dD), cd_elems,
+                       dBad);
+    HIP_CHECK(hipGetLastError());
+    unsigned long long bad = 0;
+    HIP_CHECK(hipMemcpy(&bad, dBad, sizeof(bad), hipMemcpyDeviceToHost));
+    if (bad) {
+      std::printf("FAIL: Validation failed at iter=%d, invalid values=%llu.\n", it, bad);
+      ok = false;
+      break;
+    }
+  }
+  if (ok) std::printf("PASS: All %d iterations produced finite exact-zero output.\n", kIterations);
+
+  if (ws) HIP_CHECK(hipFree(ws));
+  hipblasLtMatmulPreferenceDestroy(pref);
+  hipblasLtMatrixLayoutDestroy(lA);
+  hipblasLtMatrixLayoutDestroy(lB);
+  hipblasLtMatrixLayoutDestroy(lC);
+  hipblasLtMatrixLayoutDestroy(lD);
+  hipblasLtMatmulDescDestroy(op);
+  HIP_CHECK(hipFree(dA));
+  HIP_CHECK(hipFree(dB));
+  HIP_CHECK(hipFree(dC));
+  HIP_CHECK(hipFree(dD));
+  HIP_CHECK(hipFree(dScaleA));
+  HIP_CHECK(hipFree(dScaleB));
+  HIP_CHECK(hipFree(dBad));
+  hipblasLtDestroy(handle);
+  return ok;
+}
+
 struct Check {
   const char* name;
   hipDataType in_type;
@@ -154,6 +275,11 @@ int main(int argc, char** argv) {
   const hipDataType e4m3 = fnuz ? HIP_R_8F_E4M3_FNUZ : HIP_R_8F_E4M3;
   const hipDataType e5m2 = fnuz ? HIP_R_8F_E5M2_FNUZ : HIP_R_8F_E5M2;
   std::printf("hipblaslt_zero_mat: arch=%s fp8=%s\n", known ? prop.gcnArchName : "unknown", fnuz ? "FNUZ" : "OCP");
+  if (sel == "legacy") {
+    const bool ok = run_legacy(e4m3, e5m2);
+    std::printf("hipblaslt_zero_mat legacy: %s\n", ok ? "PASSED" : "FAILED");
+    return ok ? 0 : 1;
+  }
   const Check checks[] = {
       {"e4m3_azero", e4m3, true},
       {"e4m3_bzero", e4m3, false},

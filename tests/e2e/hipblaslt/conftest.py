@@ -412,37 +412,56 @@ def hipblaslt_test_binary(rock_dir: str, cmake_executor) -> str:
     return str(binary)
 
 
+#: Libraries that may carry the solution-selection knob. Since hipBLASLt builds
+#: tensilelite as a shared library, the name lives in libtensilelite-host.
+_TENSILE_SELECTION_LIBRARIES = ("libhipblaslt.so*", "libtensilelite-host.so*")
+
+
 @pytest.fixture(scope="session")
-def require_tensile_solution_selection(rock_dir: str, cmake_executor) -> None:
-    """Skip when the installed hipBLASLt does not read the solution-selection knob.
+def require_tensile_solution_selection(rock_dir: str, cmake_executor, gpu_arch: str | None) -> None:
+    """Fail setup when the installed hipBLASLt does not read the solution-selection knob.
 
     hipBLASLt accepts ``TENSILE_SOLUTION_SELECTION_METHOD`` silently, emitting no
     diagnostic even for a nonsense value, so a build that stopped honouring it would
     still run the unit tests to a clean pass while exercising nothing about StreamK.
-    Probing the shipped library for the name keeps that degradation visible.
+    Probing the shipped libraries for the name keeps that degradation visible as a
+    setup error rather than a skip.
 
-    Best effort: when the library cannot be inspected the test proceeds rather than
-    skipping on an inconclusive result.
+    gfx950 is not probed: on MI350, Origami with Stream-K is the only selection
+    strategy and the knob has no effect (hipBLASLt docs/how-to/how-to-use-streamk.rst).
+
+    Best effort: when no library can be inspected the test proceeds rather than
+    failing on an inconclusive result.
     """
+    if (gpu_arch or "").startswith("gfx950"):
+        return
     needle = _TENSILE_SELECTION_ENV
-    library = pathlib.Path(rock_dir) / "lib" / "libhipblaslt.so"
+    lib_dir = pathlib.Path(rock_dir) / "lib"
     reason = (
-        f"installed hipBLASLt ({library}) does not reference {needle}; "
-        "this build cannot exercise StreamK solution selection"
+        f"no hipBLASLt library under {lib_dir} ({', '.join(_TENSILE_SELECTION_LIBRARIES)}) "
+        f"references {needle}; this build cannot exercise StreamK solution selection"
     )
 
     if cmake_executor is not None:
-        probe = cmake_executor.run(f"grep -qa {needle} {shlex.quote(str(library))}", timeout=120.0)
+        quoted = shlex.quote(str(lib_dir))
+        globs = " ".join(f"{quoted}/{pattern}" for pattern in _TENSILE_SELECTION_LIBRARIES)
+        probe = cmake_executor.run(f"grep -qa {needle} {globs} 2>/dev/null", timeout=120.0)
         # A non-zero exit means either "absent" or "could not read"; only treat a
-        # readable-but-absent library as a skip.
-        if not probe.ok and cmake_executor.run(f"test -r {shlex.quote(str(library))}").ok:
-            pytest.skip(reason)
+        # readable-but-absent library as a failure.
+        readable = cmake_executor.run(f'for f in {globs}; do [ -r "$f" ] && exit 0; done; exit 1')
+        if not probe.ok and readable.ok:
+            pytest.fail(reason)
         return
 
-    try:
-        found = needle.encode() in library.read_bytes()
-    except OSError as exc:
-        logger.warning("Could not inspect %s for %s (%s); continuing", library, needle, exc)
-        return
-    if not found:
-        pytest.skip(reason)
+    libraries = [path for pattern in _TENSILE_SELECTION_LIBRARIES for path in sorted(lib_dir.glob(pattern))]
+    inspected = False
+    for library in libraries:
+        try:
+            if needle.encode() in library.read_bytes():
+                return
+            inspected = True
+        except OSError as exc:
+            logger.warning("Could not inspect %s for %s (%s)", library, needle, exc)
+    if inspected:
+        pytest.fail(reason)
+    logger.warning("Could not inspect any of %s for %s; continuing", _TENSILE_SELECTION_LIBRARIES, needle)
