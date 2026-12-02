@@ -167,7 +167,7 @@ class PortAllocator:
     def _bindable(port: int) -> bool:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
             try:
-                sock.bind(("", port))
+                sock.bind((LOCALHOST, port))
             except OSError:
                 return False
         return True
@@ -252,6 +252,8 @@ def launch(server: Server, args: argparse.Namespace) -> None:
         "vllm.entrypoints.openai.api_server",
         "--model",
         args.model,
+        "--host",
+        LOCALHOST,
         "--port",
         str(server.port),
         "--tensor-parallel-size",
