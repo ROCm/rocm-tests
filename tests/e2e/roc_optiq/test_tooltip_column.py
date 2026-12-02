@@ -73,7 +73,7 @@ _TESTS_SUMMARY_RE = re.compile(
 _TEST_PASS_RE = re.compile(r"^\s*\[PASS\]", re.MULTILINE)
 
 # ---------------------------------------------------------------------------
-# Parse helpers (ported from parse_step_results / _count_status)
+# Parse helpers
 # ---------------------------------------------------------------------------
 
 
