@@ -13,12 +13,9 @@ Regression guard for kernel scheduling correctness under AMD_SERIALIZE_KERNEL.
 Binary compiled via CMake from:
     tests/e2e/hip_runtime/src/multi_stream_serialization.cpp
 
-Environment variables used (set by binary internally, no pre-export needed):
-    AMD_SERIALIZE_KERNEL=1    (set via setenv inside the binary)
-    KS_STREAMS=4              (default; overridden by env before launch)
-    KS_KERNELS=8              (smoke; default=40)
-    KS_ELEMENTS=65536         (smoke; default=262144)
-    KS_ROUNDS=8               (smoke; default=900)
+Runs at the binary's defaults (KS_STREAMS=4, KS_KERNELS=40, KS_ELEMENTS=262144,
+KS_ROUNDS=900).
+AMD_SERIALIZE_KERNEL=1 is set by the binary via setenv.
 
 runtime.fast is declared explicitly.
 """
@@ -32,14 +29,11 @@ def test_multi_stream_serialization(
     ld_path: dict,
     multi_stream_serialization_binary: str,
 ):
-    """Validate HIP multi-stream serialization correctness (smoke: 8 rounds)."""
+    """Validate HIP multi-stream serialization correctness (900 rounds of 4 x 40 kernels)."""
     ld = ld_path["LD_LIBRARY_PATH"]
-    # Smoke parameters: KS_ROUNDS=8, KS_KERNELS=8, KS_ELEMENTS=65536
-    # AMD_SERIALIZE_KERNEL is set internally by the binary via setenv().
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld}"
-        f" KS_ROUNDS=8 KS_KERNELS=8 KS_ELEMENTS=65536"
-        f" {multi_stream_serialization_binary}"
+        f"env LD_LIBRARY_PATH={ld} {multi_stream_serialization_binary}",
+        timeout=1200.0,
     )
     assert result.ok, (
         f"multi_stream_serialization failed (exit={result.exit_code}):\n"
