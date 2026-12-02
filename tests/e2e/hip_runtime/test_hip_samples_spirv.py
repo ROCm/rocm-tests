@@ -1,13 +1,14 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
-"""Build the representative HIP samples for SPIR-V and verify bundle + execution.
+"""Build the HIP samples for SPIR-V and verify bundle + execution.
 
-Reuses the exact single-GPU sample list from ``test_hip_samples`` (same
-ROCm/hip-tests sources); the only differences are the SPIR-V build fixture
+Runs the full single-GPU SPIR-V sample list:
+the samples of ``test_hip_samples`` (same ROCm/hip-tests sources) plus 2dshfl,
+dynamic_shared, inline_asm, the static-library host_functions sample and the CMake
+HIP-language sample. 14_gpu_arch runs only on gfx908. The differences
+from ``test_hip_samples`` are the SPIR-V build fixture
 (``-DCMAKE_HIP_ARCHITECTURES=amdgcnspirv``) and the added amdgcnspirv
-offload-bundle assertion. Multi-GPU / toolchain-special / arch-gated samples are
-intentionally left out of this representative set (mirrors ``test_hip_samples``);
-the multi-GPU case is covered separately below.
+offload-bundle assertion. The multi-GPU sample is covered separately below.
 """
 
 import pytest
@@ -15,18 +16,36 @@ import pytest
 from tests.common.spirv import assert_spirv_offload_bundle
 from tests.e2e.hip_runtime.test_hip_samples import _SAMPLES
 
+# Single-GPU SPIR-V samples beyond the test_hip_samples list.
+_SPIRV_EXTRA_SAMPLES = [
+    ("2_Cookbook/5_2dshfl", "2dshfl"),
+    ("2_Cookbook/6_dynamic_shared", "dynamic_shared"),
+    ("2_Cookbook/10_inline_asm", "inline_asm"),
+    ("2_Cookbook/14_gpu_arch", "gpuarch"),
+    ("2_Cookbook/15_static_library/host_functions", "test_opt_static"),
+    ("2_Cookbook/22_cmake_hip_lang", "square2"),
+]
+_SPIRV_SAMPLES = _SAMPLES + _SPIRV_EXTRA_SAMPLES
+
+# Samples that run on one arch only.
+_ARCH_ONLY_SAMPLES = {"2_Cookbook/14_gpu_arch": "gfx908"}
+
 
 @pytest.mark.runtime.medium
-@pytest.mark.parametrize(("sample_path", "exec_name"), _SAMPLES, ids=[s[0] for s in _SAMPLES])
+@pytest.mark.parametrize(("sample_path", "exec_name"), _SPIRV_SAMPLES, ids=[s[0] for s in _SPIRV_SAMPLES])
 def test_hip_samples_spirv(
     target_executor,
     ld_path: dict,
     rock_dir: str,
+    gpu_arch: str | None,
     hip_sample_spirv_build,
     sample_path: str,
     exec_name: str,
 ):
     """Build and run one HIP sample targeting SPIR-V."""
+    only_arch = _ARCH_ONLY_SAMPLES.get(sample_path)
+    if only_arch and not (gpu_arch or "").startswith(only_arch):
+        pytest.skip(f"{sample_path} runs only on {only_arch}")
     binary = hip_sample_spirv_build(sample_path, exec_name)
 
     assert_spirv_offload_bundle(target_executor, rock_dir, binary, f"hip sample {sample_path}")
