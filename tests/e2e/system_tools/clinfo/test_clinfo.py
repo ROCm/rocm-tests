@@ -42,6 +42,7 @@ def _device_count(stdout: str) -> int | None:
     return None
 
 
+@pytest.mark.ci.quick
 @pytest.mark.runtime.fast
 def test_clinfo(target_executor, rock_dir: str, ld_path: dict):
     """Run clinfo and validate its reported OpenCL GPU devices."""

@@ -62,7 +62,7 @@ Before applying any persona checklist, verify the basic infrastructure.
 
 ```
 Profile lookup: read CATEGORY_PROFILES[directory_prefix] from taxonomy.py
-Example: tests/e2e/hwq_heuristic/ → auto-injects hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
+Example: tests/e2e/hwq_heuristic/ → auto-injects hw.gpu, layer.runtime, ci.standard, e2e.stack, os.linux
 → Only flag missing runtime.* as an error; the other markers are NOT missing
 ```
 
@@ -79,7 +79,7 @@ Example: tests/e2e/hwq_heuristic/ → auto-injects hw.gpu, layer.runtime, ci.nig
 | `gpu_indices` + `hw.multi_gpu` on the same function | ERROR | Mutually exclusive |
 | `hw.multi_gpu` test with `gpu_count(N)` but target_executor not iterating | INFO | For `e2e.multinode` use `for exec_ in target_executor`; for single-node multi-GPU `target_executor.run()` suffices |
 | Marker dimension declared explicitly but already in the profile | INFO | Redundant; clean up for clarity but not a blocker |
-| `ci.pr` + `runtime.medium` on same function | CONFLICT — ERROR | Medium tests must not be in PR gate |
+| `ci.quick` + `runtime.medium` on same function | CONFLICT — ERROR | Medium tests must not be in PR gate |
 | `runtime.fast` label on a test that takes > 5 min | ERROR | Fix to `runtime.medium` or higher |
 | Invalid marker value (not in MARKER_SCHEMA) | ERROR | Replace with valid value |
 | Container test with `@pytest.mark.container(...)` but no `extra_run_flags` when bind-mounts are needed | WARNING | Check if runtime flags (ipc=host, bind mounts) are required |
@@ -144,11 +144,11 @@ Focus: Coverage gaps, missing failure modes, parametrize opportunities.
 #### Automation
 Focus: Marker accuracy, runtime weight vs actual wall time, CI gate placement.
 
-- `ci.pr` + `runtime.medium` = **CONFLICT** — medium tests must NOT be in the PR gate.
+- `ci.quick` + `runtime.medium` = **CONFLICT** — medium tests must NOT be in the PR gate.
 - `runtime.fast` on a test that actually takes > 5 min = wrong scheduler weight → longer nightly wall time.
 - `hw.multi_gpu` without `e2e.multinode` on a collective test → missing Allure grouping.
-- Soak tests must be `ci.weekly`, not `ci.nightly`.
-- Network-dependent or model-download tests must NOT be `ci.pr`.
+- Soak tests must be `ci.full`, not `ci.standard`.
+- Network-dependent or model-download tests must NOT be `ci.quick`.
 - Weekly soak tests must have an explicit `timeout=` on `target_executor.run()`.
 
 #### DevOps
@@ -174,7 +174,7 @@ OR
 ❌ ERROR: conftest.py missing — binary compilation must be in a session-scoped conftest fixture
 
 ### Marker Lint
-Profile for tests/e2e/<domain>/: hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
+Profile for tests/e2e/<domain>/: hw.gpu, layer.runtime, ci.standard, e2e.stack, os.linux
 ✅ runtime.medium declared on test_<name>()
 OR
 ❌ ERROR: test_<name>(): runtime.* not declared — always required explicitly (not in any profile)
@@ -210,7 +210,7 @@ Add new test functions or parametrize — **never remove or rename existing func
 | User says | Pattern to apply |
 |---|---|
 | "test more scenarios" / "parametrize" | `@pytest.mark.parametrize("<param>", [...])` on new or existing function |
-| "run longer" / "weekly" / "soak variant" | New function: `@pytest.mark.ci.weekly` + `runtime.soak` + `timeout=7200.0` |
+| "run longer" / "weekly" / "soak variant" | New function: `@pytest.mark.ci.full` + `runtime.soak` + `timeout=7200.0` |
 | "run on 2 GPUs" / "multi-GPU variant" | New function: `@pytest.mark.gpu_count(2)` on same `target_executor` |
 | "what if it fails" / "negative test" | New function with same `hw.gpu` markers; pass invalid argument; assert `not result.ok` + known error string in `result.stderr` |
 | "add metric parsing" | Add regex metric extraction + threshold assert after existing `result.ok` assertion |
@@ -241,10 +241,10 @@ def test_<name>_<param>(
     )
 ```
 
-**Weekly soak variant (overrides profile ci.nightly):**
+**Weekly soak variant (overrides profile ci.standard):**
 
 ```python
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.gpu_count(2)       # omit if single-GPU soak
 @pytest.mark.runtime.soak
 def test_<name>_weekly(
@@ -318,7 +318,7 @@ def <new_key>_binary(compile_binary) -> str:
 ADDED to tests/e2e/<domain>/test_<name>.py:
 
 + Lines <N>-<M>: test_<name>_weekly()
-+   @pytest.mark.ci.weekly
++   @pytest.mark.ci.full
 +   @pytest.mark.gpu_count(2)
 +   @pytest.mark.runtime.soak
 +   def test_<name>_weekly(target_executor, ld_path: dict, <binary>_binary: str):

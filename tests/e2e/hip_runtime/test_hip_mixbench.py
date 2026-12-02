@@ -10,7 +10,7 @@ Validates:
        half-precision floating point plus integer throughput sweeps.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/hip_runtime/:
-    hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
+    hw.gpu, layer.runtime, ci.standard, e2e.stack, os.linux
 
 Explicit markers:
     runtime.medium

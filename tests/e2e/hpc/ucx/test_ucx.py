@@ -18,6 +18,7 @@ OMP_NUM_THREADS = int(_OMP) if _OMP.isdigit() else None
 GTEST_TIMEOUT = float(os.environ.get("UCX_GTEST_TIMEOUT", "1800"))
 
 
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize("shard_index", SHARD_IDS, ids=lambda i: f"shard{i}of{NUM_SHARDS}")
 def test_ucx_rocm_gtest_suite(shard_index, target_executor, ld_path, ucx_build, ucx_gtest_binary):

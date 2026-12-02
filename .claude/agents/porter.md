@@ -246,19 +246,19 @@ extra_flags=[
 
 | Target directory | Auto-injected | What to declare |
 |---|---|---|
-| `tests/e2e/compiler/` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hwq_heuristic/` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hip_directed/` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hipblaslt/` | `hw.gpu`, `layer.math_lib`, `ci.nightly`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.nightly`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rocm_libs/` | `hw.gpu`, `layer.math_lib`, `ci.nightly`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rocm_examples/` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/kfd/` | `hw.gpu`, `layer.driver`, `ci.nightly`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rccl/` | `hw.multi_gpu`, `layer.math_lib`, `ci.nightly`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
-| `tests/e2e/hpc/quda/` | `hw.multi_gpu`, `layer.math_lib`, `ci.nightly`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
-| `tests/e2e/recovery/criu/` | `hw.gpu`, `layer.runtime`, `ci.weekly`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/system_tools/amd_smi/events/` | `hw.gpu`, `layer.runtime`, `ci.weekly`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/compiler/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hwq_heuristic/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hip_directed/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hipblaslt/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rocm_libs/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rocm_examples/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/kfd/` | `hw.gpu`, `layer.driver`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rccl/` | `hw.multi_gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
+| `tests/e2e/hpc/quda/` | `hw.multi_gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
+| `tests/e2e/recovery/criu/` | `hw.gpu`, `layer.runtime`, `ci.full`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/system_tools/amd_smi/events/` | `hw.gpu`, `layer.runtime`, `ci.full`, `e2e.stack`, `os.linux` | `runtime.*` only |
 | `tests/dry_run/` or new directory | none | All 4 required dimensions + `runtime.*` |
 
 **Marker accuracy rules:**
@@ -267,7 +267,7 @@ extra_flags=[
 - Tests that use `layer.math_lib` area profiles (`hipblaslt/`, `rocm_libs/`, etc.) must not declare `@pytest.mark.layer.runtime` — the profile already injects `layer.math_lib`. If the profile injects `layer.runtime` and the test is for a math library, override explicitly with `@pytest.mark.layer.math_lib`.
 - `@pytest.mark.xfail` tests must also carry a `ci.*` marker so the xfail is verified in CI. An xfail with no CI marker never runs and is never verified.
 - `@pytest.mark.xfail` requires `reason=` describing the known failure: `@pytest.mark.xfail(reason="Known <tool> failure; <brief description>")`.
-- `runtime.soak` tests must NOT be marked `ci.pr`. Soak-tier tests belong in `ci.nightly` or `ci.weekly`; only `runtime.fast` and `runtime.medium` are appropriate for the PR gate.
+- Pair `runtime.*` with `ci.*` per `RUNTIME_CI_PAIRING`: `runtime.fast` → `ci.quick`, `runtime.medium` → `ci.standard`, `runtime.soak` → `ci.full`. Mismatches are MarkerLinter warnings; `ci.comprehensive` is exempt. Component-scoped `ci.rl.<tier>` / `ci.rs.<tier>` follow the same pairing on the tier suffix.
 
 Estimate wall time from the source to assign `runtime.*`:
 
@@ -276,7 +276,7 @@ Estimate wall time from the source to assign `runtime.*`:
 | < 5 min | `runtime.fast` |
 | 5–30 min | `runtime.medium` |
 | 30 min – 2 hr | `runtime.soak` |
-| Hours | `runtime.soak` + `ci.weekly` |
+| Hours | `runtime.soak` + `ci.full` |
 
 ### Step 5 — Re-structure Output
 
@@ -929,7 +929,7 @@ def test_<name>_ctest_suite(<domain>_build_dir: str, target_executor):
 |---|---|---|
 | < 300 s | `runtime.fast` | `300.0` |
 | 300 – 1800 s | `runtime.medium` | `1800.0` |
-| > 1800 s | `runtime.soak` + `ci.weekly` | actual max + 20% buffer |
+| > 1800 s | `runtime.soak` + `ci.full` | actual max + 20% buffer |
 
 ---
 
@@ -1006,7 +1006,7 @@ Add or remove rows to match what was actually in the source.
 - Reference external project code without calling `external_build.assert_license_present()`
 - Include proprietary or NDA-restricted identifiers — stop the port and alert the user
 - Use `@pytest.mark.gpu_count("ALL")` — use an integer
-- Mark a `runtime.soak` test as `ci.pr` — soak tests must be `ci.nightly` or `ci.weekly`
+- Mark a `runtime.soak` test as `ci.quick` — soak tests must be `ci.standard` or `ci.full`
 - Use `@pytest.mark.xfail` without `reason=` and without a `ci.*` marker
 - Drop any assertion that was present in the original source
 - Use fewer parametrize variants than the original without documenting the reduction

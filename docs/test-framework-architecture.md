@@ -53,7 +53,7 @@ Test files call `Requisite Executor` and receive an `Execution Result` — they 
 ```
 pytest invocation
   └── conftest.py (root)
-        ├── MarkDecorator.__getattr__ patch   # enables @pytest.mark.ci.pr dotted syntax (pytest 7+)
+        ├── MarkDecorator.__getattr__ patch   # enables @pytest.mark.ci.quick dotted syntax (pytest 7+)
         └── pytest_plugins = [14 plugins, registration order matters]
               ├── markers_plugin      # FIRST: category-profile marker injection (CATEGORY_PROFILES)
               ├── session_plugin      # SECOND: framework_config, run_ctx, _attach_test_log
@@ -99,7 +99,7 @@ tests/
       fixtures.py                ensure_criu_runtime() / ensure_criu_runtime_target()
       steps.py                   criu_dump(), criu_restore(), attach_criu_log(), kill_pid()
       installer.py               Standalone CRIU + amdgpu_plugin build+install script
-  dry_run/                       ci.pr DryRun / cpu_only tests (no GPU required)
+  dry_run/                       ci.quick DryRun / cpu_only tests (no GPU required)
   e2e/
     compiler/                    hipcc and SPIR-V compilation tests; CompileSpec conftest registry
     hip_runtime/                 HIP driver API, multi-stream, IPC, multiprocess tests; CMake build
@@ -124,7 +124,7 @@ Every plugin is listed in `conftest.py -> pytest_plugins`. Pytest loads them lef
 
 2. `session_plugin` **must be second** (immediately after `markers_plugin`). It provides `framework_config` and `run_ctx` — foundational session fixtures that `remote_node_plugin`, `executor_plugin`, `health_plugin`, `builder_plugin`, and `install_plugin` all depend on. Unlike conftest-defined fixtures (which pytest scopes to tests below that conftest's directory), plugin-provided fixtures are globally visible regardless of directory layout, enabling enterprise or consumer repos to place test directories outside the public subtree without hitting fixture-not-found errors.
 
-**Dotted marker syntax:** `conftest.py` patches `MarkDecorator.__getattr__` to enable `@pytest.mark.ci.pr` notation. pytest 7+ removed this behaviour; the patch restores it by delegating `pytest.mark.ci.pr` to `getattr(pytest.mark, "ci.pr")`.
+**Dotted marker syntax:** `conftest.py` patches `MarkDecorator.__getattr__` to enable `@pytest.mark.ci.quick` notation. pytest 7+ removed this behaviour; the patch restores it by delegating `pytest.mark.ci.quick` to `getattr(pytest.mark, "ci.quick")`.
 
 | Plugin | CLI options added | Key fixtures provided |
 |---|---|---|
@@ -207,7 +207,7 @@ def test_kernel_with_monitoring(target_executor, cpu_executor):
 
 ```python
 @pytest.mark.hw.gpu
-@pytest.mark.ci.nightly
+@pytest.mark.ci.standard
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_benchmark_pinned(manual_gpu_allocator):
@@ -261,7 +261,7 @@ Use `--mock-gpu` to substitute `MockGpuDetector` (synthetic GPU list) for framew
 
 ```bash
 # Real hardware detection (default)
-pytest tests/e2e/ -m "hw.gpu and ci.nightly" -v
+pytest tests/e2e/ -m "hw.gpu and ci.standard" -v
 
 # Synthetic GPU list (framework testing only)
 pytest tests/ --mock-gpu --no-gpu -v
@@ -299,7 +299,7 @@ min_vram_free_mb  = 512   # HEALTH_FAIL if less than 512 MB VRAM free
 `--gpu-health-metrics METRICS` triggers an `amd-smi` snapshot **before and after each test**, attached to the Allure step:
 
 ```bash
-pytest tests/e2e/ -m "ci.nightly" --gpu-health-metrics temp,vram,ecc -v
+pytest tests/e2e/ -m "ci.standard" --gpu-health-metrics temp,vram,ecc -v
 ```
 
 Valid metric names: `temp`, `vram`, `util`, `ecc`, `clock`.
@@ -309,7 +309,7 @@ Valid metric names: `temp`, `vram`, `util`, `ecc`, `clock`.
 `--monitor-gpu` starts a `GpuBackgroundMonitor` for each test. Samples are written to `output/artifacts/executor-logs/<test>_gpu_monitor.log` at `monitor_interval_secs` intervals:
 
 ```bash
-pytest tests/e2e/ -m "ci.nightly" --monitor-gpu -v
+pytest tests/e2e/ -m "ci.standard" --monitor-gpu -v
 ```
 
 Configure via `rocm-test.toml`:
@@ -397,7 +397,7 @@ Every test function **must** carry at least one marker from each required dimens
 | Dimension | Required | Valid Values | Purpose |
 |---|---|---|---|
 | `hw.*` | **YES** | `gpu`, `multi_gpu`, `cpu_only` | Hardware gate — skips on incompatible runners |
-| `ci.*` | **YES** | `pr`, `nightly`, `weekly` | CI tier — controls runner provisioning and schedule |
+| `ci.*` | **YES** | `quick`, `standard`, `full`, `comprehensive` | CI tier — controls runner provisioning and schedule. (`quick`/`standard`/`full` pair with `runtime.fast`/`medium`/`soak`; mismatches are linter warnings. `comprehensive` has no pairing). Component-scoped alternatives: `rl.<tier>` (rocm-libraries) and `rs.<tier>` (rocm-systems), e.g. `ci.rl.quick`; any one satisfies the `ci` requirement, pairs on its tier suffix, and is *not* selected by `-m "ci.<tier>"`. Tiers nest for `-m` selection: `quick` ⊂ `standard` ⊂ `comprehensive` ⊂ `full` (e.g. `-m "ci.standard"` also runs `ci.quick`; same within `rl`/`rs`); `--ci-tier-exact` disables this. |
 | `layer.*` | **YES** | `runtime`, `math_lib` | ROCm stack layer — drives Allure grouping |
 | `runtime.*` | no* | `fast` (<5 min), `medium` (<30 min), `soak` (hours) | Wall-time weight — feeds `DynamicScheduler` |
 | `os.*` | no | `linux` | Platform gate — auto-skips on incompatible OS |
@@ -421,12 +421,12 @@ Every test function **must** carry at least one marker from each required dimens
 
 | Directory | Auto-injected markers |
 |---|---|
-| `tests/e2e/compiler` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `e2e.stack`, `os.linux` |
-| `tests/e2e/hip_runtime` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `e2e.stack`, `os.linux` |
-| `tests/e2e/hipblaslt` | `hw.gpu`, `layer.math_lib`, `ci.nightly`, `e2e.stack`, `os.linux` |
-| `tests/e2e/hwq_heuristic` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `e2e.stack`, `os.linux` |
-| `tests/e2e/rocm_libs` | `hw.gpu`, `layer.math_lib`, `ci.nightly`, `e2e.stack`, `os.linux` |
-| `tests/e2e/rocprim` | `hw.gpu`, `layer.math_lib`, `ci.nightly`, `e2e.stack`, `os.linux` |
+| `tests/e2e/compiler` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` |
+| `tests/e2e/hip_runtime` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` |
+| `tests/e2e/hipblaslt` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` |
+| `tests/e2e/hwq_heuristic` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` |
+| `tests/e2e/rocm_libs` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` |
+| `tests/e2e/rocprim` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` |
 
 `runtime.*` is intentionally absent from all profiles — duration varies per test and must always be declared explicitly on each function.
 
@@ -438,16 +438,16 @@ Every test function **must** carry at least one marker from each required dimens
 
 ```bash
 # Nightly GPU tests on a specific architecture
-pytest tests/e2e/ -m "hw.gpu and ci.nightly" --gpu-arch gfx942
+pytest tests/e2e/ -m "hw.gpu and ci.standard" --gpu-arch gfx942
 
 # Everything except multi-GPU tests
 pytest tests/ -m "not hw.multi_gpu" --no-gpu
 
 # Math-library layer tests
-pytest tests/ -m "layer.math_lib and ci.nightly"
+pytest tests/ -m "layer.math_lib and ci.standard"
 
 # Preview matched tests without executing
-pytest tests/ -m "hw.gpu and ci.nightly" --collect-only -q --no-gpu
+pytest tests/ -m "hw.gpu and ci.standard" --collect-only -q --no-gpu
 ```
 
 #### Allure Label Mapping
@@ -516,7 +516,7 @@ pytest tests/e2e/ --remote-node host.yaml -n 6 -v
 `--collect-runtimes PATH` writes a JSON file at session end with per-test wall-clock durations and outcomes — informational only, not used for scheduling.
 
 ```bash
-pytest tests/e2e/ -m "ci.nightly" --collect-runtimes build/runtimes.json
+pytest tests/e2e/ -m "ci.standard" --collect-runtimes build/runtimes.json
 ```
 
 #### Decision Guide
@@ -815,7 +815,7 @@ reporter.report_metric("throughput_GBps", 412.3)  # Numeric metric
 
 ```bash
 # Collect Allure results and generate report
-pytest tests/e2e/ -m "ci.nightly" --alluredir output/artifacts/allure-results -v
+pytest tests/e2e/ -m "ci.standard" --alluredir output/artifacts/allure-results -v
 allure generate output/artifacts/allure-results --clean -o build/allure-report
 allure open build/allure-report
 
@@ -1056,7 +1056,7 @@ No GPU required. Use this pattern for framework-level tests, config validation, 
 import pytest
 
 
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.hw.cpu_only
 @pytest.mark.runtime.fast
@@ -1066,7 +1066,7 @@ def test_framework_config_loaded(framework_config):
     assert framework_config.framework.log_level == "normal"
 
 
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.hw.cpu_only
 @pytest.mark.runtime.fast
@@ -1086,7 +1086,7 @@ pytest tests/dry_run/test_my_feature.py --no-gpu -v
 
 ### Single-GPU E2E Test
 
-Tests under `tests/e2e/compiler/` automatically receive `hw.gpu`, `layer.runtime`, `ci.nightly`, `e2e.stack`, `os.linux` from the category profile. Only `runtime.*` must be declared explicitly.
+Tests under `tests/e2e/compiler/` automatically receive `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` from the category profile. Only `runtime.*` must be declared explicitly.
 
 ```python
 # tests/e2e/compiler/test_my_kernel.py
@@ -1122,7 +1122,7 @@ import pytest
 
 @pytest.mark.hw.multi_gpu
 @pytest.mark.layer.math_lib
-@pytest.mark.ci.nightly
+@pytest.mark.ci.standard
 @pytest.mark.e2e.stack
 @pytest.mark.os.linux
 @pytest.mark.gpu_count(2)
@@ -1136,7 +1136,7 @@ def test_op_two_gpus(target_executor, my_binary):
 
 @pytest.mark.hw.multi_gpu
 @pytest.mark.layer.math_lib
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.e2e.stack
 @pytest.mark.os.linux
 @pytest.mark.gpu_count(4)
@@ -1227,29 +1227,29 @@ If the test passes on attempt 2 or 3, it is tagged **flaky** in Allure.
 source .venv/bin/activate
 
 # Run all nightly GPU tests on locally detected GPU
-pytest tests/e2e/ -m "hw.gpu and ci.nightly" -v --tb=short
+pytest tests/e2e/ -m "hw.gpu and ci.standard" -v --tb=short
 
 # Restrict to gfx942 architecture
-pytest tests/e2e/ -m "hw.gpu and ci.nightly" --gpu-arch gfx942 -v
+pytest tests/e2e/ -m "hw.gpu and ci.standard" --gpu-arch gfx942 -v
 
 # Stop on first failure with full traceback
-pytest tests/e2e/ -m "ci.nightly" -x --tb=long
+pytest tests/e2e/ -m "ci.standard" -x --tb=long
 
 # Preview what would run (no execution)
-pytest tests/e2e/ -m "hw.gpu and ci.nightly" --collect-only -q --no-gpu
+pytest tests/e2e/ -m "hw.gpu and ci.standard" --collect-only -q --no-gpu
 ```
 
 ### Local Multi-GPU Run with Dynamic Scheduling
 
 ```bash
 # DynamicScheduler distributes tests across 4 GPU workers
-pytest tests/e2e/ -m "hw.gpu and ci.nightly" -n 4 -v
+pytest tests/e2e/ -m "hw.gpu and ci.standard" -n 4 -v
 
 # Fastest time-to-first-result: single-GPU tests run first
-pytest tests/e2e/ -m "ci.nightly" -n 4 --schedule-policy resource-least -v
+pytest tests/e2e/ -m "ci.standard" -n 4 --schedule-policy resource-least -v
 
 # Collect wall-clock durations for all tests
-pytest tests/e2e/ -m "ci.nightly" -n 4 --collect-runtimes build/runtimes.json
+pytest tests/e2e/ -m "ci.standard" -n 4 --collect-runtimes build/runtimes.json
 ```
 
 ### Remote Fleet Run
@@ -1259,7 +1259,7 @@ pytest tests/e2e/ -m "ci.nightly" -n 4 --collect-runtimes build/runtimes.json
 pytest tests/e2e/ --remote-node host.yaml --no-gpu --collect-only -q
 
 # Run nightly tests across fleet with recommended worker count
-pytest tests/e2e/ -m "hw.gpu and ci.nightly" --remote-node host.yaml -n 6 -v
+pytest tests/e2e/ -m "hw.gpu and ci.standard" --remote-node host.yaml -n 6 -v
 
 # Increase acquire timeout for large suites
 pytest tests/e2e/ --remote-node host.yaml -n 6 --gpu-acquire-timeout 300 -v
@@ -1286,7 +1286,7 @@ pytest tests/e2e/ --remote-node host.yaml \
 pytest tests/ --no-gpu --html=build/report.html --self-contained-html -v
 
 # Allure results collection
-pytest tests/e2e/ -m "ci.nightly" \
+pytest tests/e2e/ -m "ci.standard" \
   --alluredir output/artifacts/allure-results -v
 
 # Generate and open Allure report
@@ -1301,13 +1301,13 @@ pytest tests/e2e/ --alluredir output/artifacts/allure-results --allure-db 5 -v
 
 ```bash
 # Point-in-time health snapshots before/after each test
-pytest tests/e2e/ -m "ci.nightly" --gpu-health-metrics temp,vram,ecc -v
+pytest tests/e2e/ -m "ci.standard" --gpu-health-metrics temp,vram,ecc -v
 
 # Continuous background GPU monitoring during tests
-pytest tests/e2e/ -m "ci.nightly" --monitor-gpu -v
+pytest tests/e2e/ -m "ci.standard" --monitor-gpu -v
 
 # Tune VRAM drain timing
-pytest tests/e2e/ -m "ci.nightly" --gpu-drain-secs 2.0 --gpu-drain-timeout 120 -v
+pytest tests/e2e/ -m "ci.standard" --gpu-drain-secs 2.0 --gpu-drain-timeout 120 -v
 ```
 
 Tune thresholds in `rocm-test.toml`:

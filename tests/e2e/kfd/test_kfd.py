@@ -14,12 +14,13 @@ ways, mirroring the original test's coverage:
     2. test_kfd_full_suite       -- the whole kfdtest suite (the original test's
                                     default ``./run_kfdtest.sh`` behavior).
     3. test_kfd_hmm_svm          -- the HMM/SVM path: KFDSVMRangeTest / KFDSVMEvictTest
-                                    (the original test's ``"HMM"`` case selection).
+                                    (the original test's ``"HMM"`` case selection);
+                                    ci.comprehensive tier.
     4. test_kfd_multi_gpu_parallel -- parallel multi-GPU mode via HSA_TEST_GPUS_NUM
                                     (the original test's ``--hsa_test_gpus_num`` option).
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/kfd/:
-    hw.gpu, layer.driver, ci.nightly, e2e.stack, os.linux
+    hw.gpu, layer.driver, ci.standard, e2e.stack, os.linux
 Per-function overrides below adjust hw.* / ci.* / runtime.* where needed.
 
 """
@@ -76,7 +77,7 @@ def test_kfd_smoke(
     assert "KFD" in result.stdout, f"kfdtest listed no KFD test suites:\n{result.stdout[:2000]}"
 
 
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.soak
 def test_kfd_full_suite(
     target_executor,
@@ -96,6 +97,7 @@ def test_kfd_full_suite(
     _assert_gtest_passed(result, "kfdtest full suite")
 
 
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.medium
 def test_kfd_hmm_svm(
     target_executor,

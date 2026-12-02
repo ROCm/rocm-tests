@@ -24,7 +24,7 @@ A single framework covers the full test spectrum: functional end-to-end validati
 
 > *Tests reach CI the moment they are pushed — no workflow edits required.*
 
-Enables shift-left validation: contributors run the full test suite on any development machine before touching a shared GPU runner, catching marker violations, fixture wiring errors, and logic regressions at the earliest possible stage. The framework enforces production quality test development practices — coding standards at pre-commit time, baseline fixtures enforce per-architecture performance contracts, and optional post-commit hooks. The in-built test retry harness captures deterministic artifact bundles on every failure so root-cause analysis is immediate rather than iterative. Marker dimensions (`ci.*`, `hw.*`, `layer.*`) automatically slot each test into the correct CI tier and runner the moment it is pushed — `ci.pr` tests execute on every pull request, `ci.nightly` on the scheduled GPU cluster — with zero edits to workflow YAML. Quality is gated at the initial stage of development.
+Enables shift-left validation: contributors run the full test suite on any development machine before touching a shared GPU runner, catching marker violations, fixture wiring errors, and logic regressions at the earliest possible stage. The framework enforces production quality test development practices — coding standards at pre-commit time, baseline fixtures enforce per-architecture performance contracts, and optional post-commit hooks. The in-built test retry harness captures deterministic artifact bundles on every failure so root-cause analysis is immediate rather than iterative. Marker dimensions (`ci.*`, `hw.*`, `layer.*`) automatically slot each test into the correct CI tier and runner the moment it is pushed — `ci.quick` tests execute on every pull request, `ci.standard` on the scheduled GPU cluster — with zero edits to workflow YAML. Quality is gated at the initial stage of development.
 
 The framework ships a curated set of agentic AI skills that give contributors a fully autonomous testing workflow. `/creator` generates a taxonomy-compliant, fixture-wired test file from a plain-language feature description or requirements document, handling marker resolution, fixture selection, and assertion structure automatically. `/refiner` applies a four-persona review to an existing test file, surfacing stability risks, coverage gaps, marker conflicts, and edge cases that manual review routinely misses. `/porter` migrates tests from external sources — shell scripts, raw Python, C++ gtest, or other frameworks — into fully compliant rocm-tests files, performing structured pattern substitution rather than a manual rewrite. Together these agents support the full test lifecycle: authoring from requirements, continuous quality validation, failure triaging through structured artifact analysis, and ingestion of tests from adjacent repositories or hardware bring-up scripts.
 
@@ -68,7 +68,7 @@ uv pip install -r requirements-dev.txt
 
 ```bash
 # Full nightly matrix for a specific architecture
-pytest tests/e2e/ -m "hw.gpu and ci.nightly" --gpu-arch gfx942 \
+pytest tests/e2e/ -m "hw.gpu and ci.standard" --gpu-arch gfx942 \
   --html=nightly_report.html --self-contained-html -v
 ```
 
@@ -76,7 +76,7 @@ pytest tests/e2e/ -m "hw.gpu and ci.nightly" --gpu-arch gfx942 \
 
 | Flag | Effect |
 |---|---|
-| `-m "<expression>"` | Select by marker (`hw.gpu and ci.pr`, `not hw.gpu`) |
+| `-m "<expression>"` | Select by marker (`hw.gpu and ci.quick`, `not hw.gpu`) |
 | `-k "<name>"` | Further filter by test name or keyword |
 | `--no-gpu` | Activate DryRun mode (no GPU required) |
 | `--collect-only -q` | Preview matched tests without running them |
@@ -124,7 +124,7 @@ pytest tests/e2e/<layer>/test_<name>.py --no-gpu -v
 
 ### Markers in Testcase (required vs optional)
 
-Each dimension is an independent axis of classification. A test carrying `hw.gpu`, `ci.nightly`, `layer.math_lib`, and `runtime.medium` is simultaneously a GPU test, a nightly-tier test, a math-library test, and a medium-duration test — these dimensions compose orthogonally, so any combination is a valid query with no special-casing required. As a test suite scales to thousands of tests across multiple GPU architectures, firmware versions, and ROCm releases, this orthogonality is what keeps execution control tractable: a single marker expression such as `hw.gpu and ci.nightly and layer.runtime` precisely selects the intended subset without enumerating individual test names or maintaining separate lists. CI workflows never need to be modified when a new test is added — the test's markers slot it into the correct runner and schedule automatically. The same mechanism drives Dynamic Scheduling: the `hw.*` dimension signals GPU slot requirements, `runtime.*` supplies duration weights for the LPT algorithm, and `gpu_count`/`gpu_vram` parametric markers allow the nodepool to pre-filter devices by capacity before any test begins — turning marker metadata into a live resource contract between the test and the infrastructure.
+Each dimension is an independent axis of classification. A test carrying `hw.gpu`, `ci.standard`, `layer.math_lib`, and `runtime.medium` is simultaneously a GPU test, a nightly-tier test, a math-library test, and a medium-duration test — these dimensions compose orthogonally, so any combination is a valid query with no special-casing required. As a test suite scales to thousands of tests across multiple GPU architectures, firmware versions, and ROCm releases, this orthogonality is what keeps execution control tractable: a single marker expression such as `hw.gpu and ci.standard and layer.runtime` precisely selects the intended subset without enumerating individual test names or maintaining separate lists. CI workflows never need to be modified when a new test is added — the test's markers slot it into the correct runner and schedule automatically. The same mechanism drives Dynamic Scheduling: the `hw.*` dimension signals GPU slot requirements, `runtime.*` supplies duration weights for the LPT algorithm, and `gpu_count`/`gpu_vram` parametric markers allow the nodepool to pre-filter devices by capacity before any test begins — turning marker metadata into a live resource contract between the test and the infrastructure.
 
 ### AI-assisted authoring (optional)
 
@@ -179,7 +179,7 @@ rocm-tests/
 │   ├── conftest.py                     # Test-level fixtures: mock_gpu_info, mock_ok/fail_result
 │   ├── common/                         # Shared test utilities — NOT test files (excluded via norecursedirs)
 │   │   └── _cmake_build.py             # cmake_build() + find_rocm_clangpp() shared by CMake-based conftests
-│   ├── dry_run/                        # Config and framework tests — no GPU required (ci.pr)
+│   ├── dry_run/                        # Config and framework tests — no GPU required (ci.quick)
 │   └── e2e/                            # End-to-end tests against the full ROCm stack
 │       └── rocprim/                    # Example: rocPRIM primitives and multi-GPU HMM tests
 │

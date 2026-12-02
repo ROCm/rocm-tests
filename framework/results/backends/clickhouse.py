@@ -96,7 +96,7 @@ CLICKHOUSE_TABLE_PATTERN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-
 _ERROR_MSG_LIMIT = 500
 
 # Regex to extract the first marker value for each dimension from pytest keywords
-_MARKER_RE = re.compile(r"^(hw|ci|layer|runtime)\.(\w+)$")
+_MARKER_RE = re.compile(r"^(hw|ci|layer|runtime)\.(\w+(?:\.\w+)?)$")  # ci.rl.quick → ("ci", "rl.quick")
 
 # ── Data classes ─────────────────────────────────────────────────────────────
 
@@ -152,7 +152,7 @@ class TestCaseResult:
         error_type: Exception class name, e.g. ``AssertionError``, or empty.
         error_message: First ``_ERROR_MSG_LIMIT`` chars of the failure ``longrepr``.
         hw_marker: Value of the ``hw.*`` marker, e.g. ``gpu``, ``multi_gpu``.
-        ci_marker: Value of the ``ci.*`` marker, e.g. ``nightly``, ``pr``.
+        ci_marker: Value of the ``ci.*`` marker, e.g. ``standard``, ``quick``, ``rl.quick``.
         layer_marker: Value of the ``layer.*`` marker, e.g. ``runtime``.
         runtime_marker: Value of the ``runtime.*`` marker, e.g. ``fast``.
         markers_raw: JSON array string of all keyword strings on the test.

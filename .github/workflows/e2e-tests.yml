@@ -37,7 +37,7 @@ on:
         type: string
         default: ''
       tests_filters:
-        description: 'pytest -m filter expression (e.g. "ci.nightly and hw.gpu")'
+        description: 'pytest -m filter expression (e.g. "ci.standard and hw.gpu")'
         required: true
         type: string
       source_repo:

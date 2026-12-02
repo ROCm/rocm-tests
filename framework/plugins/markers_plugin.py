@@ -8,15 +8,70 @@ Reads CATEGORY_PROFILES from taxonomy.py. For each test item, injects missing
 required-dimension markers based on the item's file path prefix. Function-level
 markers always win; this plugin only fills gaps. Must be loaded FIRST in
 pytest_plugins (markers_plugin.py → all other plugins).
+
+Also expands ``-m`` so a CI tier selects every tier below it (CI_TIER_ORDER):
+``-m "ci.standard"`` runs as ``-m "(ci.standard or ci.quick)"``. Pass
+``--ci-tier-exact`` to match tiers literally.
 """
 
 from __future__ import annotations
 
 import pathlib
+import re
 
 import pytest
 
-from framework.markers.taxonomy import CATEGORY_PROFILES
+from framework.markers.taxonomy import CATEGORY_PROFILES, CI_COMPONENTS, CI_TIER_ORDER
+
+# ci.<tier> or ci.<component>.<tier>, not part of a longer dotted identifier.
+_CI_TIER_RE = re.compile(
+    r"(?<![\w.])ci\.(?:(?P<component>" + "|".join(CI_COMPONENTS) + r")\.)?"
+    r"(?P<tier>" + "|".join(CI_TIER_ORDER) + r")(?![\w.])"
+)
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Register the opt-out for CI tier expansion."""
+    parser.getgroup("rocm-markers").addoption(
+        "--ci-tier-exact",
+        action="store_true",
+        default=False,
+        help="Match ci.* tiers in -m literally instead of also selecting lower tiers "
+        "(by default ci.standard also selects ci.quick, ci.comprehensive selects ci.standard, ...).",
+    )
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_configure(config: pytest.Config) -> None:
+    """Rewrite -m so each ci tier also selects the tiers below it."""
+    markexpr = getattr(config.option, "markexpr", "")
+    if markexpr and not config.getoption("--ci-tier-exact"):
+        config.option.markexpr = expand_ci_tiers(markexpr)
+
+
+def expand_ci_tiers(markexpr: str) -> str:
+    """Expand each ci tier in a -m expression to include all lower tiers.
+
+    Idempotent: an already expanded expression is returned unchanged.
+
+    Args:
+        markexpr: pytest -m expression, e.g. ``"ci.standard and hw.gpu"``.
+
+    Returns:
+        Expression with tiers expanded, e.g. ``"(ci.standard or ci.quick) and hw.gpu"``.
+    """
+
+    def _expand(match: re.Match) -> str:
+        prefix = f"ci.{match['component']}." if match["component"] else "ci."
+        tiers = CI_TIER_ORDER[: CI_TIER_ORDER.index(match["tier"]) + 1]
+        if len(tiers) == 1:
+            return match.group(0)
+        # Already expanded (e.g. re-run on an xdist worker): the next lower tier follows directly.
+        if match.string.startswith(f" or {prefix}{tiers[-2]}", match.end()):
+            return match.group(0)
+        return "(" + " or ".join(prefix + t for t in reversed(tiers)) + ")"
+
+    return _CI_TIER_RE.sub(_expand, markexpr)
 
 
 def pytest_collection_modifyitems(  # pylint: disable=unused-argument

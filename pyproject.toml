@@ -48,7 +48,7 @@ markers = [
     # Dimension namespaces — registered so @pytest.mark.dim.val doesn't warn
     # on the intermediate 'dim' mark created by Python attribute lookup.
     "hw: hardware requirement dimension (use hw.gpu / hw.multi_gpu / hw.cpu_only)",
-    "ci: CI gate dimension (use ci.pr / ci.nightly / ci.weekly / ci.smoke_e2e)",
+    "ci: CI tier dimension (use ci.quick / ci.standard / ci.full / ci.comprehensive / ci.smoke_e2e)",
     "layer: ROCm stack layer dimension (use layer.driver / layer.runtime / …)",
     "runtime: expected duration dimension (use runtime.fast / runtime.medium / …)",
     "os: target platform dimension (use os.linux / os.windows / os.wsl / os.both)",
@@ -61,9 +61,20 @@ markers = [
     "hw.multi_gpu: requires two or more AMD GPUs",
     "hw.cpu_only: no GPU hardware required",
     # CI gate
-    "ci.pr: run on every pull request (DryRun-safe, < 5 min)",
-    "ci.nightly: run in nightly CI (GPU required, < 30 min/test)",
-    "ci.weekly: run in weekly CI (GPU required, hours)",
+    "ci.quick: fast gate, every pull request (DryRun-safe, pairs with runtime.fast)",
+    "ci.standard: standard GPU tier (< 30 min/test, pairs with runtime.medium)",
+    "ci.full: full GPU tier (hours, pairs with runtime.soak)",
+    "ci.comprehensive: extended coverage suite, run in its own testplan job (no runtime pairing)",
+    "ci.rl: rocm-libraries component-scoped CI tiers (ci.rl.quick / standard / full / comprehensive)",
+    "ci.rs: rocm-systems component-scoped CI tiers (ci.rs.quick / standard / full / comprehensive)",
+    "ci.rl.quick: rocm-libraries fast gate (pairs with runtime.fast)",
+    "ci.rl.standard: rocm-libraries standard GPU tier (pairs with runtime.medium)",
+    "ci.rl.full: rocm-libraries full GPU tier (pairs with runtime.soak)",
+    "ci.rl.comprehensive: rocm-libraries extended coverage suite (no runtime pairing)",
+    "ci.rs.quick: rocm-systems fast gate (pairs with runtime.fast)",
+    "ci.rs.standard: rocm-systems standard GPU tier (pairs with runtime.medium)",
+    "ci.rs.full: rocm-systems full GPU tier (pairs with runtime.soak)",
+    "ci.rs.comprehensive: rocm-systems extended coverage suite (no runtime pairing)",
     "ci.smoke_e2e: smoke E2E test",
     # ROCm stack layer (Examples)
     "layer.driver: tests the amdgpu kernel driver layer",

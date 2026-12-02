@@ -19,7 +19,7 @@ Verify the wiring before writing code:
 
 ```bash
 pytest tests/ --collect-only -q --no-gpu   # must collect without errors
-pytest tests/ -m "ci.pr" --no-gpu -v       # run the PR gate
+pytest tests/ -m "ci.quick" --no-gpu -v       # run the PR gate
 ```
 
 ---
@@ -29,9 +29,9 @@ pytest tests/ -m "ci.pr" --no-gpu -v       # run the PR gate
 | Goal | Command |
 |---|---|
 | Run a single test (no GPU) | `pytest tests/dry_run/test_config_loader.py -v` |
-| Collect only (preview) | `pytest tests/e2e/ -m "hw.gpu and ci.nightly" --collect-only -q --no-gpu` |
-| Run nightly on local GPU | `pytest tests/e2e/ -m "hw.gpu and ci.nightly" --gpu-arch gfx942 -v` |
-| Run against a remote fleet | `pytest tests/e2e/ -m "hw.gpu and ci.nightly" --remote-node host.yaml -n 4 -v` |
+| Collect only (preview) | `pytest tests/e2e/ -m "hw.gpu and ci.standard" --collect-only -q --no-gpu` |
+| Run nightly on local GPU | `pytest tests/e2e/ -m "hw.gpu and ci.standard" --gpu-arch gfx942 -v` |
+| Run against a remote fleet | `pytest tests/e2e/ -m "hw.gpu and ci.standard" --remote-node host.yaml -n 4 -v` |
 | Pre-install ROCm on fleet | `pytest tests/e2e/ --remote-node host.yaml --pre-install rocm=6.4.0 -n 4 -v` |
 | Pre-install OS packages | `pytest tests/e2e/ --remote-node host.yaml --pre-install pkg=curl,wget -v` |
 | Pre-install PyTorch (auto) | `pytest tests/e2e/ --remote-node host.yaml --pre-install "pytorch=mode=auto" -v` |
@@ -53,7 +53,7 @@ pytest tests/ -m "ci.pr" --no-gpu -v       # run the PR gate
 
 ```
 conftest.py (root)
-    ├── MarkDecorator.__getattr__ patch   # enables @pytest.mark.ci.pr dotted syntax
+    ├── MarkDecorator.__getattr__ patch   # enables @pytest.mark.ci.quick dotted syntax
     └── pytest_plugins → framework/plugins/*.py   (registration order matters)
             ├── markers_plugin.py       # FIRST: category-profile marker injection
             ├── session_plugin.py       # SECOND: framework_config, run_ctx, _attach_test_log
@@ -89,7 +89,7 @@ tests/
         spirv.py             # assert_spirv_offload_bundle() — SPIR-V validation helper
         ml_provisioning/     # PyTorch provisioning engine (see PyTorch Workflow below)
         criu/                # CRIU checkpoint-restore build + runtime helpers (see CRIU below)
-    dry_run/                 # PR-gate tests: config, DryRun, scheduling (no GPU required, ci.pr)
+    dry_run/                 # PR-gate tests: config, DryRun, scheduling (no GPU required, ci.quick)
     e2e/
         compiler/            # hipcc and SPIR-V compilation tests
         hip_runtime/         # HIP driver API, multi-stream, IPC, multiprocess tests
@@ -121,7 +121,7 @@ Every test function must carry **at least one marker from each required dimensio
 | Dimension | Required | Values |
 |---|---|---|
 | `hw.*` | YES | `gpu`, `multi_gpu`, `cpu_only` |
-| `ci.*` | YES | `pr`, `nightly`, `weekly` |
+| `ci.*` | YES | `quick`, `standard`, `full`, `comprehensive` (`quick`/`standard`/`full` pair with `runtime.fast`/`medium`/`soak`; mismatches are linter warnings. `comprehensive` has no pairing). Component-scoped alternatives: `rl.<tier>` (rocm-libraries) and `rs.<tier>` (rocm-systems), e.g. `ci.rl.quick`; any one satisfies the `ci` requirement, pairs on its tier suffix, and is *not* selected by `-m "ci.<tier>"`. Tiers nest for `-m` selection: `quick` ⊂ `standard` ⊂ `comprehensive` ⊂ `full` (e.g. `-m "ci.standard"` also runs `ci.quick`; same within `rl`/`rs`); `--ci-tier-exact` disables this. |
 | `layer.*` | YES | `runtime`, `math_lib` |
 | `runtime.*` | no¹ | `fast` (<5 min), `medium` (<30 min), `soak` (hours) |
 | `os.*` | no | `linux` |
@@ -131,7 +131,7 @@ Every test function must carry **at least one marker from each required dimensio
 
 **Authoritative source:** `framework/markers/taxonomy.py → MARKER_SCHEMA`. Add new values there first; never add them only in test files.
 
-**Dotted syntax** (`@pytest.mark.ci.nightly`) is enabled by a `MarkDecorator.__getattr__` patch in `conftest.py`.
+**Dotted syntax** (`@pytest.mark.ci.standard`) is enabled by a `MarkDecorator.__getattr__` patch in `conftest.py`.
 
 **Parametric markers** (not dimension-enforced):
 
@@ -148,17 +148,17 @@ Every test function must carry **at least one marker from each required dimensio
 
 | Directory | Auto-injected markers |
 |---|---|
-| `tests/e2e/compiler/` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `os.linux` |
-| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `os.linux` |
-| `tests/e2e/hipblaslt/` | `hw.gpu`, `layer.math_lib`, `ci.nightly`, `os.linux` |
-| `tests/e2e/hwq_heuristic/` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `os.linux` |
-| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.nightly`, `os.linux` |
-| `tests/e2e/rocm_libs/` | `hw.gpu`, `layer.math_lib`, `ci.nightly`, `os.linux` |
+| `tests/e2e/compiler/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `os.linux` |
+| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `os.linux` |
+| `tests/e2e/hipblaslt/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `os.linux` |
+| `tests/e2e/hwq_heuristic/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `os.linux` |
+| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `os.linux` |
+| `tests/e2e/rocm_libs/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `os.linux` |
 
 **Minimum valid test:**
 
 ```python
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.hw.cpu_only
 @pytest.mark.runtime.fast
@@ -501,6 +501,7 @@ HOST_IDX_2:
 | `--vram-headroom-gb GB` | 2.0 | `scheduling_plugin` |
 | `--container-mode` | off | `executor_plugin` |
 | `--container-image IMAGE` | — | `executor_plugin` |
+| `--ci-tier-exact` | off | `markers_plugin` |
 | `--retry-count N` | 0 | `retry_plugin` |
 | `--rock-dir PATH` | — | `builder_plugin` |
 | `--compiler-build-dir PATH` | `output/test-binaries/` | `builder_plugin` |

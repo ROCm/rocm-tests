@@ -100,7 +100,7 @@ def test_hwq_per_device_independence_two_gpu_p2p(
 
 @pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count(8)
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.medium
 def test_hwq_per_device_independence_eight_gpu_p2p(
     target_executor,

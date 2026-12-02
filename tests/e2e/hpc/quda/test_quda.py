@@ -24,7 +24,7 @@ tests/e2e/hpc/quda/):
     hw.gpu / hw.multi_gpu -- chosen from QUDA_NUM_GPUS (single vs multi GPU)
     gpu_count(N)  -- acquire N=QUDA_NUM_GPUS GPUs from one node
     layer.math_lib -- QUDA is a GPU compute (lattice-QCD solver) library
-    ci.nightly    -- third-party build + full ctest suite (from CATEGORY_PROFILE)
+    ci.standard    -- third-party build + full ctest suite (from CATEGORY_PROFILE)
     e2e.stack     -- full-stack end-to-end scenario
     os.linux      -- bash/cmake/clang++ build path is Linux-only
     runtime.medium -- ctest suite runs ~15 min (build is a separate session fixture)

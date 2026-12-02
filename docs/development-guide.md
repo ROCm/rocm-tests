@@ -24,7 +24,7 @@ Verify everything is wired up before writing any code:
 pytest tests/ --collect-only -q --no-gpu
 
 # Run the sanity tests
-pytest tests/ -m "ci.nightly" --no-gpu -v
+pytest tests/ -m "ci.standard" --no-gpu -v
 ```
 
 ---
@@ -37,7 +37,7 @@ control where and when a test runs and power smart GPU scheduling.
 | Dimension | Required | Values |
 |---|---|---|
 | `hw.*` | YES | `gpu`, `multi_gpu`, `cpu_only` |
-| `ci.*` | YES | `pr`, `nightly`, `weekly` |
+| `ci.*` | YES | `quick`, `standard`, `full`, `comprehensive` (`quick`/`standard`/`full` pair with `runtime.fast`/`medium`/`soak`; mismatches are linter warnings. `comprehensive` has no pairing). Component-scoped alternatives: `rl.<tier>` (rocm-libraries) and `rs.<tier>` (rocm-systems), e.g. `ci.rl.quick`; any one satisfies the `ci` requirement, pairs on its tier suffix, and is *not* selected by `-m "ci.<tier>"`. Tiers nest for `-m` selection: `quick` ⊂ `standard` ⊂ `comprehensive` ⊂ `full` (e.g. `-m "ci.standard"` also runs `ci.quick`; same within `rl`/`rs`); `--ci-tier-exact` disables this. |
 | `layer.*` | YES | `runtime`, `math_lib` |
 | `runtime.*` | no¹ | `fast` (<5 min), `medium` (<30 min), `soak` (hours) |
 | `os.*` | no | `linux` |
@@ -47,7 +47,7 @@ control where and when a test runs and power smart GPU scheduling.
 **Authoritative source:** `framework/markers/taxonomy.py → MARKER_SCHEMA`. Never add new
 marker values only in test files — add them to `MARKER_SCHEMA` first.
 
-**Dotted syntax** (`@pytest.mark.ci.nightly`) is enabled by a `MarkDecorator.__getattr__` patch
+**Dotted syntax** (`@pytest.mark.ci.standard`) is enabled by a `MarkDecorator.__getattr__` patch
 in `conftest.py`. IDE linters may flag it — this is expected.
 
 **Parametric markers** (not dimension-enforced):
@@ -85,7 +85,7 @@ workflows or repositories.
 **Minimum valid test:**
 
 ```python
-@pytest.mark.ci.nightly
+@pytest.mark.ci.standard
 @pytest.mark.hw.cpu_only
 @pytest.mark.runtime.fast
 def test_example(dry_run_executor):
@@ -110,8 +110,8 @@ Example auto-injected profiles:
 
 | Directory | Auto-injected markers |
 |---|---|
-| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.nightly`, `os.linux` |
-| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.nightly`, `os.linux` |
+| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `os.linux` |
+| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `os.linux` |
 
 ### Creating a new test area
 
@@ -119,7 +119,7 @@ Example auto-injected profiles:
 
    ```python
    "tests/e2e/my_feature": [
-       "hw.gpu", "layer.runtime", "ci.nightly", "os.linux",
+       "hw.gpu", "layer.runtime", "ci.standard", "os.linux",
    ],
    ```
 
@@ -234,17 +234,17 @@ def test_allreduce_two_gpus(target_executor, my_binary):
 pytest tests/e2e/my_feature/ --collect-only -q --no-gpu
 
 # Run against real GPU
-pytest tests/e2e/my_feature/ -m "hw.gpu and ci.nightly" -v
+pytest tests/e2e/my_feature/ -m "hw.gpu and ci.standard" -v
 
 # Full nightly matrix for a specific architecture
-pytest tests/e2e/my_feature/ -m "hw.gpu and ci.nightly" --gpu-arch gfx942 -v
+pytest tests/e2e/my_feature/ -m "hw.gpu and ci.standard" --gpu-arch gfx942 -v
 ```
 
 **Common pytest flags:**
 
 | Flag | Effect |
 |---|---|
-| `-m "<expression>"` | Select by marker (`hw.gpu and ci.nightly`, `not hw.gpu`) |
+| `-m "<expression>"` | Select by marker (`hw.gpu and ci.standard`, `not hw.gpu`) |
 | `--no-gpu` | DryRun mode — no GPU required |
 | `--collect-only -q` | Preview matched tests without running |
 | `-x` | Stop after the first failure |

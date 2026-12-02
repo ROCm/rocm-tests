@@ -1445,7 +1445,7 @@ def target_executor(request, framework_config, node_pool):  # noqa: C901
     Example — single GPU::
 
         @pytest.mark.hw.gpu
-        @pytest.mark.ci.nightly
+        @pytest.mark.ci.standard
         @pytest.mark.layer.runtime
         @pytest.mark.runtime.fast
         def test_hip_device_count(target_executor):
@@ -1456,7 +1456,7 @@ def target_executor(request, framework_config, node_pool):  # noqa: C901
 
         @pytest.mark.hw.multi_gpu
         @pytest.mark.gpu_count(2)
-        @pytest.mark.ci.nightly
+        @pytest.mark.ci.standard
         @pytest.mark.layer.math_lib
         @pytest.mark.runtime.medium
         def test_rccl_allreduce(target_executor):
@@ -1467,7 +1467,7 @@ def target_executor(request, framework_config, node_pool):  # noqa: C901
 
         @pytest.mark.e2e.multinode
         @pytest.mark.gpu_count(1)
-        @pytest.mark.ci.nightly
+        @pytest.mark.ci.standard
         @pytest.mark.layer.math_lib
         @pytest.mark.runtime.medium
         def test_rccl_multinode(target_executor):
@@ -1708,7 +1708,7 @@ def multi_gpu_fixture(request, framework_config, node_pool):
     Example::
 
         @pytest.mark.hw.multi_gpu
-        @pytest.mark.ci.nightly
+        @pytest.mark.ci.standard
         @pytest.mark.layer.math_lib
         @pytest.mark.e2e.stack
         @pytest.mark.runtime.medium
@@ -1780,7 +1780,7 @@ def multi_node_fixture(request, framework_config, node_pool):
     Example::
 
         @pytest.mark.hw.multi_gpu
-        @pytest.mark.ci.nightly
+        @pytest.mark.ci.standard
         @pytest.mark.layer.math_lib
         @pytest.mark.e2e.multinode
         @pytest.mark.runtime.medium
