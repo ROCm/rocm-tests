@@ -12,20 +12,19 @@ if(NOT GPU_ARCH)
     set(GPU_ARCH "gfx90a")
 endif()
 
+# Find HIP package
+find_package(HIP REQUIRED)
+
 # gpu_tenant_workload: multi-tenant concurrent integrity test
 add_executable(gpu_tenant_workload gpu_tenant_workload.cpp)
+target_link_libraries(gpu_tenant_workload PRIVATE hip::host)
 target_compile_options(gpu_tenant_workload PRIVATE -O2)
-set_target_properties(gpu_tenant_workload PROPERTIES HIP_STANDARD 17)
 target_compile_definitions(gpu_tenant_workload PRIVATE __HIP_PLATFORM_AMD__)
-if(HIP_COMPILER STREQUAL clang)
-    target_compile_options(gpu_tenant_workload PRIVATE --offload-arch=${GPU_ARCH})
-endif()
+set_target_properties(gpu_tenant_workload PROPERTIES HIP_STANDARD 17)
 
 # hip_ipc_test: HIP IPC cross-process memory sharing test
 add_executable(hip_ipc_test hip_ipc_test.cpp)
+target_link_libraries(hip_ipc_test PRIVATE hip::host)
 target_compile_options(hip_ipc_test PRIVATE -O2)
-set_target_properties(hip_ipc_test PROPERTIES HIP_STANDARD 17)
 target_compile_definitions(hip_ipc_test PRIVATE __HIP_PLATFORM_AMD__)
-if(HIP_COMPILER STREQUAL clang)
-    target_compile_options(hip_ipc_test PRIVATE --offload-arch=${GPU_ARCH})
-endif()
+set_target_properties(hip_ipc_test PROPERTIES HIP_STANDARD 17)

@@ -42,6 +42,7 @@ def _parse_results_file(results_path: str) -> dict:
 @pytest.mark.ci.nightly
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.soak
+@pytest.mark.os.linux
 def test_container_multi_tenant(
     target_executor,
     tenant_workload_binary,
