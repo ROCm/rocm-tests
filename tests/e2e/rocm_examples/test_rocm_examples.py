@@ -6,14 +6,16 @@ The full CTest suite is bucketed into a few stable categories (by test-name
 prefix) and each runs as its own parametrized test, so a failure isolates to an
 area (e.g. env-dependent tools) instead of reddening the whole suite.
 
-A sample whose binary was never built -- because it needs a ROCm component the
-install does not ship (e.g. Applications/monte_carlo_pi needs hipCUB, absent
-from the nightly split-artifact install) -- shows up in CTest as "Not Run". Such
-a category is reported as SKIPPED ("binary not available") rather than FAILED, so
-missing infrastructure is distinguished from a sample that ran and failed.
+A sample whose binary was never built shows up in CTest as "Not Run". That is a
+build failure and fails the category, unless the sample is listed in
+``_OPTIONAL_COMPONENT_SAMPLES`` and its component is not installed (e.g.
+Applications/monte_carlo_pi needs hipCUB, absent from the nightly split-artifact
+install). Those samples are named in a warning and the category passes on the rest.
 """
 
 import re
+import shlex
+import warnings
 
 import pytest
 
@@ -74,6 +76,13 @@ _FAILED_LINE = re.compile(r"^\s*\d+\s*-\s*(?P<name>\S+)\s*\((?P<status>[^)]+)\)\
 _NOT_AVAILABLE_STATUS = "not run"
 
 
+#: Samples that need a ROCm component some installs do not ship:
+#: CTest name -> (component, path under rock_dir that exists when it is installed).
+_OPTIONAL_COMPONENT_SAMPLES = {
+    "applications_monte_carlo_pi": ("hipCUB", "include/hipcub/hipcub.hpp"),
+}
+
+
 def _partition_ctest_failures(out: str) -> tuple[list[str], list[str]]:
     """Split CTest failure lines into (not-available, real-failure) name lists."""
     not_available: list[str] = []
@@ -88,6 +97,22 @@ def _partition_ctest_failures(out: str) -> tuple[list[str], list[str]]:
         else:
             real_failures.append(entry)
     return not_available, real_failures
+
+
+def _split_not_run(target_executor, rock_dir: str, not_run: list[str]) -> tuple[list[str], list[str]]:
+    """Split "Not Run" entries into (optional component absent, configured but not built)."""
+    component_absent: list[str] = []
+    unbuilt: list[str] = []
+    for entry in not_run:
+        name = entry.split(" ", 1)[0]
+        optional = _OPTIONAL_COMPONENT_SAMPLES.get(name)
+        if optional:
+            component, path = optional
+            if not target_executor.run(f"test -e {shlex.quote(f'{rock_dir}/{path}')}", timeout=60).ok:
+                component_absent.append(f"{name} ({component} not installed)")
+                continue
+        unbuilt.append(entry)
+    return component_absent, unbuilt
 
 
 # Binaries the "tools" bucket (rocgdb/rocprof/rocprofv3 samples) invokes. They
@@ -157,21 +182,59 @@ def test_rocm_examples(
     if result.ok and "100% tests passed" in result.stdout:
         return
 
-    # Not fully green. Separate samples whose binary was never built (component
-    # not shipped -> "Not Run") from samples that ran and failed. Real failures
-    # still fail the test; a category red *only* because of missing binaries is a
-    # skip ("binary not available"), so absent infrastructure never masquerades as
-    # a product defect and never blocks the suite.
-    not_available, real_failures = _partition_ctest_failures(result.stdout)
-    if not real_failures and not_available:
-        pytest.skip(
-            f"rocm-examples category {category!r}: "
-            f"{len(not_available)} sample binary(ies) not available in this install "
-            f"(required ROCm component not shipped): {', '.join(not_available)}"
-        )
-    fully_green = result.ok and "100% tests passed" in result.stdout
-    assert fully_green, (
+    # Not fully green. The run is accepted only when every failure is a "Not Run"
+    # sample whose optional component this install lacks.
+    not_run, real_failures = _partition_ctest_failures(result.stdout)
+    component_absent, unbuilt = _split_not_run(target_executor, rock_dir, not_run)
+    accepted = bool(component_absent) and not real_failures and not unbuilt and "tests passed" in result.stdout
+    assert accepted, (
         f"rocm-examples category {category!r} CTest not fully green (exit={result.exit_code}):\n"
-        + (f"binaries not available (skipped-if-alone): {', '.join(not_available)}\n" if not_available else "")
+        + (f"configured but not built: {', '.join(unbuilt)}\n" if unbuilt else "")
+        + (f"optional component not installed: {', '.join(component_absent)}\n" if component_absent else "")
         + _ctest_summary(result.stdout)
+    )
+    warnings.warn(
+        f"rocm-examples category {category!r}: not run because a component is not installed: "
+        + ", ".join(component_absent),
+        stacklevel=2,
+    )
+
+
+@pytest.mark.ci.weekly
+@pytest.mark.runtime.medium
+def test_rocm_examples_full(target_executor, ld_path: dict, rock_dir: str, rocm_examples_full_build_dir: str):
+    """Run every rocm-examples CTest test, RPP examples included.
+
+    It runs plain ``ctest --output-on-failure`` over the whole build, so
+    there is no category split, no known-failing exclusion and no gate for the tools
+    or profiler samples here: a sample that cannot run on this install fails. As in
+    the categories, a "Not Run" sample is accepted only when its optional component
+    is not installed.
+    """
+    ld = ld_path["LD_LIBRARY_PATH"]
+    rocm_bin = f"{rock_dir}/bin"
+    result = target_executor.run(
+        f"env PATH={rocm_bin}:$PATH LD_LIBRARY_PATH={ld} ROCM_PATH={rock_dir} "
+        f"ctest --test-dir {rocm_examples_full_build_dir} --output-on-failure",
+        timeout=7200,
+    )
+    assert (
+        "No tests were found" not in result.stdout + result.stderr
+    ), f"rocm-examples full build has no CTest tests:\n{(result.stdout + result.stderr)[-1500:]}"
+    if result.ok and "100% tests passed" in result.stdout:
+        return
+
+    not_run, real_failures = _partition_ctest_failures(result.stdout)
+    component_absent, unbuilt = _split_not_run(target_executor, rock_dir, not_run)
+    accepted = bool(component_absent) and not real_failures and not unbuilt and "tests passed" in result.stdout
+    assert accepted, (
+        f"rocm-examples full CTest run not fully green (exit={result.exit_code}):\n"
+        + (f"failed: {', '.join(real_failures)}\n" if real_failures else "")
+        + (f"configured but not built: {', '.join(unbuilt)}\n" if unbuilt else "")
+        + (f"optional component not installed: {', '.join(component_absent)}\n" if component_absent else "")
+        + _ctest_summary(result.stdout)
+    )
+    warnings.warn(
+        "rocm-examples full run: not run because a component is not installed: " + ", ".join(component_absent),
+        stacklevel=2,
     )

@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import os
 import pathlib
+import shlex
 import subprocess
 
 import pytest
@@ -96,8 +97,8 @@ def rocm_examples_build_dir(cmake_build_dir, cmake_executor, rock_dir: str, rocm
     # components (e.g. Applications/monte_carlo_pi needs hipCUB headers) that some
     # installs -- notably the nightly split-artifact rockrel install -- do not
     # ship. Keep building the rest instead of aborting; the per-category test
-    # reports any sample whose binary was not produced as "binary not available"
-    # (skip) rather than a hard failure.
+    # fails on a sample whose binary was not produced unless the sample's
+    # optional component is not installed.
     return cmake_build_dir(
         src=str(rocm_examples_repo),
         subdir=_SUBDIR,
@@ -108,5 +109,37 @@ def rocm_examples_build_dir(cmake_build_dir, cmake_executor, rock_dir: str, rocm
         compiler_mode="optional_cxx_hip",
         artifact="bin/HIP-Basic/hip_bit_extract",
         label="rocm_examples",
+        tolerate_build_failure=True,
+    )
+
+
+@pytest.fixture(scope="session")
+def rocm_examples_full_build_dir(cmake_build_dir, cmake_executor, rock_dir: str, rocm_examples_repo) -> str:
+    """Build the whole suite, RPP examples included.
+
+    A separate build tree, so the nightly build keeps RPP off.
+    """
+    # An install that carries RPP's CMake package without librpp makes
+    # find_package(rpp) abort the whole configure, so name that up front.
+    rpp_cmake = f"{rock_dir}/lib/cmake/rpp"
+    rc, _ = _run_on_target(
+        cmake_executor,
+        f"test -d {shlex.quote(rpp_cmake)} && ! ls {shlex.quote(rock_dir)}/lib/librpp.so* >/dev/null 2>&1",
+        timeout=60,
+    )
+    if rc == 0:
+        pytest.fail(
+            f"{rpp_cmake} is installed but {rock_dir}/lib/librpp.so* is not, so find_package(rpp) fails and "
+            "the RPP examples cannot be configured; install the RPP library"
+        )
+    _install_system_deps(cmake_executor)
+    _install_runtime_python_deps(cmake_executor, rock_dir)
+    return cmake_build_dir(
+        src=str(rocm_examples_repo),
+        subdir=f"{_SUBDIR}_full",
+        extra_cmake_args=[f"-DCMAKE_HIP_COMPILER_ROCM_ROOT={rock_dir}"],
+        compiler_mode="optional_cxx_hip",
+        artifact="bin/HIP-Basic/hip_bit_extract",
+        label="rocm_examples_full",
         tolerate_build_failure=True,
     )
