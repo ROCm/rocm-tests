@@ -78,7 +78,7 @@ macro(add_rocblas_syrk_test tc_name source default_timeout_secs)
 endmacro()
 
 # Test case executables with per-test default timeouts
-add_rocblas_syrk_test(tc1_customer_reproducer tc1_customer_reproducer.cpp 30)
+add_rocblas_syrk_test(tc1_concurrent_triangular_syrk tc1_concurrent_triangular_syrk.cpp 30)
 add_rocblas_syrk_test(tc2_canary_triangle_test tc2_canary_triangle_test.cpp 60)
 add_rocblas_syrk_test(tc3_threshold_boundary_sweep tc3_threshold_boundary_sweep.cpp 30)
 add_rocblas_syrk_test(tc4_path_parity_test tc4_path_parity_test.cpp 30)

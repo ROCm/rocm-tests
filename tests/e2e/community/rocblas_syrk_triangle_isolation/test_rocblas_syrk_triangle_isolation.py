@@ -30,10 +30,10 @@ import pytest
 
 # TC-1: Concurrent overlapping SYRK on shared allocation
 @pytest.mark.runtime.fast  # type: ignore[attr-defined]
-def test_tc1_customer_reproducer(
+def test_tc1_concurrent_triangular_syrk(
     target_executor,
     ld_path: dict,
-    tc1_customer_reproducer_binary: str,
+    tc1_concurrent_triangular_syrk_binary: str,
 ):
     """Execute TC-1: Concurrent overlapping triangular SYRK on shared allocation.
 
@@ -41,7 +41,7 @@ def test_tc1_customer_reproducer(
     shared device allocation.
     """
     ld = shlex.quote(ld_path["LD_LIBRARY_PATH"])
-    binary = shlex.quote(tc1_customer_reproducer_binary)
+    binary = shlex.quote(tc1_concurrent_triangular_syrk_binary)
     result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {binary}")
 
     assert result.ok, (
