@@ -2,35 +2,36 @@
 # SPDX-License-Identifier: MIT
 
 """
-conftest.py -- CMake build fixtures for tests/e2e/community/.
+conftest.py -- CMake build fixtures for tests/e2e/community/rocblas_syrk_triangle_isolation/.
 
 Builds the rocBLAS SYRK triangle isolation test suite (TC-1 through TC-9)
 using CMake with rocBLAS and optional rocSOLVER dependencies.
 
 Build output layout::
 
-    output/test-binaries/community/tc1_customer_reproducer
-    output/test-binaries/community/tc2_canary_triangle_test
-    output/test-binaries/community/tc3_threshold_boundary_sweep
-    output/test-binaries/community/tc4_path_parity_test
-    output/test-binaries/community/tc5_workspace_integrity
-    output/test-binaries/community/tc6_rocSolver_cholesky_large_k (optional, requires rocSOLVER)
-    output/test-binaries/community/tc7_concurrent_stress
-    output/test-binaries/community/tc8_batched_variants
-    output/test-binaries/community/tc9_rocALUTION_upstream (optional, requires rocSOLVER)
+    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc1_customer_reproducer
+    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc2_canary_triangle_test
+    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc3_threshold_boundary_sweep
+    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc4_path_parity_test
+    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc5_workspace_integrity
+    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc6_rocSolver_cholesky_large_k (optional, requires rocSOLVER)
+    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc7_concurrent_stress
+    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc8_batched_variants
+    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc9_rocALUTION_upstream (optional, requires rocSOLVER)
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import subprocess
 
 import pytest
 
 logger = logging.getLogger(__name__)
 
-_SUBDIR = "community"
-_SRC_DIR = "tests/e2e/community/src"
+_SUBDIR = "community/rocblas_syrk_triangle_isolation"
+_SRC_DIR = "tests/e2e/community/rocblas_syrk_triangle_isolation/src"
 
 
 @pytest.fixture(scope="session")
