@@ -11,20 +11,16 @@ Checks: "[PASS]" in stdout.
 import pytest
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 def test_mini_residual_app(
     target_executor,
-    ld_path: dict,
-    tensile_lib_path: str,
+    hipblaslt_cmd,
     mini_residual_app_binary: str,
 ):
     """Validate hipBLASLt GEMM beta-path zero invariant (FP8/BF16)."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld}"
-        f" HIPBLASLT_TENSILE_LIBPATH={tensile_lib_path}"
-        f" {mini_residual_app_binary}"
-        " --M 512 --N 512 --K 256 --iters 5",
+        hipblaslt_cmd(mini_residual_app_binary, "--M 512 --N 512 --K 256 --iters 5"),
         timeout=600.0,
     )
     assert result.ok, (

@@ -25,17 +25,17 @@ _CHECKS = ["e4m3_azero", "e4m3_bzero", "e5m2_azero", "e5m2_bzero"]
 _NO_FP8_ARCH_PREFIXES = ("gfx90", "gfx100", "gfx101", "gfx103", "gfx110", "gfx115")
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("check", _CHECKS)
 def test_hipblaslt_zero_mat(
-    target_executor, ld_path: dict, hipblaslt_zero_mat_binary: str, gpu_arch: str | None, check: str
+    target_executor, hipblaslt_cmd, hipblaslt_zero_mat_binary: str, gpu_arch: str | None, check: str
 ):
     """FP8/BF8 GEMM with one zero operand yields an all-zero output."""
     if gpu_arch and gpu_arch.startswith(_NO_FP8_ARCH_PREFIXES):
         pytest.skip(f"hipBLASLt has no FP8 GEMM kernels on {gpu_arch}; FP8 zero-matrix check does not apply")
 
-    ld = ld_path["LD_LIBRARY_PATH"]
-    result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {hipblaslt_zero_mat_binary} {check}")
+    result = target_executor.run(hipblaslt_cmd(hipblaslt_zero_mat_binary, check, tensile=False))
     assert result.ok, (
         f"hipblaslt_zero_mat {check!r} failed (exit={result.exit_code}):\n"
         f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
