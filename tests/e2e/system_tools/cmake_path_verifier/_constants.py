@@ -25,7 +25,7 @@ PACKAGES_TO_INSTALL: list[str] = [
 
 # Packages whose cmake directories must exist regardless of installation status.
 # Everything else is discovered dynamically from {rocm_dir}/lib/cmake/.
-PACKAGES_ALWAYS_VERIFY: list[str] = ["hip", "amd_comgr", "amd-dbgapi"]
+PACKAGES_ALWAYS_VERIFY: list[str] = ["hip", "amd_comgr", "amd-dbgapi", "hsakmt"]
 
 # Regex fragments for the hardcode check.
 # HARDCODE_PATTERN:    non-comment line that references /opt/rocm — hardcoded install prefix.

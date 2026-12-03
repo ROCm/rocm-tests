@@ -5,11 +5,12 @@
 test_cmake_path_verifier.py -- ROCm cmake packaging path compliance check.
 
 Validates:
-    1. One result per package: hip, amd_comgr, amd-dbgapi and the installed
-       math/communication
-       packages. Each cmake config directory must exist and must not contain a
-       hardcoded /opt/rocm path outside the permitted HIP fallback pattern
-       (HINTS ${ROCM_PATH} PATHS "/opt/rocm").
+    1. One result per package: hip, amd_comgr, amd-dbgapi, hsakmt and the
+       installed math/communication packages. Each cmake config directory must
+       exist and must not contain a hardcoded /opt/rocm path outside the
+       permitted HIP fallback pattern (HINTS ${ROCM_PATH} PATHS "/opt/rocm").
+       miopengemm and rocm-opencl are not checked: TheRock ships no cmake
+       package for them.
     2. Every other cmake config directory found under {rocm_dir}/lib/cmake/ is
        scanned the same way.
 
@@ -18,8 +19,8 @@ line (``... PATHS /opt/rocm``) is caught. Symlinked directories and files are
 followed.
 
 Packages are installed by the session fixture in conftest.py before scanning.
-The scan is dynamic — whatever cmake subdirectories exist after installation
-are all verified, with no hardcoded expected list beyond the three mandatory ones.
+The scan in 2 is dynamic: whatever other cmake subdirectories exist after
+installation are verified.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/system_tools/cmake_path_verifier/:
     hw.cpu_only, layer.runtime, ci.nightly, os.linux
@@ -48,14 +49,15 @@ _RE_HARDCODE = re.compile(HARDCODE_PATTERN)
 _RE_HIP_ALLOWED = re.compile(HIP_ALLOWED_PATTERN)
 
 # The packages that get one result each.
-_LEGACY_PACKAGES = PACKAGES_ALWAYS_VERIFY + PACKAGES_TO_INSTALL
+_EXPECTED_PACKAGES = PACKAGES_ALWAYS_VERIFY + PACKAGES_TO_INSTALL
 
 
 def _check_file_for_hardcode(content: str, is_hip: bool) -> list[str]:
     """Return lines that violate the hardcode rule."""
     violations: list[str] = []
-    # keepends: the newline is what lets the pattern match a path that ends a line.
-    for line in content.splitlines(keepends=True):
+    # The pattern needs a character after the path, so keep each line's newline
+    # (and give the last line one) to catch a path that ends a line.
+    for line in (content + "\n").splitlines(keepends=True):
         if is_hip and _RE_HIP_ALLOWED.search(line):
             continue
         if _RE_HARDCODE.search(line):
@@ -89,7 +91,7 @@ def _verify_package(executor, package_dir: str, package: str) -> list[str]:
 
 
 @pytest.mark.runtime.fast
-@pytest.mark.parametrize("package", _LEGACY_PACKAGES)
+@pytest.mark.parametrize("package", _EXPECTED_PACKAGES)
 def test_cmake_package(target_executor, rock_dir: str, package: str) -> None:
     """The package's cmake config directory exists and has no hardcoded /opt/rocm path."""
     if not rock_dir:
@@ -140,7 +142,7 @@ def test_cmake_no_hardcoded_paths(target_executor, rock_dir: str) -> None:
     all_violations: dict[str, list[str]] = {}
     for package_dir in sorted(package_dirs):
         package = package_dir.rsplit("/", 1)[-1]
-        if package in _LEGACY_PACKAGES:
+        if package in _EXPECTED_PACKAGES:
             continue
         logger.info("checking package=%s", package)
         violations = _verify_package(target_executor, package_dir, package)
