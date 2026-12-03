@@ -1072,3 +1072,5 @@ class MockGpuDetector(AbstractGpuDetector):
         """
         logger.debug("MockGpuDetector returning %d synthetic GPUs", len(self._gpus))
         return list(self._gpus)
+    def test(self):
+        pass
