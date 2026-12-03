@@ -10,7 +10,7 @@ SPDX-License-Identifier: MIT
 //
 //   e4m3_azero / e4m3_bzero / e5m2_azero / e5m2_bzero   (or "all")
 //
-// argv[1] == "legacy" runs the full-size scenario instead (see run_legacy).
+// argv[1] == "full_size" runs the full-size scenario instead (see run_full_size).
 //
 // The FP8 encoding follows the device: FNUZ on gfx94x, OCP on gfx950 and newer.
 //
@@ -156,7 +156,7 @@ bool run_check(const std::string& name, hipDataType in_type, bool a_zero) {
 // 0xCC bytes before each run, so a kernel that leaves any of D unwritten, or writes
 // a non-zero, Inf or NaN value, fails. The check runs on the GPU and has the same
 // rule as a host-side scan.
-bool run_legacy(hipDataType e4m3, hipDataType e5m2) {
+bool run_full_size(hipDataType e4m3, hipDataType e5m2) {
   constexpr int m = 8192, n = 32768, k = 1024, kIterations = 1000;
   hipblasLtHandle_t handle;
   HBLT_CHECK(hipblasLtCreate(&handle));
@@ -275,9 +275,9 @@ int main(int argc, char** argv) {
   const hipDataType e4m3 = fnuz ? HIP_R_8F_E4M3_FNUZ : HIP_R_8F_E4M3;
   const hipDataType e5m2 = fnuz ? HIP_R_8F_E5M2_FNUZ : HIP_R_8F_E5M2;
   std::printf("hipblaslt_zero_mat: arch=%s fp8=%s\n", known ? prop.gcnArchName : "unknown", fnuz ? "FNUZ" : "OCP");
-  if (sel == "legacy") {
-    const bool ok = run_legacy(e4m3, e5m2);
-    std::printf("hipblaslt_zero_mat legacy: %s\n", ok ? "PASSED" : "FAILED");
+  if (sel == "full_size") {
+    const bool ok = run_full_size(e4m3, e5m2);
+    std::printf("hipblaslt_zero_mat full_size: %s\n", ok ? "PASSED" : "FAILED");
     return ok ? 0 : 1;
   }
   const Check checks[] = {

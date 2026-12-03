@@ -4,8 +4,8 @@
 test_gemm_heuristic_workspace.py -- hipBLASLt workspace-constrained GEMM consistency.
 
 Validates algorithm selection across workspace budget tiers at the full size,
-M=8192, on MI parts. Strix APUs (gfx115x), where M=8192 takes over 7 minutes,
-keep the reduced size M=2048.
+M=8192, everywhere except gfx115x APUs such as Strix Halo, where M=8192 takes
+over 7 minutes and M=2048 runs instead.
 Binary: tests/e2e/hipblaslt/src/gemm_heuristic_workspace_budget.cpp
 Checks: all three critical criteria pass (Success Rate, which includes workspace
 budget compliance; High Memory Baseline; Per-Tier TFLOPS Consistency).

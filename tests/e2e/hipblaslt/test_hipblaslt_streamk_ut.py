@@ -5,8 +5,9 @@
 Sets ``TENSILE_SOLUTION_SELECTION_METHOD=2`` and runs the preinstalled
 ``hipblaslt-test`` gtest binary over ``*quick*`` or ``*nightly*``, re-running
 ordinary GEMM correctness while Tensile selects solutions through the StreamK path.
-``full`` runs the whole suite with no filter, split into gtest shards that each
-take one GPU.
+``full`` runs the full gtest list with filter ``*`` (under which hipBLASLt skips its
+own stress and sdc_hunt fast-check cases), split into gtest shards that each take
+one GPU.
 Tests must have actually run and passed -- reporting no failures is not enough,
 since a filter that matches nothing also exits 0 and prints
 ``[  PASSED  ] 0 tests.``
@@ -40,18 +41,17 @@ _COVERAGE_FILTERS = {
 _FULL_SHARDS = max(1, int(os.environ.get("ROCM_TEST_HIPBLASLT_STREAMK_FULL_SHARDS", "8")))
 
 #: Runtime weight is per parameter, not per function: on MI210 ``quick`` is ~8.1k
-#: tests in ~1.8 min while ``nightly`` is ~11.8k in ~9.3 min, more than the nightly
-#: time budget allows, so ``nightly`` runs weekly or on demand.
+#: tests in ~1.8 min while ``nightly`` is ~11.8k in ~9.3 min.
 _COVERAGE_PARAMS = (
     pytest.param("quick", None, id="quick", marks=pytest.mark.runtime.fast),
-    pytest.param("nightly", None, id="nightly", marks=[pytest.mark.runtime.medium, pytest.mark.ci.weekly]),
-    # The whole suite takes 36-65 min, so it runs weekly or on demand.
+    pytest.param("nightly", None, id="nightly", marks=pytest.mark.runtime.medium),
+    # The full gtest list takes 36-65 min, so it runs weekly or on demand.
     *(
         pytest.param(
             "full",
             shard,
             id=f"full-shard{shard}of{_FULL_SHARDS}",
-            marks=[pytest.mark.runtime.soak, pytest.mark.ci.weekly],
+            marks=[pytest.mark.runtime.medium, pytest.mark.ci.weekly],
         )
         for shard in range(_FULL_SHARDS)
     ),
@@ -196,7 +196,7 @@ def test_hipblaslt_streamk_ut(  # pylint: disable=unused-argument
     target_executor,
     ld_path: dict,
     hipblaslt_test_binary: str,
-    require_tensile_solution_selection,  # requested for its skip side effect
+    require_tensile_solution_selection,  # requested to fail setup when hipBLASLt does not read the knob
     coverage: str,
     shard: int | None,
 ) -> None:

@@ -247,7 +247,7 @@ def _hip_heuristic_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_
 
     In ``--remote-node`` mode, cmake runs on the remote host via ``cmake_executor``
     (an ``SshExecutor``).  In local mode, cmake must be present in ``PATH``; the
-    fixture skips when it is absent rather than raising ``FileNotFoundError``.
+    fixture fails setup when it is absent rather than raising ``FileNotFoundError``.
 
     Args:
         gpu_arch:            Target GPU architecture from the ``gpu_arch`` fixture (``--gpu-arch``).
@@ -258,7 +258,10 @@ def _hip_heuristic_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_
         Absolute path to the CMake build directory containing the binary.
     """
     if cmake_executor is None and not shutil.which("cmake"):
-        pytest.skip("cmake not found in PATH — install cmake to run this test locally")
+        pytest.fail(
+            f"cmake not found in PATH ({os.environ.get('PATH', '')}) — install cmake on the test host "
+            f"to build {_CMAKE_BINARY_NAME}"
+        )
 
     return cmake_build_dir(
         src=_CMAKE_SRC_DIR,
@@ -363,7 +366,10 @@ def hipblaslt_heuristic_workspace_binary(_hip_heuristic_cmake_build_dir: str, cm
 def _hip_zero_mat_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_executor) -> str:
     """Build hipblaslt_zero_mat via CMake (pins the ROCm HIP toolchain); return build dir."""
     if cmake_executor is None and not shutil.which("cmake"):
-        pytest.skip("cmake not found in PATH — install cmake to run this test locally")
+        pytest.fail(
+            f"cmake not found in PATH ({os.environ.get('PATH', '')}) — install cmake on the test host "
+            f"to build {_ZERO_MAT_BINARY}"
+        )
     return cmake_build_dir(
         src=_ZERO_MAT_SRC_DIR,
         subdir="hipblaslt_zero_mat",
@@ -392,7 +398,7 @@ def hipblaslt_zero_mat_binary(_hip_zero_mat_cmake_build_dir: str, cmake_executor
 
 @pytest.fixture(scope="session")
 def hipblaslt_test_binary(rock_dir: str, cmake_executor) -> str:
-    """Return the preinstalled ``hipblaslt-test`` gtest client, skipping when absent.
+    """Return the preinstalled ``hipblaslt-test`` gtest client, failing setup when absent.
 
     Unlike the other binaries here this one is not built: it ships in the hipBLASLt
     clients package alongside its ~450 MB ``hipblaslt_gtest.data``, which the binary
@@ -401,14 +407,14 @@ def hipblaslt_test_binary(rock_dir: str, cmake_executor) -> str:
     """
     binary = pathlib.Path(rock_dir) / "bin" / _HIPBLASLT_TEST_BINARY
     reason = (
-        f"{_HIPBLASLT_TEST_BINARY} not found at {binary} — install the hipBLASLt "
-        "clients package (pass --blas to install_rocm_from_artifacts.py)"
+        f"{_HIPBLASLT_TEST_BINARY} not found or not executable at {binary} — install the hipBLASLt "
+        "clients package (pass --blas --tests to install_rocm_from_artifacts.py)"
     )
     if cmake_executor is None:
         if not (binary.is_file() and os.access(binary, os.X_OK)):
-            pytest.skip(reason)
+            pytest.fail(reason)
     elif not cmake_executor.run(f"test -x {shlex.quote(str(binary))}").ok:
-        pytest.skip(reason)
+        pytest.fail(reason)
     return str(binary)
 
 

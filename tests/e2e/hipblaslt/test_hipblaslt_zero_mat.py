@@ -8,7 +8,7 @@ product zero, so every element of the FP32 output must be exactly 0. Runs four
 parametrized checks (E4M3 / E5M2 inputs x {A zero, B zero}) against the
 ``hipblaslt_zero_mat`` binary so a failure isolates to one dtype/operand.
 
-``legacy`` runs the full-size scenario: E4M3 A, all-zero E5M2 B, all-zero BF16 C,
+``full_size`` runs the full-size scenario: E4M3 A, all-zero E5M2 B, all-zero BF16 C,
 BF16 D, beta=1, transposed A, 8192x32768x1024, one algorithm, 1000 runs with D
 re-poisoned before each. It runs on MI350X/MI355X (gfx950) only.
 
@@ -24,11 +24,11 @@ import re
 
 import pytest
 
-_CHECKS = ["e4m3_azero", "e4m3_bzero", "e5m2_azero", "e5m2_bzero", "legacy"]
+_CHECKS = ["e4m3_azero", "e4m3_bzero", "e5m2_azero", "e5m2_bzero", "full_size"]
 
 # The full-size scenario runs on MI350X and MI355X only.
-_LEGACY_ARCH_PREFIX = "gfx950"
-_LEGACY_PASS = "PASS: All 1000 iterations produced finite exact-zero output."
+_FULL_SIZE_ARCH_PREFIX = "gfx950"
+_FULL_SIZE_PASS = "PASS: All 1000 iterations produced finite exact-zero output."
 _EXCEPTION_RE = re.compile(r"(?i)exception")
 
 # Listed as unsupported prefixes rather than an allowlist so a new architecture
@@ -44,9 +44,9 @@ def test_hipblaslt_zero_mat(
     """FP8/BF8 GEMM with one zero operand yields an all-zero output."""
     if gpu_arch and gpu_arch.startswith(_NO_FP8_ARCH_PREFIXES):
         pytest.skip(f"hipBLASLt has no FP8 GEMM kernels on {gpu_arch}; FP8 zero-matrix check does not apply")
-    if check == "legacy" and not (gpu_arch or "").startswith(_LEGACY_ARCH_PREFIX):
+    if check == "full_size" and not (gpu_arch or "").startswith(_FULL_SIZE_ARCH_PREFIX):
         pytest.skip(
-            f"the full-size zero-matrix scenario runs on MI350X/MI355X ({_LEGACY_ARCH_PREFIX}) only, got {gpu_arch}"
+            f"the full-size zero-matrix scenario runs on MI350X/MI355X ({_FULL_SIZE_ARCH_PREFIX}) only, got {gpu_arch}"
         )
 
     ld = ld_path["LD_LIBRARY_PATH"]
@@ -59,7 +59,7 @@ def test_hipblaslt_zero_mat(
         f"hipblaslt_zero_mat {check}: PASSED" in result.stdout
     ), f"missing PASSED sentinel for {check!r}:\n{result.stdout[:2000]}"
     assert "FAILED" not in result.stdout, f"a check FAILED for {check!r}:\n{result.stdout[:2000]}"
-    if check == "legacy":
-        assert _LEGACY_PASS in result.stdout, f"missing the full-size PASS line:\n{result.stdout[-2000:]}"
+    if check == "full_size":
+        assert _FULL_SIZE_PASS in result.stdout, f"missing the full-size PASS line:\n{result.stdout[-2000:]}"
         output = result.stdout + result.stderr
         assert not _EXCEPTION_RE.search(output), f"exception reported:\n{output[-2000:]}"
