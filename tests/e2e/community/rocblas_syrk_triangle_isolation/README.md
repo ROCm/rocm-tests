@@ -1,9 +1,7 @@
 # rocBLAS SYRK Triangle Isolation Test Suite
 
-**Ticket:** [AITESTAUTO-8676](https://amd.atlassian.net/browse/AITESTAUTO-8676) | [AISQA-10237](https://amd.atlassian.net/browse/AISQA-10237)  
-**GitHub Issue:** [rocm-libraries #6671](https://github.com/ROCm/rocm-libraries/issues/6671)  
 **Component:** rocBLAS (`rocblas_ssyrk`, `rocblas_dsyrk`, SYRK/HERK family)  
-**Fix Status:** ROCm 7.0+ (verified ROCm 7.2.1+)
+**Status:** ROCm 7.0+ (verified ROCm 7.2.1+)
 
 ---
 
@@ -11,7 +9,7 @@
 
 This test suite validates that rocBLAS SYRK/HERK operations maintain **memory isolation** when using overlapping triangular views under concurrent multi-stream execution.
 
-A defect (AISQA-10237) was triggered at `k >= 500` (dispatch threshold), where rocBLAS's GEMM-based optimization path saved and restored the unselected triangle, breaking isolation under concurrent operations.
+A defect was triggered at `k >= 500` (dispatch threshold), where rocBLAS's GEMM-based optimization path saved and restored the unselected triangle, breaking isolation under concurrent operations.
 
 ---
 
@@ -292,8 +290,6 @@ export HIP_VISIBLE_DEVICES=0
 
 ## References
 
-- **Automation Ticket:** https://amd.atlassian.net/browse/AITESTAUTO-8676
-- **Original Defect:** https://amd.atlassian.net/browse/AISQA-10237
 - **GitHub Issue:** https://github.com/ROCm/rocm-libraries/issues/6671
 - **rocBLAS Docs:** https://rocblas.readthedocs.io/
 - **rocSOLVER Docs:** https://rocsolver.readthedocs.io/
@@ -303,9 +299,6 @@ export HIP_VISIBLE_DEVICES=0
 
 ## License & Attribution
 
-**Ported from:** AMD AIGQA-Tests (private repository)  
-**Ported to:** rocm-tests framework  
-**Ported on:** 2026-12-03  
 **License:** MIT (SPDX-License-Identifier: MIT)
 
 See `NOTICE.md` for complete attribution and licensing information.

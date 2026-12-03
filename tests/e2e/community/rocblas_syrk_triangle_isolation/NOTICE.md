@@ -12,16 +12,14 @@ See LICENSE file in the repository root for complete license text.
 
 ## Attribution
 
-This test suite is based on the **AMD AIGQA-Tests** test cases.
+This test suite is based on test cases developed to validate rocBLAS SYRK triangle isolation.
 
 ### Development
 - **Analysis:** Lanka, Phaneendr-kumar (Phani), Gopalakrishnan (Ashok)
-- **Test Suite:** AIGQA-Tests team (AMD)
-- **Ticket:** [AISQA-10237](https://amd.atlassian.net/browse/AISQA-10237)
+- **Test Suite:** AMD
 - **GitHub Issue:** [rocm-libraries #6671](https://github.com/ROCm/rocm-libraries/issues/6671)
 
 ### rocm-tests Integration
-- **Ticket:** [AITESTAUTO-8676](https://amd.atlassian.net/browse/AITESTAUTO-8676)
 - **Date:** 2026-12-03
 
 ---
