@@ -51,12 +51,9 @@ def test_tc1_customer_reproducer(
     result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {binary}")
 
     assert result.ok, (
-        f"TC-1 failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
+        f"TC-1 failed (exit={result.exit_code}):\n" f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
     )
-    assert "PASSED" in result.stdout, (
-        f"TC-1 did not report PASSED:\n{result.stdout[:1000]}"
-    )
+    assert "PASSED" in result.stdout, f"TC-1 did not report PASSED:\n{result.stdout[:1000]}"
 
 
 # TC-2: Canary Triangle Test — Triangle boundary isolation
@@ -76,12 +73,9 @@ def test_tc2_canary_triangle_test(
     result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {binary}")
 
     assert result.ok, (
-        f"TC-2 failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
+        f"TC-2 failed (exit={result.exit_code}):\n" f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
     )
-    assert "PASSED" in result.stdout, (
-        f"TC-2 did not report PASSED:\n{result.stdout[:1000]}"
-    )
+    assert "PASSED" in result.stdout, f"TC-2 did not report PASSED:\n{result.stdout[:1000]}"
 
 
 # TC-3: Threshold Boundary Sweep — Algorithm path transitions
@@ -102,12 +96,9 @@ def test_tc3_threshold_boundary_sweep(
     result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {binary}")
 
     assert result.ok, (
-        f"TC-3 failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
+        f"TC-3 failed (exit={result.exit_code}):\n" f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
     )
-    assert "PASSED" in result.stdout, (
-        f"TC-3 did not report PASSED:\n{result.stdout[:1000]}"
-    )
+    assert "PASSED" in result.stdout, f"TC-3 did not report PASSED:\n{result.stdout[:1000]}"
 
 
 # TC-4: Path Parity Test — Normal vs optimized algorithm parity
@@ -127,12 +118,9 @@ def test_tc4_path_parity_test(
     result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {binary}")
 
     assert result.ok, (
-        f"TC-4 failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
+        f"TC-4 failed (exit={result.exit_code}):\n" f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
     )
-    assert "PASSED" in result.stdout, (
-        f"TC-4 did not report PASSED:\n{result.stdout[:1000]}"
-    )
+    assert "PASSED" in result.stdout, f"TC-4 did not report PASSED:\n{result.stdout[:1000]}"
 
 
 # TC-5: Workspace Integrity Test — Workspace allocations do not corrupt memory
@@ -152,12 +140,9 @@ def test_tc5_workspace_integrity(
     result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {binary}")
 
     assert result.ok, (
-        f"TC-5 failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
+        f"TC-5 failed (exit={result.exit_code}):\n" f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
     )
-    assert "PASSED" in result.stdout, (
-        f"TC-5 did not report PASSED:\n{result.stdout[:1000]}"
-    )
+    assert "PASSED" in result.stdout, f"TC-5 did not report PASSED:\n{result.stdout[:1000]}"
 
 
 # TC-6: rocSOLVER Cholesky with Large k (optional, requires rocSOLVER)
@@ -177,12 +162,9 @@ def test_tc6_rocSolver_cholesky_large_k(
     result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {binary}")
 
     assert result.ok, (
-        f"TC-6 failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
+        f"TC-6 failed (exit={result.exit_code}):\n" f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
     )
-    assert "PASSED" in result.stdout, (
-        f"TC-6 did not report PASSED:\n{result.stdout[:1000]}"
-    )
+    assert "PASSED" in result.stdout, f"TC-6 did not report PASSED:\n{result.stdout[:1000]}"
 
 
 # TC-7: Concurrent Stress Loop — High iteration count with varied scheduling
@@ -207,12 +189,9 @@ def test_tc7_concurrent_stress(
     )
 
     assert result.ok, (
-        f"TC-7 failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[-3000:]}\nstderr: {result.stderr[:500]}"
+        f"TC-7 failed (exit={result.exit_code}):\n" f"stdout: {result.stdout[-3000:]}\nstderr: {result.stderr[:500]}"
     )
-    assert "PASSED" in result.stdout, (
-        f"TC-7 did not report PASSED:\n{result.stdout[-2000:]}"
-    )
+    assert "PASSED" in result.stdout, f"TC-7 did not report PASSED:\n{result.stdout[-2000:]}"
 
 
 # TC-8: Batched Variants Test — Batch and strided-batch SYRK/HERK
@@ -233,12 +212,9 @@ def test_tc8_batched_variants(
     result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {binary}")
 
     assert result.ok, (
-        f"TC-8 failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
+        f"TC-8 failed (exit={result.exit_code}):\n" f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
     )
-    assert "PASSED" in result.stdout, (
-        f"TC-8 did not report PASSED:\n{result.stdout[:1000]}"
-    )
+    assert "PASSED" in result.stdout, f"TC-8 did not report PASSED:\n{result.stdout[:1000]}"
 
 
 # TC-9: rocALUTION Upstream Operations (optional, requires rocSOLVER)
@@ -258,9 +234,6 @@ def test_tc9_rocALUTION_upstream(
     result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {binary}")
 
     assert result.ok, (
-        f"TC-9 failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
+        f"TC-9 failed (exit={result.exit_code}):\n" f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
     )
-    assert "PASSED" in result.stdout, (
-        f"TC-9 did not report PASSED:\n{result.stdout[:1000]}"
-    )
+    assert "PASSED" in result.stdout, f"TC-9 did not report PASSED:\n{result.stdout[:1000]}"
