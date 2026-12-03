@@ -138,5 +138,5 @@ Quick validation commands:
 pytest tests/ --collect-only -q --no-gpu
 
 # Run on real hardware
-pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --gpu-arch gfx942 -v
+pytest tests/e2e/ -m hw.gpu --bucket=comprehensive --gpu-arch gfx942 -v
 ```

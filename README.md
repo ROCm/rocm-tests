@@ -68,7 +68,7 @@ uv pip install -r requirements-dev.txt
 
 ```bash
 # Full nightly matrix for a specific architecture
-pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --gpu-arch gfx942 \
+pytest tests/e2e/ -m hw.gpu --bucket=comprehensive --gpu-arch gfx942 \
   --html=nightly_report.html --self-contained-html -v
 ```
 

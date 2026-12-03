@@ -451,7 +451,7 @@ Architecture VRAM reference: gfx1100 (RX 7900 XTX) = 24 GB; gfx942 (MI300X) = 19
 | Scenario | Command pattern |
 |---|---|
 | Local DryRun | `pytest tests/ --no-gpu` |
-| Local single GPU, nightly | `pytest tests/e2e/ -m "hw.gpu and ci.comprehensive"` |
+| Local single GPU, nightly | `pytest tests/e2e/ -m hw.gpu --bucket=comprehensive` |
 | Remote fleet (default policy) | `pytest tests/e2e/ --remote-node host.yaml -n 8` |
 | Remote fleet, fast-feedback | `pytest tests/e2e/ --remote-node host.yaml -n 8 --schedule-policy resource-least` |
 | VRAM guard + fleet | `pytest tests/e2e/ --remote-node host.yaml -n 8 --vram-headroom-gb 4.0` |
@@ -812,7 +812,7 @@ python3 tests/common/criu/installer.py v4.1
 
 # Disable auto-install in pytest (node already has CRIU):
 export ROCM_TEST_CRIU_AUTO_INSTALL=0
-pytest tests/e2e/recovery/criu/ -m "hw.gpu and ci.comprehensive" ...
+pytest tests/e2e/recovery/criu/ -m hw.gpu --bucket=comprehensive ...
 ```
 
 ---

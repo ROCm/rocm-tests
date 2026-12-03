@@ -37,9 +37,15 @@ on:
         type: string
         default: ''
       tests_filters:
-        description: 'pytest -m filter expression (e.g. "ci.comprehensive and hw.gpu")'
-        required: true
+        description: 'pytest -m filter expression (e.g. "hw.gpu"); ci.* markers match literally'
+        required: false
         type: string
+        default: ''
+      bucket:
+        description: 'pytest --bucket: CI tier plus all smaller tiers (quick|standard|comprehensive|full, or rl.<tier>/rs.<tier>)'
+        required: false
+        type: string
+        default: ''
       source_repo:
         description: 'GitHub repo to pull artifacts from (ROCm/TheRock or ROCm/rockrel)'
         required: false
@@ -108,8 +114,13 @@ on:
         type: string
         default: ''
       tests_filters:
-        required: true
+        required: false
         type: string
+        default: ''
+      bucket:
+        required: false
+        type: string
+        default: ''
       source_repo:
         required: false
         type: string
@@ -334,6 +345,7 @@ jobs:
           # Falls back to gpu_arch for targets where both fields are identical (e.g. gfx942, gfx1151).
           COMPILER_GPU_ARCH: ${{ inputs.compiler_gpu_arch || inputs.gpu_arch }}
           TESTS_FILTERS: ${{ inputs.tests_filters }}
+          BUCKET: ${{ inputs.bucket }}
           KEYWORD_FILTER: ${{ inputs.keyword_filter }}
           TEST_PATHS_OVERRIDE: ${{ inputs.test_paths_override }}
         run: |
@@ -342,6 +354,14 @@ jobs:
           KEYWORD_ARGS=()
           if [ -n "${KEYWORD_FILTER}" ]; then
             KEYWORD_ARGS=(-k "${KEYWORD_FILTER}")
+          fi
+          MARK_ARGS=()
+          if [ -n "${TESTS_FILTERS}" ]; then
+            MARK_ARGS=(-m "${TESTS_FILTERS}")
+          fi
+          BUCKET_ARGS=()
+          if [ -n "${BUCKET}" ]; then
+            BUCKET_ARGS=(--bucket="${BUCKET}")
           fi
 
           # Use caller-supplied paths when provided (PR selective runs),
@@ -366,7 +386,8 @@ jobs:
             --md-report-show-duration --tb=short \
             --json-report --json-report-file=test_report.json \
             -v \
-            -m "${TESTS_FILTERS}" \
+            "${MARK_ARGS[@]}" \
+            "${BUCKET_ARGS[@]}" \
             "${KEYWORD_ARGS[@]}"
 
       - name: Extract test counts

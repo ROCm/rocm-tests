@@ -29,9 +29,9 @@ pytest tests/ -m "ci.quick" --no-gpu -v       # run the PR gate
 | Goal | Command |
 |---|---|
 | Run a single test (no GPU) | `pytest tests/dry_run/test_config_loader.py -v` |
-| Collect only (preview) | `pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --collect-only -q --no-gpu` |
-| Run nightly on local GPU | `pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --gpu-arch gfx942 -v` |
-| Run against a remote fleet | `pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --remote-node host.yaml -n 4 -v` |
+| Collect only (preview) | `pytest tests/e2e/ -m hw.gpu --bucket=comprehensive --collect-only -q --no-gpu` |
+| Run nightly on local GPU | `pytest tests/e2e/ -m hw.gpu --bucket=comprehensive --gpu-arch gfx942 -v` |
+| Run against a remote fleet | `pytest tests/e2e/ -m hw.gpu --bucket=comprehensive --remote-node host.yaml -n 4 -v` |
 | Pre-install ROCm on fleet | `pytest tests/e2e/ --remote-node host.yaml --pre-install rocm=6.4.0 -n 4 -v` |
 | Pre-install OS packages | `pytest tests/e2e/ --remote-node host.yaml --pre-install pkg=curl,wget -v` |
 | Pre-install PyTorch (auto) | `pytest tests/e2e/ --remote-node host.yaml --pre-install "pytorch=mode=auto" -v` |
@@ -121,7 +121,7 @@ Every test function must carry **at least one marker from each required dimensio
 | Dimension | Required | Values |
 |---|---|---|
 | `hw.*` | YES | `gpu`, `multi_gpu`, `cpu_only` |
-| `ci.*` | YES | `quick`, `standard`, `full`, `comprehensive` (`quick`/`standard`/`full` pair with `runtime.fast`/`medium`/`soak`; mismatches are linter warnings. `comprehensive` has no pairing). Component-scoped alternatives: `rl.<tier>` (rocm-libraries) and `rs.<tier>` (rocm-systems), e.g. `ci.rl.quick`; any one satisfies the `ci` requirement, pairs on its tier suffix, and is *not* selected by `-m "ci.<tier>"`. Tiers nest for `-m` selection: `quick` ⊂ `standard` ⊂ `comprehensive` ⊂ `full` (e.g. `-m "ci.standard"` also runs `ci.quick`; same within `rl`/`rs`); `--ci-tier-exact` disables this. |
+| `ci.*` | YES | `quick`, `standard`, `full`, `comprehensive` (`quick`/`standard`/`full` pair with `runtime.fast`/`medium`/`soak`; mismatches are linter warnings. `comprehensive` has no pairing). Component-scoped alternatives: `rl.<tier>` (rocm-libraries) and `rs.<tier>` (rocm-systems), e.g. `ci.rl.quick`; any one satisfies the `ci` requirement, pairs on its tier suffix, and is *not* selected by `-m "ci.<tier>"`. `-m` matches `ci.*` literally; use `--bucket=<tier>` (or `rl.<tier>` / `rs.<tier>`) to run a tier plus every smaller tier: `quick` < `standard` < `comprehensive` < `full`. `--bucket` is ANDed with `-m`. |
 | `layer.*` | YES | `runtime`, `math_lib` |
 | `runtime.*` | no¹ | `fast` (<5 min), `medium` (<30 min), `soak` (hours) |
 | `os.*` | no | `linux` |
@@ -501,7 +501,7 @@ HOST_IDX_2:
 | `--vram-headroom-gb GB` | 2.0 | `scheduling_plugin` |
 | `--container-mode` | off | `executor_plugin` |
 | `--container-image IMAGE` | — | `executor_plugin` |
-| `--ci-tier-exact` | off | `markers_plugin` |
+| `--bucket TIER` | — | `markers_plugin` |
 | `--retry-count N` | 0 | `retry_plugin` |
 | `--rock-dir PATH` | — | `builder_plugin` |
 | `--compiler-build-dir PATH` | `output/test-binaries/` | `builder_plugin` |

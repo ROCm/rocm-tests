@@ -9,69 +9,31 @@ required-dimension markers based on the item's file path prefix. Function-level
 markers always win; this plugin only fills gaps. Must be loaded FIRST in
 pytest_plugins (markers_plugin.py → all other plugins).
 
-Also expands ``-m`` so a CI tier selects every tier below it (CI_TIER_ORDER):
-``-m "ci.standard"`` runs as ``-m "(ci.standard or ci.quick)"``. Pass
-``--ci-tier-exact`` to match tiers literally.
+Also implements ``--bucket``: ``--bucket=comprehensive`` keeps only tests marked
+ci.quick, ci.standard or ci.comprehensive (CI_TIERS order); ``--bucket=rl.standard``
+does the same within ci.rl.*. It is ANDed with ``-m``, which stays literal.
 """
 
 from __future__ import annotations
 
 import pathlib
-import re
 
 import pytest
 
-from framework.markers.taxonomy import CATEGORY_PROFILES, CI_COMPONENTS, CI_TIER_ORDER
-
-# ci.<tier> or ci.<component>.<tier>, not part of a longer dotted identifier.
-_CI_TIER_RE = re.compile(
-    r"(?<![\w.])ci\.(?:(?P<component>" + "|".join(CI_COMPONENTS) + r")\.)?"
-    r"(?P<tier>" + "|".join(CI_TIER_ORDER) + r")(?![\w.])"
-)
+from framework.markers.taxonomy import CATEGORY_PROFILES, CI_BUCKETS, ci_bucket_markers
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    """Register the opt-out for CI tier expansion."""
+    """Register --bucket."""
     parser.getgroup("rocm-markers").addoption(
-        "--ci-tier-exact",
-        action="store_true",
-        default=False,
-        help="Match ci.* tiers in -m literally instead of also selecting lower tiers "
-        "(by default ci.standard also selects ci.quick, ci.comprehensive selects ci.standard, ...).",
+        "--bucket",
+        choices=CI_BUCKETS,
+        default=None,
+        metavar="BUCKET",
+        help="Run a CI tier plus every smaller tier: quick < standard < comprehensive < full. "
+        "Prefix with rl./rs. for component tiers (e.g. rl.standard). Combined with -m using AND. "
+        f"Choices: {', '.join(CI_BUCKETS)}.",
     )
-
-
-@pytest.hookimpl(tryfirst=True)
-def pytest_configure(config: pytest.Config) -> None:
-    """Rewrite -m so each ci tier also selects the tiers below it."""
-    markexpr = getattr(config.option, "markexpr", "")
-    if markexpr and not config.getoption("--ci-tier-exact"):
-        config.option.markexpr = expand_ci_tiers(markexpr)
-
-
-def expand_ci_tiers(markexpr: str) -> str:
-    """Expand each ci tier in a -m expression to include all lower tiers.
-
-    Idempotent: an already expanded expression is returned unchanged.
-
-    Args:
-        markexpr: pytest -m expression, e.g. ``"ci.standard and hw.gpu"``.
-
-    Returns:
-        Expression with tiers expanded, e.g. ``"(ci.standard or ci.quick) and hw.gpu"``.
-    """
-
-    def _expand(match: re.Match) -> str:
-        prefix = f"ci.{match['component']}." if match["component"] else "ci."
-        tiers = CI_TIER_ORDER[: CI_TIER_ORDER.index(match["tier"]) + 1]
-        if len(tiers) == 1:
-            return match.group(0)
-        # Already expanded (e.g. re-run on an xdist worker): the next lower tier follows directly.
-        if match.string.startswith(f" or {prefix}{tiers[-2]}", match.end()):
-            return match.group(0)
-        return "(" + " or ".join(prefix + t for t in reversed(tiers)) + ")"
-
-    return _CI_TIER_RE.sub(_expand, markexpr)
 
 
 def pytest_collection_modifyitems(  # pylint: disable=unused-argument
@@ -79,14 +41,31 @@ def pytest_collection_modifyitems(  # pylint: disable=unused-argument
     config: pytest.Config,
     items: list,
 ) -> None:
-    """Inject category-profile markers onto collected test items.
+    """Inject category-profile markers, then apply --bucket selection.
 
     Args:
         session: Active pytest session (unused; required by hook spec).
-        config:  Active pytest config (unused; required by hook spec).
+        config:  Active pytest config (reads --bucket).
         items:   Collected test items, modified in place.
     """
     _apply_profiles(items)
+    bucket = config.getoption("--bucket", default=None)
+    if bucket:
+        _select_bucket(config, items, bucket)
+
+
+def _select_bucket(config: pytest.Config, items: list, bucket: str) -> None:
+    """Deselect items that carry none of the ci.* markers in ``bucket``.
+
+    Runs after profile injection so profile-supplied ci.* markers count.
+    """
+    wanted = ci_bucket_markers(bucket)
+    selected, deselected = [], []
+    for item in items:
+        (selected if any(m.name in wanted for m in item.iter_markers()) else deselected).append(item)
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = selected
 
 
 def _apply_profiles(items: list) -> None:

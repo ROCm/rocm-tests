@@ -16,17 +16,33 @@ from __future__ import annotations
 # Marker taxonomy
 # ---------------------------------------------------------------------------
 
-# CI tiers and the component prefixes (ci.<component>.<tier>) that scope them.
-CI_TIERS: tuple[str, ...] = ("quick", "standard", "full", "comprehensive")
+# CI tiers, smallest to largest, and the component prefixes (ci.<component>.<tier>) that scope them.
+# The order drives --bucket: --bucket=<tier> selects that tier and every tier before it
+# (see CI_BUCKETS / ci_bucket_markers). -m always matches ci.* markers literally.
+CI_TIERS: tuple[str, ...] = ("quick", "standard", "comprehensive", "full")
 CI_COMPONENTS: dict[str, str] = {
     "rl": "rocm-libraries",
     "rs": "rocm-systems",
 }
 
-# Tier containment for -m selection: selecting a tier also selects every tier below it
-# (quick ⊂ standard ⊂ comprehensive ⊂ full). markers_plugin expands -m expressions using this
-# order; it applies to plain ci.<tier> and within each ci.<component>.<tier> namespace.
-CI_TIER_ORDER: tuple[str, ...] = ("quick", "standard", "comprehensive", "full")
+# Valid --bucket values: a plain tier or <component>.<tier>.
+CI_BUCKETS: tuple[str, ...] = CI_TIERS + tuple(f"{c}.{t}" for c in CI_COMPONENTS for t in CI_TIERS)
+
+
+def ci_bucket_markers(bucket: str) -> set[str]:
+    """Return the ci.* marker names selected by ``--bucket``.
+
+    Args:
+        bucket: A value from CI_BUCKETS, e.g. ``"standard"`` or ``"rl.comprehensive"``.
+
+    Returns:
+        Marker names for that tier and every smaller tier in the same namespace, e.g.
+        ``{"ci.quick", "ci.standard"}`` or ``{"ci.rl.quick", "ci.rl.standard", "ci.rl.comprehensive"}``.
+    """
+    component, _, tier = bucket.rpartition(".")
+    prefix = f"ci.{component}." if component else "ci."
+    return {prefix + t for t in CI_TIERS[: CI_TIERS.index(tier) + 1]}
+
 
 MARKER_SCHEMA: dict[str, set[str]] = {
     # Hardware requirement (REQUIRED)

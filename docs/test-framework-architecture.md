@@ -261,7 +261,7 @@ Use `--mock-gpu` to substitute `MockGpuDetector` (synthetic GPU list) for framew
 
 ```bash
 # Real hardware detection (default)
-pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" -v
+pytest tests/e2e/ -m hw.gpu --bucket=comprehensive -v
 
 # Synthetic GPU list (framework testing only)
 pytest tests/ --mock-gpu --no-gpu -v
@@ -397,7 +397,7 @@ Every test function **must** carry at least one marker from each required dimens
 | Dimension | Required | Valid Values | Purpose |
 |---|---|---|---|
 | `hw.*` | **YES** | `gpu`, `multi_gpu`, `cpu_only` | Hardware gate — skips on incompatible runners |
-| `ci.*` | **YES** | `quick`, `standard`, `full`, `comprehensive` | CI tier — controls runner provisioning and schedule. (`quick`/`standard`/`full` pair with `runtime.fast`/`medium`/`soak`; mismatches are linter warnings. `comprehensive` has no pairing). Component-scoped alternatives: `rl.<tier>` (rocm-libraries) and `rs.<tier>` (rocm-systems), e.g. `ci.rl.quick`; any one satisfies the `ci` requirement, pairs on its tier suffix, and is *not* selected by `-m "ci.<tier>"`. Tiers nest for `-m` selection: `quick` ⊂ `standard` ⊂ `comprehensive` ⊂ `full` (e.g. `-m "ci.standard"` also runs `ci.quick`; same within `rl`/`rs`); `--ci-tier-exact` disables this. |
+| `ci.*` | **YES** | `quick`, `standard`, `full`, `comprehensive` | CI tier — controls runner provisioning and schedule. (`quick`/`standard`/`full` pair with `runtime.fast`/`medium`/`soak`; mismatches are linter warnings. `comprehensive` has no pairing). Component-scoped alternatives: `rl.<tier>` (rocm-libraries) and `rs.<tier>` (rocm-systems), e.g. `ci.rl.quick`; any one satisfies the `ci` requirement, pairs on its tier suffix, and is *not* selected by `-m "ci.<tier>"`. `-m` matches `ci.*` literally; use `--bucket=<tier>` (or `rl.<tier>` / `rs.<tier>`) to run a tier plus every smaller tier: `quick` < `standard` < `comprehensive` < `full`. `--bucket` is ANDed with `-m`. |
 | `layer.*` | **YES** | `runtime`, `math_lib` | ROCm stack layer — drives Allure grouping |
 | `runtime.*` | no* | `fast` (<5 min), `medium` (<30 min), `soak` (hours) | Wall-time weight — feeds `DynamicScheduler` |
 | `os.*` | no | `linux` | Platform gate — auto-skips on incompatible OS |
@@ -438,7 +438,7 @@ Every test function **must** carry at least one marker from each required dimens
 
 ```bash
 # Nightly GPU tests on a specific architecture
-pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --gpu-arch gfx942
+pytest tests/e2e/ -m hw.gpu --bucket=comprehensive --gpu-arch gfx942
 
 # Everything except multi-GPU tests
 pytest tests/ -m "not hw.multi_gpu" --no-gpu
@@ -447,7 +447,7 @@ pytest tests/ -m "not hw.multi_gpu" --no-gpu
 pytest tests/ -m "layer.math_lib and ci.comprehensive"
 
 # Preview matched tests without executing
-pytest tests/ -m "hw.gpu and ci.comprehensive" --collect-only -q --no-gpu
+pytest tests/ -m hw.gpu --bucket=comprehensive --collect-only -q --no-gpu
 ```
 
 #### Allure Label Mapping
@@ -1227,23 +1227,23 @@ If the test passes on attempt 2 or 3, it is tagged **flaky** in Allure.
 source .venv/bin/activate
 
 # Run all nightly GPU tests on locally detected GPU
-pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" -v --tb=short
+pytest tests/e2e/ -m hw.gpu --bucket=comprehensive -v --tb=short
 
 # Restrict to gfx942 architecture
-pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --gpu-arch gfx942 -v
+pytest tests/e2e/ -m hw.gpu --bucket=comprehensive --gpu-arch gfx942 -v
 
 # Stop on first failure with full traceback
 pytest tests/e2e/ -m "ci.comprehensive" -x --tb=long
 
 # Preview what would run (no execution)
-pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --collect-only -q --no-gpu
+pytest tests/e2e/ -m hw.gpu --bucket=comprehensive --collect-only -q --no-gpu
 ```
 
 ### Local Multi-GPU Run with Dynamic Scheduling
 
 ```bash
 # DynamicScheduler distributes tests across 4 GPU workers
-pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" -n 4 -v
+pytest tests/e2e/ -m hw.gpu --bucket=comprehensive -n 4 -v
 
 # Fastest time-to-first-result: single-GPU tests run first
 pytest tests/e2e/ -m "ci.comprehensive" -n 4 --schedule-policy resource-least -v
@@ -1259,7 +1259,7 @@ pytest tests/e2e/ -m "ci.comprehensive" -n 4 --collect-runtimes build/runtimes.j
 pytest tests/e2e/ --remote-node host.yaml --no-gpu --collect-only -q
 
 # Run nightly tests across fleet with recommended worker count
-pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --remote-node host.yaml -n 6 -v
+pytest tests/e2e/ -m hw.gpu --bucket=comprehensive --remote-node host.yaml -n 6 -v
 
 # Increase acquire timeout for large suites
 pytest tests/e2e/ --remote-node host.yaml -n 6 --gpu-acquire-timeout 300 -v
