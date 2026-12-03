@@ -138,6 +138,24 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # ISA defect regression tests: v_dot4_i32_i8 signed-semantics fix (AISQA-9133).
+    # Validates GFX11+ instruction set fixes via small parametrized test suite.
+    "tests/e2e/community/isa_v_dot4_i32_i8": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # Defect regression tests: each defect addresses a specific fix
+    # (ISA bugs, library performance regressions, driver issues, etc.)
+    "tests/e2e/community": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # Media pipelines (rocDecode and later video paths). The rocDecode test
     # overrides hw.gpu with hw.multi_gpu + gpu_count("all") so every partition
     # on the node is visible.
