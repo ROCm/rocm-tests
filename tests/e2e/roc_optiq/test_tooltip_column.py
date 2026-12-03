@@ -451,8 +451,8 @@ def test_tooltip_column_validation(
     # Filter binary output: drop [roc-optiq-log] [debug] lines (noisy widget
     # teardown) and blank lines, keeping only TEST2 output, step tables, and
     # the OVERALL summary.  Log the result so it always appears in live log.
-    _DEBUG_LINE_RE = re.compile(r"\[roc-optiq-log\]")
-    filtered_lines = [line for line in stdout.splitlines() if line.strip() and not _DEBUG_LINE_RE.search(line)]
+    debug_line_re = re.compile(r"\[roc-optiq-log\]")
+    filtered_lines = [line for line in stdout.splitlines() if line.strip() and not debug_line_re.search(line)]
     logger.info(
         "roc-optiq-tests results:\n%s",
         "\n".join(filtered_lines),
@@ -478,7 +478,7 @@ def test_tooltip_column_validation(
         step_results = []
         for m in re.finditer(r"\|\s*(Step\s+[A-D])\s*\|([^|]+)\|\s*(PASS|FAIL)\s*\|", stdout, re.IGNORECASE):
             step_results.append(f"{m.group(1).strip()}: {m.group(3).strip()}")
-        assert False, (
+        pytest.fail(
             f"roc-optiq tooltip/column validation OVERALL FAILED.\n"
             f"Step results: {', '.join(step_results) or 'none parsed'}\n"
             f"stdout (last 3000 chars):\n{stdout[-3000:]}"
