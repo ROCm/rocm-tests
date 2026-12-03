@@ -2,15 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 /*
-tc7_concurrent_stress.cpp -- Concurrent Stress Loop Test for rocBLAS SYRK.
+TC-7: Concurrent stress loop test.
 
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/cust_defect_tests/rocblas_syrk_triangle_isolation
-Upstream ref:  AIGQA-Tests private source withheld; approval recorded
-Ported on:     2026-12-03
-OSS license:   MIT
-
-TC-7: Concurrent Stress Loop Test
-Runs customer reproducer pattern repeatedly with varied stream scheduling
+Runs 100 iterations of concurrent overlapping SYRK with alternated
+scheduling order (lower-first vs upper-first) to detect scheduling-dependent
+race conditions.
 */
 
 #include "syrk_common.h"

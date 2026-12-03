@@ -4,10 +4,6 @@
 /*
 tc6_rocSolver_cholesky_large_k.cpp -- rocSOLVER Cholesky with Large k for rocBLAS SYRK.
 
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/cust_defect_tests/rocblas_syrk_triangle_isolation
-Upstream ref:  AIGQA-Tests private source withheld; approval recorded
-Ported on:     2026-12-03
-OSS license:   MIT
 
 TC-6: rocSOLVER Cholesky with Large k
 Validates rocSOLVER's internal SYRK calls with k >= 500 are correct

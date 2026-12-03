@@ -4,10 +4,6 @@
 /*
 tc8_batched_variants.cpp -- Batched and Strided-Batched SYRK Variants for rocBLAS.
 
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/cust_defect_tests/rocblas_syrk_triangle_isolation
-Upstream ref:  AIGQA-Tests private source withheld; approval recorded
-Ported on:     2026-12-03
-OSS license:   MIT
 
 TC-8: Batched and Strided-Batched SYRK Variants
 Validates batch and strided-batch modes maintain per-batch isolation

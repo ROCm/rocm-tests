@@ -3,24 +3,10 @@
 # pylint: disable=redefined-outer-name  # pytest fixtures naturally redefine names
 
 """
-conftest.py -- CMake build fixtures for tests/e2e/community/rocblas_syrk_triangle_isolation/.
+CMake build fixtures for tests/e2e/community/rocblas_syrk_triangle_isolation/.
 
 Builds the rocBLAS SYRK triangle isolation test suite (TC-1 through TC-9)
 using CMake with rocBLAS and optional rocSOLVER dependencies.
-
-Build output layout::
-
-    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc1_customer_reproducer
-    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc2_canary_triangle_test
-    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc3_threshold_boundary_sweep
-    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc4_path_parity_test
-    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc5_workspace_integrity
-    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc6_rocSolver_cholesky_large_k
-        (optional, requires rocSOLVER)
-    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc7_concurrent_stress
-    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc8_batched_variants
-    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc9_rocALUTION_upstream
-        (optional, requires rocSOLVER)
 """
 
 from __future__ import annotations
@@ -63,9 +49,7 @@ def tc1_customer_reproducer_binary(rocblas_syrk_build_dir: str) -> str:
 
     Validates concurrent overlapping triangular SYRK on shared device allocation.
     """
-    binary_path = os.path.join(rocblas_syrk_build_dir, "tc1_customer_reproducer")
-    assert os.path.isfile(binary_path), f"Binary not found: {binary_path}"
-    return binary_path
+    return f"{rocblas_syrk_build_dir}/tc1_customer_reproducer"
 
 
 @pytest.fixture(scope="session")
@@ -74,9 +58,7 @@ def tc2_canary_triangle_test_binary(rocblas_syrk_build_dir: str) -> str:
 
     Canary test for triangle boundary memory isolation in SYRK.
     """
-    binary_path = os.path.join(rocblas_syrk_build_dir, "tc2_canary_triangle_test")
-    assert os.path.isfile(binary_path), f"Binary not found: {binary_path}"
-    return binary_path
+    return f"{rocblas_syrk_build_dir}/tc2_canary_triangle_test"
 
 
 @pytest.fixture(scope="session")
@@ -86,9 +68,7 @@ def tc3_threshold_boundary_sweep_binary(rocblas_syrk_build_dir: str) -> str:
     Sweeps SYRK k parameter thresholds to validate transition between
     algorithm paths.
     """
-    binary_path = os.path.join(rocblas_syrk_build_dir, "tc3_threshold_boundary_sweep")
-    assert os.path.isfile(binary_path), f"Binary not found: {binary_path}"
-    return binary_path
+    return f"{rocblas_syrk_build_dir}/tc3_threshold_boundary_sweep"
 
 
 @pytest.fixture(scope="session")
@@ -97,9 +77,7 @@ def tc4_path_parity_test_binary(rocblas_syrk_build_dir: str) -> str:
 
     Validates parity between different SYRK algorithm paths (normal vs optimized).
     """
-    binary_path = os.path.join(rocblas_syrk_build_dir, "tc4_path_parity_test")
-    assert os.path.isfile(binary_path), f"Binary not found: {binary_path}"
-    return binary_path
+    return f"{rocblas_syrk_build_dir}/tc4_path_parity_test"
 
 
 @pytest.fixture(scope="session")
@@ -108,9 +86,7 @@ def tc5_workspace_integrity_binary(rocblas_syrk_build_dir: str) -> str:
 
     Validates that SYRK workspace allocations do not corrupt unrelated memory.
     """
-    binary_path = os.path.join(rocblas_syrk_build_dir, "tc5_workspace_integrity")
-    assert os.path.isfile(binary_path), f"Binary not found: {binary_path}"
-    return binary_path
+    return f"{rocblas_syrk_build_dir}/tc5_workspace_integrity"
 
 
 @pytest.fixture(scope="session")
@@ -126,9 +102,7 @@ def tc6_rocSolver_cholesky_large_k_binary(  # noqa: N802  # pylint: disable=inva
     if not rocblas_syrk_has_rocsolver:
         pytest.skip("rocSOLVER not available; TC-6 skipped")
 
-    binary_path = os.path.join(rocblas_syrk_build_dir, "tc6_rocSolver_cholesky_large_k")
-    assert os.path.isfile(binary_path), f"Binary not found: {binary_path}"
-    return binary_path
+    return f"{rocblas_syrk_build_dir}/tc6_rocSolver_cholesky_large_k"
 
 
 @pytest.fixture(scope="session")
@@ -138,9 +112,7 @@ def tc7_concurrent_stress_binary(rocblas_syrk_build_dir: str) -> str:
     Stress test: 100 iterations of concurrent overlapping SYRK with
     varied scheduling order to detect race conditions.
     """
-    binary_path = os.path.join(rocblas_syrk_build_dir, "tc7_concurrent_stress")
-    assert os.path.isfile(binary_path), f"Binary not found: {binary_path}"
-    return binary_path
+    return f"{rocblas_syrk_build_dir}/tc7_concurrent_stress"
 
 
 @pytest.fixture(scope="session")
@@ -149,9 +121,7 @@ def tc8_batched_variants_binary(rocblas_syrk_build_dir: str) -> str:
 
     Validates batched and strided-batch variants of SYRK and HERK.
     """
-    binary_path = os.path.join(rocblas_syrk_build_dir, "tc8_batched_variants")
-    assert os.path.isfile(binary_path), f"Binary not found: {binary_path}"
-    return binary_path
+    return f"{rocblas_syrk_build_dir}/tc8_batched_variants"
 
 
 @pytest.fixture(scope="session")
@@ -167,18 +137,22 @@ def tc9_rocALUTION_upstream_binary(  # noqa: N802  # pylint: disable=invalid-nam
     if not rocblas_syrk_has_rocsolver:
         pytest.skip("rocSOLVER not available; TC-9 skipped")
 
-    binary_path = os.path.join(rocblas_syrk_build_dir, "tc9_rocALUTION_upstream")
-    assert os.path.isfile(binary_path), f"Binary not found: {binary_path}"
-    return binary_path
+    return f"{rocblas_syrk_build_dir}/tc9_rocALUTION_upstream"
 
 
 @pytest.fixture(scope="session")
-def rocblas_syrk_has_rocsolver(rock_dir: str) -> bool:
+def rocblas_syrk_has_rocsolver(rock_dir: str, cmake_executor: Any) -> bool:
     """Check if rocSOLVER is available in the ROCm install.
 
-    Returns True if rocSOLVER is detected, False otherwise.
+    Returns True if rocSOLVER is detected, False otherwise. When using a remote
+    executor (cmake_executor), delegates to CMake's rocsolver detection, which
+    automatically runs on the target node. When local, checks the local ROCm path.
     """
-    lib_path = os.path.join(rock_dir, "lib", "librocsolver.so")
-    has_rocsolver = os.path.isfile(lib_path)
+    if cmake_executor is not None:
+        result = cmake_executor.run(f"test -f {rock_dir}/lib/librocsolver.so && echo 1 || echo 0")
+        has_rocsolver = "1" in result.stdout
+    else:
+        lib_path = f"{rock_dir}/lib/librocsolver.so"
+        has_rocsolver = os.path.isfile(lib_path)
     logger.info("rocSOLVER availability: %s", has_rocsolver)
     return has_rocsolver

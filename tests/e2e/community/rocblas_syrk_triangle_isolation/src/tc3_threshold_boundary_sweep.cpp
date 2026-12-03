@@ -4,10 +4,6 @@
 /*
 tc3_threshold_boundary_sweep.cpp -- Threshold Boundary Sweep for rocBLAS SYRK dispatch.
 
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/cust_defect_tests/rocblas_syrk_triangle_isolation
-Upstream ref:  AIGQA-Tests private source withheld; approval recorded
-Ported on:     2026-12-03
-OSS license:   MIT
 
 TC-3: Dispatch Threshold Boundary Sweep
 Validates k=499 (triangle kernel) and k>=500 (GEMM path) produce identical results

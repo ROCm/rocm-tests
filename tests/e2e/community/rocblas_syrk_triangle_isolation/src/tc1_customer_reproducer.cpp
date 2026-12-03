@@ -2,22 +2,17 @@
 // SPDX-License-Identifier: MIT
 
 /*
-tc1_customer_reproducer.cpp -- Customer reproducer for rocBLAS SYRK triangle isolation defect.
+TC-1: Concurrent overlapping triangular SYRK on shared allocation.
 
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/cust_defect_tests/rocblas_syrk_triangle_isolation
-Upstream ref:  AIGQA-Tests private source withheld; approval recorded
-Ported on:     2026-12-03
-OSS license:   MIT
-
-TC-1: Customer Reproducer Regression Test
-Test overlapping triangular views of shared allocation with concurrent SYRK
+Validates concurrent overlapping triangular SYRK (lower and upper) on a
+shared device allocation.
 */
 
 #include "syrk_common.h"
 #include <cstring>
 
 int main(int argc, char** argv) {
-    log_test_start("TC-1", "Customer Reproducer: Two concurrent SYRK on overlapping triangles");
+    log_test_start("TC-1", "Two concurrent SYRK on overlapping triangles");
     print_rocm_info();
 
     // Test parameters
