@@ -45,7 +45,7 @@ pytest tests/e2e/community/rocblas_syrk_triangle_isolation/test_rocblas_syrk_tri
 
 | Test | Purpose | File | Duration |
 |------|---------|------|----------|
-| **TC-1** | Concurrent overlapping SYRK on shared allocation | `tc1_customer_reproducer.cpp` | <1s |
+| **TC-1** | Concurrent overlapping SYRK on shared allocation | `tc1_concurrent_triangular_syrk.cpp` | <1s |
 | **TC-2** | Canary triangle: sentinel verification across 100+ parameter combinations | `tc2_canary_triangle_test.cpp` | 10-30s |
 | **TC-3** | Threshold boundary: k=499 (pre-threshold) vs k≥500 (GEMM-based) parity | `tc3_threshold_boundary_sweep.cpp` | 5-15s |
 
@@ -80,7 +80,7 @@ tests/e2e/community/rocblas_syrk_triangle_isolation/
     ├── CMakeLists.txt                           (rocBLAS SYRK build configuration)
     ├── syrk_common.h                            (shared utility library header)
     ├── syrk_common.cpp                          (shared utility library implementation)
-    ├── tc1_customer_reproducer.cpp
+    ├── tc1_concurrent_triangular_syrk.cpp
     ├── tc2_canary_triangle_test.cpp
     ├── tc3_threshold_boundary_sweep.cpp
     ├── tc4_path_parity_test.cpp
@@ -118,7 +118,7 @@ rocblas_syrk_build_dir()  # Uses cmake_build_dir() to build via CMake
 - Builds to: `output/test-binaries/community/rocblas_syrk_triangle_isolation/`
 
 **Binary fixtures (one per test case):**
-- `tc1_customer_reproducer_binary` through `tc9_rocALUTION_upstream_binary`
+- `tc1_concurrent_triangular_syrk_binary` through `tc9_rocALUTION_upstream_binary`
 - Each fixture asserts the binary exists and returns its path
 - TC-6 and TC-9 fixtures gracefully skip via `pytest.skip()` if rocSOLVER unavailable
 
@@ -131,14 +131,14 @@ rocblas_syrk_has_rocsolver()  # Returns bool; True if /opt/rocm/lib/librocsolver
 
 ```python
 @pytest.mark.runtime.fast
-def test_tc1_customer_reproducer(
-    target_executor,                           # Auto GPU allocation
-    ld_path: dict,                             # Framework-injected LD_LIBRARY_PATH
-    tc1_customer_reproducer_binary: str,       # Fixture providing binary path
+def test_tc1_concurrent_triangular_syrk(
+    target_executor,                                   # Auto GPU allocation
+    ld_path: dict,                                     # Framework-injected LD_LIBRARY_PATH
+    tc1_concurrent_triangular_syrk_binary: str,       # Fixture providing binary path
 ):
-    """Execute TC-1: Customer reproducer regression test."""
+    """Execute TC-1: Concurrent overlapping triangular SYRK on shared allocation."""
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld_path['LD_LIBRARY_PATH']} {tc1_customer_reproducer_binary}"
+        f"env LD_LIBRARY_PATH={ld_path['LD_LIBRARY_PATH']} {tc1_concurrent_triangular_syrk_binary}"
     )
     assert result.ok, f"Exit code {result.exit_code}:\n{result.stderr}"
     assert "PASSED" in result.stdout
