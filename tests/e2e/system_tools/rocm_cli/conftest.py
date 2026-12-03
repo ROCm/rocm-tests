@@ -1,0 +1,80 @@
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""conftest.py -- Environment fixtures for tests/e2e/system_tools/rocm_cli/."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import logging
+
+import pytest
+
+from framework.rocm.libs import amd_smi, stack
+from tests.common.rocm_cli_installer import ensure_rocm_cli
+from tests.e2e.system_tools.rocm_cli._constants import AMDKFD_MODULE_RE
+
+logger = logging.getLogger("rocm.test")
+
+
+@dataclass(frozen=True)
+class RocmCliExamination:
+    """Reference GPU state plus the parsed ``rocm examine --json`` document.
+
+    Attributes:
+        examine:             Parsed JSON document from ``rocm examine --json``.
+        reference_devices:   GPUs reported by ``amd-smi static --json``.
+        amdgpu_loaded_lsmod:  True if ``lsmod`` shows the ``amdgpu`` module loaded.
+        amdkfd_module_present: True if a standalone ``amdkfd`` module is loaded.
+    """
+
+    examine: dict
+    reference_devices: list[amd_smi.GpuDeviceInfo]
+    amdgpu_loaded_lsmod: bool
+    amdkfd_module_present: bool
+
+
+def _amdkfd_module_present(target_executor) -> bool:
+    """Return True if a standalone ``amdkfd`` kernel module is loaded (distinct from ``amdgpu``)."""
+    result = target_executor.run("lsmod")
+    return bool(result.ok and AMDKFD_MODULE_RE.search(result.stdout))
+
+
+@pytest.fixture
+def rocm_cli_examination(target_executor) -> RocmCliExamination:
+    """Gather amd-smi/lsmod reference state and the parsed ``rocm examine --json`` document.
+
+    Skips when amd-smi enumerates no GPU, or rocm-cli is unavailable and
+    auto-install is disabled (``ROCM_TEST_ROCM_CLI_AUTO_INSTALL=0``). Fails
+    when rocm-cli auto-installation itself fails, when ``/dev/kfd`` is missing
+    on a host amd-smi reports a GPU for, or when ``rocm examine --json`` does
+    not return parseable JSON, since none of these cases can be evaluated
+    further.
+    """
+    reference_devices = amd_smi.list_devices(target_executor)
+    if not reference_devices:
+        pytest.skip("amd-smi did not enumerate any GPU on this host")
+
+    rocm_cli = ensure_rocm_cli(target_executor)
+
+    if not target_executor.run("test -e /dev/kfd").ok:
+        pytest.fail("/dev/kfd is missing while amd-smi enumerates a GPU")
+
+    examine_result = target_executor.run(f'"{rocm_cli}" examine --json')
+    try:
+        examine = json.loads(examine_result.stdout)
+    except json.JSONDecodeError:
+        human_readable = target_executor.run(f'"{rocm_cli}" examine')
+        pytest.fail(
+            "'rocm examine --json' did not return parseable JSON; cannot evaluate this case.\n"
+            f"json stdout: {examine_result.stdout[:1000]}\n"
+            f"human-readable output: {human_readable.stdout[:2000]}"
+        )
+
+    return RocmCliExamination(
+        examine=examine,
+        reference_devices=reference_devices,
+        amdgpu_loaded_lsmod=stack.is_driver_loaded(target_executor),
+        amdkfd_module_present=_amdkfd_module_present(target_executor),
+    )

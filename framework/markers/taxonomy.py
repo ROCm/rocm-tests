@@ -348,6 +348,17 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # rocm-cli system tool: validates that `rocm examine`'s AMD GPU detection
+    # and KFD driver-state reporting are consistent with the amd-smi/lsmod
+    # reference state. rocm-cli is a standalone tool, not part of any ROCm
+    # package.
+    "tests/e2e/system_tools/rocm_cli": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # ROCm Validation Suite modules: each test drives one RVS module against its
     # own conf and asserts on the verdicts RVS reports. Every module qualifies
     # the whole node, hence multi_gpu rather than the system_tools default.
