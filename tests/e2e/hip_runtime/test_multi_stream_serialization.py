@@ -32,8 +32,8 @@ def test_multi_stream_serialization(
     """Validate HIP multi-stream serialization correctness (900 rounds of 4 x 40 kernels)."""
     ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} {multi_stream_serialization_binary}",
-        timeout=1200.0,
+        f"env LD_LIBRARY_PATH={ld} KS_STREAMS=4 KS_KERNELS=40 KS_ELEMENTS=262144 KS_ROUNDS=900 "
+        f"{multi_stream_serialization_binary}"
     )
     assert result.ok, (
         f"multi_stream_serialization failed (exit={result.exit_code}):\n"
