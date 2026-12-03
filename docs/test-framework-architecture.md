@@ -498,6 +498,14 @@ pytest tests/ -m "hw.gpu" -n 4 --schedule-policy resource-least
 
 `--vram-headroom-gb 2.0` (default) reserves a buffer per GPU for OS/driver overhead. Tests marked `@pytest.mark.gpu_vram(N)` are only scheduled on GPUs where `total_vram_gb - headroom_gb >= N`.
 
+On Windows, detection uses `amd-smi` first and queries the HIP runtime for total VRAM if
+`amd-smi` is unavailable or reports incomplete memory. The HIP fallback searches the
+configured `--rock-dir` `bin` directory, then directories on `PATH`, for `amdhip64.dll`
+or a versioned DLL such as `amdhip64_7.dll`. Multiple matches in one directory are
+ambiguous and cause the HIP query to fail; select a ROCm directory containing one
+runtime DLL. If the HIP query fails, partial `amd-smi` results are retained when
+available; otherwise, PnP enumeration leaves VRAM unknown.
+
 #### Recommended Worker Count
 
 At session start, `DynamicScheduler` prints the recommended `-n` value = total GPU slots across all nodes:
