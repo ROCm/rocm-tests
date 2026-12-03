@@ -13,6 +13,17 @@ if(NOT GPU_ARCH)
   message(FATAL_ERROR "GPU_ARCH is not set. Pass -DGPU_ARCH=<arch> (e.g. gfx942) to cmake.")
 endif()
 
+# Windows: the HIP SDK has no CMake HIP language support, so build with hipcc
+# directly. The Linux build below is unchanged.
+if(CMAKE_HOST_WIN32)
+  project(hipblaslt_zero_mat LANGUAGES NONE)
+  if(NOT EXISTS "${ROCM_PATH}/include/hipblaslt/hipblaslt.h")
+    message(FATAL_ERROR "hipBLASLt headers not found under ${ROCM_PATH}/include.")
+  endif()
+  include(hipcc_windows)
+  rocm_win_hipcc_exe(hipblaslt_zero_mat hipblaslt_zero_mat.hip LIBS hipblaslt)
+  return()
+endif()
 set(CMAKE_HIP_ARCHITECTURES "${GPU_ARCH}")
 
 if(NOT DEFINED CMAKE_HIP_COMPILER)
