@@ -36,12 +36,13 @@ def test_async_mixed_precision_workflow(
     async_mixed_precision_workflow_binary: str,
     rocblas_library_guard,
     workload_scale: str,
+    gpu_arch: str | None,
 ):
     """Validate the rocSOLVER async/mixed-precision triple workflow (Failed: 0)."""
     ld = ld_path["LD_LIBRARY_PATH"]
-    # Size knob via workload_scale (--size/--matrices/--streams); the pass criteria
-    # below are identical regardless of size.
-    wl = solver_workload("async_mixed_precision_workflow", workload_scale)
+    # Size knob via workload_scale and gpu_arch (--size/--matrices/--streams); the pass
+    # criteria below are identical regardless of size.
+    wl = solver_workload("async_mixed_precision_workflow", workload_scale, gpu_arch)
     result = target_executor.run(
         f"env LD_LIBRARY_PATH={ld} {async_mixed_precision_workflow_binary} {wl.args}",
         timeout=wl.timeout,
@@ -53,6 +54,9 @@ def test_async_mixed_precision_workflow(
     assert re.search(r"(?i)total:\s+\d+", result.stdout), f"Expected 'Total: <N>' in stdout:\n{result.stdout[:3000]}"
     assert re.search(r"(?i)passed:\s+\d+", result.stdout), f"Expected 'Passed: <N>' in stdout:\n{result.stdout[:3000]}"
     assert re.search(r"(?i)failed:\s+0", result.stdout), f"Expected 'Failed: 0' in stdout:\n{result.stdout[:3000]}"
+    # The binary prints the float and double LU info but does not fail on a non-zero value.
+    infos = re.findall(r"Factorization info: (-?\d+)", result.stdout)
+    assert infos == ["0", "0"], f"Expected 'Factorization info: 0' twice, got {infos}:\n{result.stdout[:3000]}"
     output = result.stdout + result.stderr
     found = [token for token in _FAIL_TOKENS if token in output]
     assert not found, f"Failure tokens {found} in output:\n{output[-3000:]}"

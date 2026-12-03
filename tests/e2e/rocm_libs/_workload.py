@@ -6,14 +6,14 @@
 Each solver binary self-validates its numeric result (``Total Errors: 0`` etc.)
 regardless of problem size, so the size is a *gate-tuning* knob, not part of the
 pass criterion.  Centralising the per-workload sizes here (keyed by the
-``workload_scale`` fixture) lets heavier CI gates drive larger problems without
-editing test bodies, and keeps each test file focused on its objective.
+``workload_scale`` and ``gpu_arch`` fixtures) lets heavier CI gates drive larger
+problems without editing test bodies, and keeps each test file focused on its
+objective.
 
 Profiles:
-    ``smoke`` -- fast, PR/nightly-friendly sizing (the default).
-    ``full``  -- larger stress sizing for opt-in heavier runs
-                 (``ROCM_TEST_WORKLOAD_SCALE=full``).  These are deliberately
-                 bigger problem instances, not a claim of legacy-exact sizes.
+    ``smoke`` -- the default, used by PR and nightly runs.
+    ``full``  -- opt-in heavier runs (``ROCM_TEST_WORKLOAD_SCALE=full``): at least
+                 the ``smoke`` size, with a longer timeout.
 """
 
 from __future__ import annotations
@@ -50,16 +50,16 @@ class WorkloadProfile:
     timeout: float
 
 
-# name -> scale -> profile.  Smoke values match the original ported invocations.
+# name -> scale -> profile.
 _PROFILES: dict[str, dict[str, WorkloadProfile]] = {
     "equilibration_batch_kalman": {
         "smoke": WorkloadProfile("--size 512 --nrhs 256 --batch 16 --streams 8 --m 64", 900.0),
         "full": WorkloadProfile("--size 4096 --nrhs 1024 --batch 64 --streams 8 --m 256", 3600.0),
     },
     "async_mixed_precision_workflow": {
-        # No arguments: the binary sizes itself from free VRAM (the full size).
+        # No arguments: the binary sizes itself from total VRAM (the full size).
         "smoke": WorkloadProfile("", 900.0),
-        "full": WorkloadProfile("--size 8192 --matrices 128 --streams 8", 3600.0),
+        "full": WorkloadProfile("", 3600.0),
     },
     "sparse_csrrf_analysis_reuse": {
         # The binary's defaults (matrix size 10000, nnz 30000, 5 iterations).
@@ -68,13 +68,23 @@ _PROFILES: dict[str, dict[str, WorkloadProfile]] = {
     },
 }
 
+# Smoke sizes on Strix-class APUs (gfx115x), whose large unified memory makes the
+# auto-sized async run far larger; this keeps their nightly run short.
+_REDUCED_ARCH_PREFIXES = ("gfx115",)
+_REDUCED_SMOKE_PROFILES: dict[str, WorkloadProfile] = {
+    "async_mixed_precision_workflow": WorkloadProfile("--size 2048 --matrices 32 --streams 8", 900.0),
+    "sparse_csrrf_analysis_reuse": WorkloadProfile("-m 5000 -n 15000 -i 5", 900.0),
+}
 
-def solver_workload(name: str, scale: str) -> WorkloadProfile:
+
+def solver_workload(name: str, scale: str, gpu_arch: str | None = None) -> WorkloadProfile:
     """Return the sized invocation for solver *name* at problem *scale*.
 
     Args:
-        name:  Workload key (matches the binary's output_name).
-        scale: ``"smoke"`` or ``"full"`` (from the ``workload_scale`` fixture).
+        name:     Workload key (matches the binary's output_name).
+        scale:    ``"smoke"`` or ``"full"`` (from the ``workload_scale`` fixture).
+        gpu_arch: Target GPU arch (from the ``gpu_arch`` fixture); gfx115x gets the
+                  reduced ``smoke`` sizes.
 
     Returns:
         The matching ``WorkloadProfile``.
@@ -82,4 +92,6 @@ def solver_workload(name: str, scale: str) -> WorkloadProfile:
     Raises:
         KeyError: If *name* or *scale* is unknown.
     """
+    if scale == "smoke" and gpu_arch and gpu_arch.startswith(_REDUCED_ARCH_PREFIXES):
+        return _REDUCED_SMOKE_PROFILES.get(name, _PROFILES[name][scale])
     return _PROFILES[name][scale]
