@@ -45,7 +45,7 @@ def rocblas_syrk_build_dir(cmake_build_dir: Any, rock_dir: str, gpu_arch: str | 
 
 @pytest.fixture(scope="session")
 def tc1_customer_reproducer_binary(rocblas_syrk_build_dir: str) -> str:
-    """Return path to tc1_customer_reproducer test binary.
+    """Return path to TC-1 test binary.
 
     Validates concurrent overlapping triangular SYRK on shared device allocation.
     """
