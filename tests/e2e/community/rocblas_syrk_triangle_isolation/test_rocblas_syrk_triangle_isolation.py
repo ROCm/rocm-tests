@@ -4,7 +4,8 @@
 """
 test_rocblas_syrk_triangle_isolation.py -- rocBLAS SYRK triangle isolation test suite.
 
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/cust_defect_tests/rocblas_syrk_triangle_isolation
+Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/
+               cust_defect_tests/rocblas_syrk_triangle_isolation
 Upstream ref:  AIGQA-Tests private source withheld; approval recorded
 Ported on:     2026-12-03
 OSS license:   MIT
@@ -34,7 +35,7 @@ import pytest
 
 
 # TC-1: Customer Reproducer — Concurrent overlapping SYRK on shared allocation
-@pytest.mark.runtime.fast
+@pytest.mark.runtime.fast  # type: ignore[attr-defined]
 def test_tc1_customer_reproducer(
     target_executor,
     ld_path: dict,
@@ -146,10 +147,10 @@ def test_tc5_workspace_integrity(
 
 # TC-6: rocSOLVER Cholesky with Large k (optional, requires rocSOLVER)
 @pytest.mark.runtime.fast
-def test_tc6_rocSolver_cholesky_large_k(  # noqa: N802
+def test_tc6_rocSolver_cholesky_large_k(  # noqa: N802  # pylint: disable=invalid-name
     target_executor,
     ld_path: dict,
-    tc6_rocSolver_cholesky_large_k_binary: str,
+    tc6_rocSolver_cholesky_large_k_binary: str,  # pylint: disable=invalid-name
 ):
     """Execute TC-6: rocSOLVER Cholesky factorization with large k.
 
@@ -218,10 +219,10 @@ def test_tc8_batched_variants(
 
 # TC-9: rocALUTION Upstream Operations (optional, requires rocSOLVER)
 @pytest.mark.runtime.fast
-def test_tc9_rocALUTION_upstream(  # noqa: N802
+def test_tc9_rocALUTION_upstream(  # noqa: N802  # pylint: disable=invalid-name
     target_executor,
     ld_path: dict,
-    tc9_rocALUTION_upstream_binary: str,
+    tc9_rocALUTION_upstream_binary: str,  # pylint: disable=invalid-name
 ):
     """Execute TC-9: rocALUTION upstream operations using SYRK.
 

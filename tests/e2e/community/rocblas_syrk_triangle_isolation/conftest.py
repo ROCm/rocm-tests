@@ -1,5 +1,6 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
+# pylint: disable=redefined-outer-name  # pytest fixtures naturally redefine names
 
 """
 conftest.py -- CMake build fixtures for tests/e2e/community/rocblas_syrk_triangle_isolation/.
@@ -26,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import os
+from typing import Any
 
 import pytest
 
@@ -36,14 +38,14 @@ _SRC_DIR = "tests/e2e/community/rocblas_syrk_triangle_isolation/src"
 
 
 @pytest.fixture(scope="session")
-def rocblas_syrk_build_dir(cmake_build_dir, rock_dir: str, gpu_arch: str | None) -> str:
+def rocblas_syrk_build_dir(cmake_build_dir: Any, rock_dir: str, gpu_arch: str | None) -> str:
     """Build rocBLAS SYRK triangle isolation test suite via CMake.
 
     Returns the build directory path where all test binaries are located.
     rocSOLVER is auto-detected; if present, TC-6 and TC-9 are built.
     If absent, they are skipped with a CMake warning.
     """
-    build_dir = cmake_build_dir(
+    build_dir: str = cmake_build_dir(
         src=_SRC_DIR,
         subdir=_SUBDIR,
         rocm_path=rock_dir,
@@ -51,7 +53,7 @@ def rocblas_syrk_build_dir(cmake_build_dir, rock_dir: str, gpu_arch: str | None)
         gpu_arch_var="AMDGPU_TARGETS",
         label="community/rocblas_syrk_triangle_isolation",
     )
-    logger.info(f"rocBLAS SYRK test suite built to: {build_dir}")
+    logger.info("rocBLAS SYRK test suite built to: %s", build_dir)
     return build_dir
 
 
@@ -112,7 +114,7 @@ def tc5_workspace_integrity_binary(rocblas_syrk_build_dir: str) -> str:
 
 
 @pytest.fixture(scope="session")
-def tc6_rocSolver_cholesky_large_k_binary(  # noqa: N802
+def tc6_rocSolver_cholesky_large_k_binary(  # noqa: N802  # pylint: disable=invalid-name
     rocblas_syrk_build_dir: str,
     rocblas_syrk_has_rocsolver: bool,
 ) -> str:
@@ -153,7 +155,7 @@ def tc8_batched_variants_binary(rocblas_syrk_build_dir: str) -> str:
 
 
 @pytest.fixture(scope="session")
-def tc9_rocALUTION_upstream_binary(  # noqa: N802
+def tc9_rocALUTION_upstream_binary(  # noqa: N802  # pylint: disable=invalid-name
     rocblas_syrk_build_dir: str,
     rocblas_syrk_has_rocsolver: bool,
 ) -> str:
@@ -178,5 +180,5 @@ def rocblas_syrk_has_rocsolver(rock_dir: str) -> bool:
     """
     lib_path = os.path.join(rock_dir, "lib", "librocsolver.so")
     has_rocsolver = os.path.isfile(lib_path)
-    logger.info(f"rocSOLVER availability: {has_rocsolver}")
+    logger.info("rocSOLVER availability: %s", has_rocsolver)
     return has_rocsolver
