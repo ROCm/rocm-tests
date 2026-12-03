@@ -110,18 +110,6 @@ HW_SEVERITY_MAP: dict[str, str] = {
 #   - framework/plugins/markers_plugin.py  (collection-time injection)
 #   - framework/markers/linter.py          (profile-aware lint checks)
 CATEGORY_PROFILES: dict[str, list[str]] = {
-    # rocBLAS SYRK triangle isolation test suite: validates memory isolation for
-    # concurrent overlapping triangular SYRK on shared device allocations.
-    # Ported from AIGQA-Tests/cust_defect_tests/rocblas_syrk_triangle_isolation.
-    # layer.math_lib: rocBLAS SYRK/HERK numerics and workspace management.
-    # ci.nightly: performance-variable stress tests (TC-7 up to 20 min).
-    "tests/e2e/community": [
-        "hw.gpu",
-        "layer.math_lib",
-        "ci.nightly",
-        "e2e.stack",
-        "os.linux",
-    ],
     "tests/e2e/compiler": [
         "hw.gpu",
         "layer.runtime",
