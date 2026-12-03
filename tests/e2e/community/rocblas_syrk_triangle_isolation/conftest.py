@@ -14,17 +14,18 @@ Build output layout::
     output/test-binaries/community/rocblas_syrk_triangle_isolation/tc3_threshold_boundary_sweep
     output/test-binaries/community/rocblas_syrk_triangle_isolation/tc4_path_parity_test
     output/test-binaries/community/rocblas_syrk_triangle_isolation/tc5_workspace_integrity
-    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc6_rocSolver_cholesky_large_k (optional, requires rocSOLVER)
+    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc6_rocSolver_cholesky_large_k
+        (optional, requires rocSOLVER)
     output/test-binaries/community/rocblas_syrk_triangle_isolation/tc7_concurrent_stress
     output/test-binaries/community/rocblas_syrk_triangle_isolation/tc8_batched_variants
-    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc9_rocALUTION_upstream (optional, requires rocSOLVER)
+    output/test-binaries/community/rocblas_syrk_triangle_isolation/tc9_rocALUTION_upstream
+        (optional, requires rocSOLVER)
 """
 
 from __future__ import annotations
 
 import logging
 import os
-import subprocess
 
 import pytest
 
@@ -111,7 +112,7 @@ def tc5_workspace_integrity_binary(rocblas_syrk_build_dir: str) -> str:
 
 
 @pytest.fixture(scope="session")
-def tc6_rocSolver_cholesky_large_k_binary(
+def tc6_rocSolver_cholesky_large_k_binary(  # noqa: N802
     rocblas_syrk_build_dir: str,
     rocblas_syrk_has_rocsolver: bool,
 ) -> str:
@@ -152,7 +153,7 @@ def tc8_batched_variants_binary(rocblas_syrk_build_dir: str) -> str:
 
 
 @pytest.fixture(scope="session")
-def tc9_rocALUTION_upstream_binary(
+def tc9_rocALUTION_upstream_binary(  # noqa: N802
     rocblas_syrk_build_dir: str,
     rocblas_syrk_has_rocsolver: bool,
 ) -> str:
