@@ -24,11 +24,10 @@ Markers auto-injected by CATEGORY_PROFILES for tests/e2e/community/:
     hw.gpu, layer.math_lib, ci.nightly, e2e.stack, os.linux
 
 Explicit markers:
-    runtime.fast (TC-1–TC-6, TC-8): < 2 min
+    runtime.fast (TC-1 - TC-6, TC-8): < 2 min
     runtime.soak (TC-7): up to 20 min stress loop
 """
 
-import re
 import shlex
 
 import pytest
@@ -147,7 +146,7 @@ def test_tc5_workspace_integrity(
 
 # TC-6: rocSOLVER Cholesky with Large k (optional, requires rocSOLVER)
 @pytest.mark.runtime.fast
-def test_tc6_rocSolver_cholesky_large_k(
+def test_tc6_rocSolver_cholesky_large_k(  # noqa: N802
     target_executor,
     ld_path: dict,
     tc6_rocSolver_cholesky_large_k_binary: str,
@@ -219,7 +218,7 @@ def test_tc8_batched_variants(
 
 # TC-9: rocALUTION Upstream Operations (optional, requires rocSOLVER)
 @pytest.mark.runtime.fast
-def test_tc9_rocALUTION_upstream(
+def test_tc9_rocALUTION_upstream(  # noqa: N802
     target_executor,
     ld_path: dict,
     tc9_rocALUTION_upstream_binary: str,
