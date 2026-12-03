@@ -198,13 +198,15 @@ if notification_manager_path.is_file():
         if not friend_added:
             uid_field_match = re.search(r"(^[ \t]*uint64_t\s+m_next_uid\s*;[ \t]*$)", content, re.MULTILINE)
             if uid_field_match:
-                content = content[: uid_field_match.end()] + "\n" + friend_declaration + content[uid_field_match.end() :]
+                insert_pos = uid_field_match.end()
+                content = content[:insert_pos] + "\n" + friend_declaration + content[insert_pos:]
                 friend_added = True
                 print("notification_manager.h: added friend (regex)")
         if not friend_added:
             class_close_match = re.search(r"(class\s+NotificationManager\b.*?)(\n\};)", content, re.DOTALL)
             if class_close_match:
-                content = content[: class_close_match.start(2)] + friend_declaration + content[class_close_match.start(2) :]
+                class_close_pos = class_close_match.start(2)
+                content = content[:class_close_pos] + friend_declaration + content[class_close_pos:]
                 friend_added = True
                 print("notification_manager.h: added friend (class-close fallback)")
         if friend_added:
@@ -281,7 +283,8 @@ if app_tests_path.is_file():
         if register_func not in content:
             view_test_access_include = '#include "rocprofvis_view_test_access.h"'
             if view_test_access_include in content:
-                content = content.replace(view_test_access_include, view_test_access_include + f"\n{stub_include_line}", 1)
+                replacement = view_test_access_include + f"\n{stub_include_line}"
+                content = content.replace(view_test_access_include, replacement, 1)
             else:
                 content += f"\n{stub_include_line}\n"
             print(f"app_tests.cpp: added #include for {stub_stem}")
