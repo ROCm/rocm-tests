@@ -63,22 +63,22 @@ Before writing tests that reference external projects or third-party code, class
 
 | Directory | Auto-injected markers | What to declare in test file |
 |---|---|---|
-| `tests/e2e/compiler/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hwq_heuristic/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hip_directed/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hipblaslt/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rocm_libs/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rocm_examples/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/kfd/` | `hw.gpu`, `layer.driver`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rccl/` | `hw.multi_gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
-| `tests/e2e/hpc/quda/` | `hw.multi_gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
-| `tests/e2e/ml_frameworks/torchvision/` | `hw.multi_gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
-| `tests/e2e/ml_frameworks/apex/` | `hw.multi_gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
+| `tests/e2e/compiler/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hwq_heuristic/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hip_directed/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hipblaslt/` | `hw.gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rocm_libs/` | `hw.gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rocm_examples/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/kfd/` | `hw.gpu`, `layer.driver`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rccl/` | `hw.multi_gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
+| `tests/e2e/hpc/quda/` | `hw.multi_gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
+| `tests/e2e/ml_frameworks/torchvision/` | `hw.multi_gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
+| `tests/e2e/ml_frameworks/apex/` | `hw.multi_gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
 | `tests/e2e/recovery/criu/` | `hw.gpu`, `layer.runtime`, `ci.full`, `e2e.stack`, `os.linux` | `runtime.*` only |
 | `tests/e2e/system_tools/amd_smi/events/` | `hw.gpu`, `layer.runtime`, `ci.full`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hpc/ucx/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hpc/ucx/` | `hw.gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
 | `tests/dry_run/` | none | all 4 required dimensions + `runtime.*` |
 | New directory (no profile exists) | none | all 4 required dimensions + `runtime.*` |
 
@@ -293,10 +293,10 @@ def test_<name>(
 test_<name>.py — <collective operation> on 2+ GPUs.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/<domain>/:
-    hw.multi_gpu, layer.math_lib, ci.standard, e2e.stack, os.linux
+    hw.multi_gpu, layer.math_lib, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers: runtime.*, gpu_count(N).
-Weekly variant overrides ci.standard → ci.full.
+Weekly variant overrides ci.comprehensive → ci.full.
 """
 
 import pytest
@@ -320,7 +320,7 @@ def test_<name>(
     )
 
 
-@pytest.mark.ci.full          # overrides profile-injected ci.standard
+@pytest.mark.ci.full          # overrides profile-injected ci.comprehensive
 @pytest.mark.gpu_count(2)
 @pytest.mark.runtime.soak
 def test_<name>_weekly(
@@ -668,7 +668,7 @@ def <external>_binary(external_build, rock_dir: str, framework_config) -> str:
 | RCCL, rocBLAS, rocFFT, MIOpen, rocPRIM? | `layer.math_lib` |
 | PyTorch, JAX, vLLM, ONNX? | `layer.ml_framework` |
 | kernel driver, KFD, amdgpu module? | `layer.driver` |
-| Standard GPU test (not soak)? | `ci.standard` |
+| Standard GPU test (not soak)? | `ci.comprehensive` |
 | < 5 min, no GPU, no network needed? | `ci.quick` |
 | Soak or weekly regression? | `ci.full` |
 | Linux-specific paths/APIs? | `os.linux` |

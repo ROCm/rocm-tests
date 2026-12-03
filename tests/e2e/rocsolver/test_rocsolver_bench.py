@@ -167,7 +167,7 @@ def _dmesg_delta(before: str, after: str) -> list[str]:
     return [line for line in after_lines if line not in seen]
 
 
-# Declared to override the ci.standard the rocsolver profile injects.
+# Declared to override the ci.comprehensive the rocsolver profile injects.
 @pytest.mark.ci.full
 @pytest.mark.runtime.soak
 def test_rocsolver_bench(

@@ -36,7 +36,7 @@ import pytest
 #   multi_thread_64k_seed_42 -- scenario 8: --kernels-per-stream=64 --multi-thread-enable --seed=42
 #
 # All variants use --buffer-size-2pow=28 (256 MiB) rather than the 32 GiB
-# default so they complete within the ci.standard runtime.medium budget.
+# default so they complete within the ci.comprehensive runtime.medium budget.
 _VARIANT_ARGS = [
     pytest.param("--multi-thread-enable", id="multi_thread"),
     pytest.param("--multi-thread-enable --threads-per-kernel=512", id="multi_thread_512t"),
@@ -102,7 +102,7 @@ def test_llvm_mem_intrinsic_stress_variants(
     Covers scenarios 2-4 and 6-8: multi-thread kernels, custom thread counts,
     extended kernel counts, and fixed RNG seeds.  Uses --buffer-size-2pow=28
     (256 MiB) for CI runtime safety.  Profile injects hw.gpu, layer.runtime,
-    ci.standard, e2e.stack, os.linux.
+    ci.comprehensive, e2e.stack, os.linux.
     """
     ld_library_path = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(

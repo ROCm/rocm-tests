@@ -451,7 +451,7 @@ jobs:
       artifact_group:     ${{ matrix.platform.artifact_group }}
       gpu_arch:           ${{ matrix.platform.gpu_arch }}
       # Run all nightly and weekly markers so the full impacted set is covered.
-      tests_filters:      "ci.standard or ci.full"
+      tests_filters:      "ci.comprehensive or ci.full"
       source_repo:        ROCm/rockrel
       artifact_source:    multi_arch_release.yml
       include_dev:        true

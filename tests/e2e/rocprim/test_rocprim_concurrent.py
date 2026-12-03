@@ -34,7 +34,7 @@ _GPU_FAULT_PATTERNS = [
 ]
 
 
-@pytest.mark.ci.standard
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.medium
 @pytest.mark.retry(count=1)
 def test_rocprim_concurrent(
@@ -83,7 +83,7 @@ def test_rocprim_concurrent(
 @pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count(2)
 @pytest.mark.layer.math_lib
-@pytest.mark.ci.standard
+@pytest.mark.ci.comprehensive
 @pytest.mark.e2e.stack
 @pytest.mark.os.linux
 @pytest.mark.runtime.medium

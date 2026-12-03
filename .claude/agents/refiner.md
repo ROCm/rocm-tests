@@ -62,7 +62,7 @@ Before applying any persona checklist, verify the basic infrastructure.
 
 ```
 Profile lookup: read CATEGORY_PROFILES[directory_prefix] from taxonomy.py
-Example: tests/e2e/hwq_heuristic/ → auto-injects hw.gpu, layer.runtime, ci.standard, e2e.stack, os.linux
+Example: tests/e2e/hwq_heuristic/ → auto-injects hw.gpu, layer.runtime, ci.comprehensive, e2e.stack, os.linux
 → Only flag missing runtime.* as an error; the other markers are NOT missing
 ```
 
@@ -174,7 +174,7 @@ OR
 ❌ ERROR: conftest.py missing — binary compilation must be in a session-scoped conftest fixture
 
 ### Marker Lint
-Profile for tests/e2e/<domain>/: hw.gpu, layer.runtime, ci.standard, e2e.stack, os.linux
+Profile for tests/e2e/<domain>/: hw.gpu, layer.runtime, ci.comprehensive, e2e.stack, os.linux
 ✅ runtime.medium declared on test_<name>()
 OR
 ❌ ERROR: test_<name>(): runtime.* not declared — always required explicitly (not in any profile)
@@ -241,7 +241,7 @@ def test_<name>_<param>(
     )
 ```
 
-**Weekly soak variant (overrides profile ci.standard):**
+**Weekly soak variant (overrides profile ci.comprehensive):**
 
 ```python
 @pytest.mark.ci.full

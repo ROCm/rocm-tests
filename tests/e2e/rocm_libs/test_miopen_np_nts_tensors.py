@@ -15,7 +15,7 @@ The binary exits 0 and prints "W00t!" when the NP-NTS convolution matches the
 packed reference; it exits non-zero and prints "FAIL" otherwise.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/rocm_libs/:
-    hw.gpu, layer.math_lib, ci.standard, e2e.stack, os.linux
+    hw.gpu, layer.math_lib, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers:
     runtime.medium
@@ -24,7 +24,7 @@ Explicit markers:
 import pytest
 
 
-@pytest.mark.ci.standard
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.medium
 def test_miopen_np_nts_tensors(
     target_executor,

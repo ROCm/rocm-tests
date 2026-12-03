@@ -21,11 +21,11 @@ Validates:
     validate; for those the test asserts only that compile + run exit cleanly
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/compiler/:
-    hw.gpu, layer.runtime, ci.standard, e2e.stack, os.linux
+    hw.gpu, layer.runtime, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers:
-    - test_hecbench_smoke:      runtime.medium (curated subset, keeps ci.standard)
-    - test_hecbench_full_suite: ci.full + runtime.soak (overrides ci.standard)
+    - test_hecbench_smoke:      runtime.medium (curated subset, keeps ci.comprehensive)
+    - test_hecbench_full_suite: ci.full + runtime.soak (overrides ci.comprehensive)
 
 Prerequisites:
     - ``--rock-dir`` / ``ROCK_DIR`` pointing to a TheRock/ROCm install providing
@@ -191,7 +191,7 @@ def _run_benchmark(
 
 
 # ---------------------------------------------------------------------------
-# Nightly smoke: curated subset, keeps the profile-injected ci.standard.
+# Nightly smoke: curated subset, keeps the profile-injected ci.comprehensive.
 # ---------------------------------------------------------------------------
 
 

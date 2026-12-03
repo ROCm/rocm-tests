@@ -15,7 +15,7 @@ The scan is dynamic — whatever cmake subdirectories exist after installation
 are all verified, with no hardcoded expected list beyond the three mandatory ones.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/system_tools/cmake_path_verifier/:
-    hw.cpu_only, layer.runtime, ci.standard, os.linux
+    hw.cpu_only, layer.runtime, ci.comprehensive, os.linux
 
 Explicit markers (not auto-injected):
     runtime.fast

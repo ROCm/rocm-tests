@@ -24,7 +24,7 @@ Verify everything is wired up before writing any code:
 pytest tests/ --collect-only -q --no-gpu
 
 # Run the sanity tests
-pytest tests/ -m "ci.standard" --no-gpu -v
+pytest tests/ -m "ci.comprehensive" --no-gpu -v
 ```
 
 ---
@@ -85,7 +85,7 @@ workflows or repositories.
 **Minimum valid test:**
 
 ```python
-@pytest.mark.ci.standard
+@pytest.mark.ci.comprehensive
 @pytest.mark.hw.cpu_only
 @pytest.mark.runtime.fast
 def test_example(dry_run_executor):
@@ -110,8 +110,8 @@ Example auto-injected profiles:
 
 | Directory | Auto-injected markers |
 |---|---|
-| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `os.linux` |
-| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `os.linux` |
+| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `os.linux` |
+| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.comprehensive`, `os.linux` |
 
 ### Creating a new test area
 
@@ -119,7 +119,7 @@ Example auto-injected profiles:
 
    ```python
    "tests/e2e/my_feature": [
-       "hw.gpu", "layer.runtime", "ci.standard", "os.linux",
+       "hw.gpu", "layer.runtime", "ci.comprehensive", "os.linux",
    ],
    ```
 
@@ -234,17 +234,17 @@ def test_allreduce_two_gpus(target_executor, my_binary):
 pytest tests/e2e/my_feature/ --collect-only -q --no-gpu
 
 # Run against real GPU
-pytest tests/e2e/my_feature/ -m "hw.gpu and ci.standard" -v
+pytest tests/e2e/my_feature/ -m "hw.gpu and ci.comprehensive" -v
 
 # Full nightly matrix for a specific architecture
-pytest tests/e2e/my_feature/ -m "hw.gpu and ci.standard" --gpu-arch gfx942 -v
+pytest tests/e2e/my_feature/ -m "hw.gpu and ci.comprehensive" --gpu-arch gfx942 -v
 ```
 
 **Common pytest flags:**
 
 | Flag | Effect |
 |---|---|
-| `-m "<expression>"` | Select by marker (`hw.gpu and ci.standard`, `not hw.gpu`) |
+| `-m "<expression>"` | Select by marker (`hw.gpu and ci.comprehensive`, `not hw.gpu`) |
 | `--no-gpu` | DryRun mode — no GPU required |
 | `--collect-only -q` | Preview matched tests without running |
 | `-x` | Stop after the first failure |

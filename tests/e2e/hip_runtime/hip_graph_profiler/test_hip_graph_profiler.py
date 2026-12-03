@@ -78,7 +78,7 @@ def test_capture_abort_watchdog(require_torch, torch_python: str, target_executo
     _run(target_executor, torch_python, ld_path, "capture_abort_watchdog.py", timeout=600)
 
 
-@pytest.mark.ci.standard
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.soak
 def test_e2e_pipeline(require_torch, torch_python: str, target_executor, ld_path: dict):
     """Full capture-warmup-profile-replay pipeline at 1B-param scale — Tier-1."""

@@ -246,17 +246,17 @@ extra_flags=[
 
 | Target directory | Auto-injected | What to declare |
 |---|---|---|
-| `tests/e2e/compiler/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hwq_heuristic/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hip_directed/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/hipblaslt/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rocm_libs/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rocm_examples/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/kfd/` | `hw.gpu`, `layer.driver`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` only |
-| `tests/e2e/rccl/` | `hw.multi_gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
-| `tests/e2e/hpc/quda/` | `hw.multi_gpu`, `layer.math_lib`, `ci.standard`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
+| `tests/e2e/compiler/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hwq_heuristic/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hip_directed/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/hipblaslt/` | `hw.gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rocm_libs/` | `hw.gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rocm_examples/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/kfd/` | `hw.gpu`, `layer.driver`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` only |
+| `tests/e2e/rccl/` | `hw.multi_gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
+| `tests/e2e/hpc/quda/` | `hw.multi_gpu`, `layer.math_lib`, `ci.comprehensive`, `e2e.stack`, `os.linux` | `runtime.*` + `gpu_count(N)` |
 | `tests/e2e/recovery/criu/` | `hw.gpu`, `layer.runtime`, `ci.full`, `e2e.stack`, `os.linux` | `runtime.*` only |
 | `tests/e2e/system_tools/amd_smi/events/` | `hw.gpu`, `layer.runtime`, `ci.full`, `e2e.stack`, `os.linux` | `runtime.*` only |
 | `tests/dry_run/` or new directory | none | All 4 required dimensions + `runtime.*` |

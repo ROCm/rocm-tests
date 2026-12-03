@@ -7,7 +7,7 @@ Validates TF32 and TunableOp correctness and performance for nn.Linear at
 dimensions (M=8196, K=512, N=3456) via hipBLASLt on AMD GPUs.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/hipblaslt/:
-    hw.gpu, layer.math_lib, ci.standard, e2e.stack, os.linux
+    hw.gpu, layer.math_lib, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers per test function:
     runtime.medium

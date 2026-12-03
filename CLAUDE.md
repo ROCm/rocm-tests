@@ -29,9 +29,9 @@ pytest tests/ -m "ci.quick" --no-gpu -v       # run the PR gate
 | Goal | Command |
 |---|---|
 | Run a single test (no GPU) | `pytest tests/dry_run/test_config_loader.py -v` |
-| Collect only (preview) | `pytest tests/e2e/ -m "hw.gpu and ci.standard" --collect-only -q --no-gpu` |
-| Run nightly on local GPU | `pytest tests/e2e/ -m "hw.gpu and ci.standard" --gpu-arch gfx942 -v` |
-| Run against a remote fleet | `pytest tests/e2e/ -m "hw.gpu and ci.standard" --remote-node host.yaml -n 4 -v` |
+| Collect only (preview) | `pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --collect-only -q --no-gpu` |
+| Run nightly on local GPU | `pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --gpu-arch gfx942 -v` |
+| Run against a remote fleet | `pytest tests/e2e/ -m "hw.gpu and ci.comprehensive" --remote-node host.yaml -n 4 -v` |
 | Pre-install ROCm on fleet | `pytest tests/e2e/ --remote-node host.yaml --pre-install rocm=6.4.0 -n 4 -v` |
 | Pre-install OS packages | `pytest tests/e2e/ --remote-node host.yaml --pre-install pkg=curl,wget -v` |
 | Pre-install PyTorch (auto) | `pytest tests/e2e/ --remote-node host.yaml --pre-install "pytorch=mode=auto" -v` |
@@ -148,12 +148,12 @@ Every test function must carry **at least one marker from each required dimensio
 
 | Directory | Auto-injected markers |
 |---|---|
-| `tests/e2e/compiler/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `os.linux` |
-| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `os.linux` |
-| `tests/e2e/hipblaslt/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `os.linux` |
-| `tests/e2e/hwq_heuristic/` | `hw.gpu`, `layer.runtime`, `ci.standard`, `os.linux` |
-| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `os.linux` |
-| `tests/e2e/rocm_libs/` | `hw.gpu`, `layer.math_lib`, `ci.standard`, `os.linux` |
+| `tests/e2e/compiler/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `os.linux` |
+| `tests/e2e/hip_runtime/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `os.linux` |
+| `tests/e2e/hipblaslt/` | `hw.gpu`, `layer.math_lib`, `ci.comprehensive`, `os.linux` |
+| `tests/e2e/hwq_heuristic/` | `hw.gpu`, `layer.runtime`, `ci.comprehensive`, `os.linux` |
+| `tests/e2e/rocprim/` | `hw.gpu`, `layer.math_lib`, `ci.comprehensive`, `os.linux` |
+| `tests/e2e/rocm_libs/` | `hw.gpu`, `layer.math_lib`, `ci.comprehensive`, `os.linux` |
 
 **Minimum valid test:**
 

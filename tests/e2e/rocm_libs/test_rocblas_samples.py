@@ -35,7 +35,7 @@ _ROCBLAS_SAMPLES = [
 ]
 
 
-@pytest.mark.ci.standard
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize("sample_name", _ROCBLAS_SAMPLES)
 def test_rocblas_samples_dynamic(
