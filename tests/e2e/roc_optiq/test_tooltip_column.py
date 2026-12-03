@@ -273,8 +273,7 @@ def _generate_compute_db(
 
     # Profile step.
     profile_cmd = (
-        f"cd {work_dir_q} && "
-        f"{env_prefix}{rocprof_compute_q} profile --overwrite -n {workload_q} -- {app_cmd}"
+        f"cd {work_dir_q} && " f"{env_prefix}{rocprof_compute_q} profile --overwrite -n {workload_q} -- {app_cmd}"
     )
     logger.info("roc_optiq: running rocprof-compute profile")
     profile_result = target_executor.run(profile_cmd, timeout=600.0)
@@ -285,9 +284,7 @@ def _generate_compute_db(
         )
 
     # Find the arch subdirectory produced by profile.
-    find_arch_cmd = (
-        f"find {work_dir_q}/workloads/{workload_q} -mindepth 1 -maxdepth 1 -type d | head -1"
-    )
+    find_arch_cmd = f"find {work_dir_q}/workloads/{workload_q} -mindepth 1 -maxdepth 1 -type d | head -1"
     find_result = target_executor.run(find_arch_cmd, timeout=15.0)
     if not find_result.ok or not find_result.stdout.strip():
         pytest.fail(
@@ -303,6 +300,7 @@ def _generate_compute_db(
     # Python interpreter that is running pytest so the venv packages are available.
     # Also keep the ROCm PATH/PYTHONPATH prefix so amdsmi is still importable.
     import sys as _sys
+
     python_q = shlex.quote(_sys.executable)
     analyze_cmd = (
         f"cd {work_dir_q} && "
@@ -320,9 +318,7 @@ def _generate_compute_db(
     db_path = f"{work_dir}/{workload_name}.db"
     verify = target_executor.run(f"test -f {shlex.quote(db_path)}", timeout=10.0)
     if not verify.ok:
-        pytest.fail(
-            f"roc_optiq: expected .db file not found at {db_path} after analyze step"
-        )
+        pytest.fail(f"roc_optiq: expected .db file not found at {db_path} after analyze step")
     logger.info("roc_optiq: .db file ready at %s", db_path)
     return db_path
 
@@ -418,8 +414,7 @@ def test_tooltip_column_validation(
     work_dir_q = shlex.quote(work_dir)
     mkdir_result = target_executor.run(f"mkdir -p {work_dir_q}", timeout=15.0)
     assert mkdir_result.ok, (
-        f"roc_optiq: failed to create work directory (exit={mkdir_result.exit_code}):\n"
-        f"{mkdir_result.stderr[:500]}"
+        f"roc_optiq: failed to create work directory (exit={mkdir_result.exit_code}):\n" f"{mkdir_result.stderr[:500]}"
     )
 
     # --- Build the HIP profile target app ---
@@ -457,10 +452,7 @@ def test_tooltip_column_validation(
     # teardown) and blank lines, keeping only TEST2 output, step tables, and
     # the OVERALL summary.  Log the result so it always appears in live log.
     _DEBUG_LINE_RE = re.compile(r"\[roc-optiq-log\]")
-    filtered_lines = [
-        line for line in stdout.splitlines()
-        if line.strip() and not _DEBUG_LINE_RE.search(line)
-    ]
+    filtered_lines = [line for line in stdout.splitlines() if line.strip() and not _DEBUG_LINE_RE.search(line)]
     logger.info(
         "roc-optiq-tests results:\n%s",
         "\n".join(filtered_lines),
@@ -478,20 +470,13 @@ def test_tooltip_column_validation(
     #   | OVERALL  | All validations passed  | PASS |
     # If Step A, B, C, D all pass → OVERALL is PASS → test passes.
     # If any step fails → OVERALL is FAIL → test fails.
-    overall_pass_re = re.compile(
-        r"\|\s*OVERALL\s*\|[^|]*\|\s*PASS\s*\|", re.IGNORECASE
-    )
-    overall_fail_re = re.compile(
-        r"\|\s*OVERALL\s*\|[^|]*\|\s*FAIL\s*\|", re.IGNORECASE
-    )
+    overall_pass_re = re.compile(r"\|\s*OVERALL\s*\|[^|]*\|\s*PASS\s*\|", re.IGNORECASE)
+    overall_fail_re = re.compile(r"\|\s*OVERALL\s*\|[^|]*\|\s*FAIL\s*\|", re.IGNORECASE)
 
     if overall_fail_re.search(stdout):
         # Extract which steps failed for a useful message.
         step_results = []
-        for m in re.finditer(
-            r"\|\s*(Step\s+[A-D])\s*\|([^|]+)\|\s*(PASS|FAIL)\s*\|",
-            stdout, re.IGNORECASE
-        ):
+        for m in re.finditer(r"\|\s*(Step\s+[A-D])\s*\|([^|]+)\|\s*(PASS|FAIL)\s*\|", stdout, re.IGNORECASE):
             step_results.append(f"{m.group(1).strip()}: {m.group(3).strip()}")
         assert False, (
             f"roc-optiq tooltip/column validation OVERALL FAILED.\n"

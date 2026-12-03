@@ -66,7 +66,7 @@ _TESTSTUB_DIR = pathlib.Path(__file__).resolve().parent / "testlib"
 
 # Python script that patches the upstream roc-optiq headers and test_main.cpp.
 # Runs on the build node via "python3 <(cat <<'EOF' ... EOF)".
-_PATCH_SCRIPT = r'''
+_PATCH_SCRIPT = r"""
 import re, sys, pathlib, subprocess
 
 repo_root = pathlib.Path(sys.argv[1])
@@ -311,7 +311,7 @@ if cmake_lists_path.is_file():
                     print(f"CMakeLists.txt: added {stub_cpp_cmake_ref}")
                     break
     cmake_lists_path.write_text(content, encoding="utf-8")
-'''
+"""
 
 
 def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: int, stub_contents: dict) -> str:
@@ -331,9 +331,7 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
     for filename, content in stub_contents.items():
         dest = f"{repo_dir_str}/src/app/test/{filename}"
         stub_writes.append(
-            f"cat > {shlex.quote(dest)} << 'ROCM_STUB_HEREDOC_END'\n"
-            f"{content}\n"
-            f"ROCM_STUB_HEREDOC_END"
+            f"cat > {shlex.quote(dest)} << 'ROCM_STUB_HEREDOC_END'\n" f"{content}\n" f"ROCM_STUB_HEREDOC_END"
         )
 
     # Embed _PATCH_SCRIPT as a heredoc executed by python3.
@@ -345,8 +343,7 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
 
     stubs_block = "\n".join(stub_writes)
 
-    return textwrap.dedent(
-        f"""\
+    return textwrap.dedent(f"""\
         set -eu
         LC_ALL=C
         export LC_ALL
@@ -379,8 +376,7 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
         cmake --build {shlex.quote(build_dir_str)} \\
           --target {shlex.quote(_TEST_BINARY_NAME)} \\
           --parallel {jobs}
-        """
-    )
+        """)
 
 
 def _run_build(cmd: str, *, cmake_executor, timeout: float, log_path: str) -> None:
@@ -487,9 +483,7 @@ def roc_optiq_build(
 
     build_dir_str = str(pathlib.Path(compiler_build_dir).resolve() / _SUBDIR / "build")
     if cmake_executor is not None and hasattr(cmake_executor, "workspace_path_for"):
-        build_dir_str = str(
-            cmake_executor.workspace_path_for(pathlib.Path(compiler_build_dir) / _SUBDIR / "build")
-        )
+        build_dir_str = str(cmake_executor.workspace_path_for(pathlib.Path(compiler_build_dir) / _SUBDIR / "build"))
 
     jobs = resolve_parallel_jobs(remote_executor=cmake_executor)
     log_dir = os.path.join(framework_config.framework.artifact_dir, "roc_optiq")
