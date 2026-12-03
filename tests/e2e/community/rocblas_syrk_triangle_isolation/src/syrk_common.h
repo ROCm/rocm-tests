@@ -4,8 +4,6 @@
 /*
 syrk_common.h -- Shared utilities for rocBLAS SYRK triangle isolation test suite.
 
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/cust_defect_tests/rocblas_syrk_triangle_isolation
-Upstream ref:  AIGQA-Tests private source withheld; approval recorded
 Ported on:     2026-12-03
 OSS license:   MIT
 

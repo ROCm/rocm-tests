@@ -4,10 +4,6 @@
 /*
 tc4_path_parity_test.cpp -- Path Parity Test for rocBLAS SYRK algorithm paths.
 
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/cust_defect_tests/rocblas_syrk_triangle_isolation
-Upstream ref:  AIGQA-Tests private source withheld; approval recorded
-Ported on:     2026-12-03
-OSS license:   MIT
 
 TC-4: Path Parity Test
 Compare GEMM-based (k>=500) and triangle kernel (k<500) paths for identical full-matrix results

@@ -4,10 +4,6 @@
 /*
 tc9_rocALUTION_upstream.cpp -- rocALUTION Upstream Test for rocBLAS SYRK.
 
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/cust_defect_tests/rocblas_syrk_triangle_isolation
-Upstream ref:  AIGQA-Tests private source withheld; approval recorded
-Ported on:     2026-12-03
-OSS license:   MIT
 
 TC-9: rocALUTION Upstream Test
 Validates rocALUTION solvers using rocBLAS SYRK internally work correctly

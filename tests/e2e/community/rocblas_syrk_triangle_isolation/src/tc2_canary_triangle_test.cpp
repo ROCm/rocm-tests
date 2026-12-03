@@ -4,10 +4,6 @@
 /*
 tc2_canary_triangle_test.cpp -- Canary/Sentinel Triangle Integrity Test for rocBLAS SYRK.
 
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/cust_defect_tests/rocblas_syrk_triangle_isolation
-Upstream ref:  AIGQA-Tests private source withheld; approval recorded
-Ported on:     2026-12-03
-OSS license:   MIT
 
 TC-2: Canary/Sentinel Triangle Integrity Test
 Verifies unselected triangle remains unchanged across all S/D/C/Z, uplo, transpose, batch

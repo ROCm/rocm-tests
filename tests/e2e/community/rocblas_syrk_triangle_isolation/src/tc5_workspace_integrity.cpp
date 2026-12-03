@@ -4,10 +4,6 @@
 /*
 tc5_workspace_integrity.cpp -- Workspace Integrity Test for rocBLAS SYRK.
 
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/cust_defect_tests/rocblas_syrk_triangle_isolation
-Upstream ref:  AIGQA-Tests private source withheld; approval recorded
-Ported on:     2026-12-03
-OSS license:   MIT
 
 TC-5: Workspace Integrity Test
 Verify internal workspace doesn't leak stale values across repeated calls

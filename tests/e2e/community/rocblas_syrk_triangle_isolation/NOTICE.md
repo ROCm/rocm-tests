@@ -12,17 +12,16 @@ See LICENSE file in the repository root for complete license text.
 
 ## Attribution
 
-This test suite was ported to the rocm-tests framework from the **AMD AIGQA-Tests** private repository.
+This test suite is based on the **AMD AIGQA-Tests** test cases.
 
-### Original Development
+### Development
 - **Analysis:** Lanka, Phaneendr-kumar (Phani), Gopalakrishnan (Ashok)
 - **Test Suite:** AIGQA-Tests team (AMD)
-- **Original Ticket:** [AISQA-10237](https://amd.atlassian.net/browse/AISQA-10237)
+- **Ticket:** [AISQA-10237](https://amd.atlassian.net/browse/AISQA-10237)
 - **GitHub Issue:** [rocm-libraries #6671](https://github.com/ROCm/rocm-libraries/issues/6671)
 
-### Porting to rocm-tests
-- **Automation Ticket:** [AITESTAUTO-8676](https://amd.atlassian.net/browse/AITESTAUTO-8676)
-- **Framework Integration:** rocm-tests framework (rocm-tests team)
+### rocm-tests Integration
+- **Ticket:** [AITESTAUTO-8676](https://amd.atlassian.net/browse/AITESTAUTO-8676)
 - **Date:** 2026-12-03
 
 ---
@@ -63,7 +62,7 @@ This test suite was ported to the rocm-tests framework from the **AMD AIGQA-Test
 
 ## End of Notice
 
-For questions or issues related to this ported test suite, please refer to:
+For questions or issues related to this test suite, please refer to:
 1. The README.md in this directory
 2. The rocm-tests CLAUDE.md framework documentation
 3. The original GitHub issue: https://github.com/ROCm/rocm-libraries/issues/6671

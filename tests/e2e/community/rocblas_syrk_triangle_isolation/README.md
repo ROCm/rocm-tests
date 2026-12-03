@@ -9,9 +9,9 @@
 
 ## Overview
 
-This is a **rocm-tests framework-integrated** port of the rocBLAS SYRK triangle isolation test suite. It validates that rocBLAS SYRK/HERK operations maintain **memory isolation** when using overlapping triangular views under concurrent multi-stream execution.
+This test suite validates that rocBLAS SYRK/HERK operations maintain **memory isolation** when using overlapping triangular views under concurrent multi-stream execution.
 
-The original defect (AISQA-10237) was triggered at `k >= 500` (dispatch threshold), where rocBLAS's GEMM-based optimization path saved and restored the unselected triangle, breaking isolation under concurrent operations.
+A defect (AISQA-10237) was triggered at `k >= 500` (dispatch threshold), where rocBLAS's GEMM-based optimization path saved and restored the unselected triangle, breaking isolation under concurrent operations.
 
 ---
 
@@ -47,7 +47,7 @@ pytest tests/e2e/community/rocblas_syrk_triangle_isolation/test_rocblas_syrk_tri
 
 | Test | Purpose | File | Duration |
 |------|---------|------|----------|
-| **TC-1** | Customer reproducer: concurrent overlapping SYRK on shared allocation | `tc1_customer_reproducer.cpp` | <1s |
+| **TC-1** | Concurrent overlapping SYRK on shared allocation | `tc1_customer_reproducer.cpp` | <1s |
 | **TC-2** | Canary triangle: sentinel verification across 100+ parameter combinations | `tc2_canary_triangle_test.cpp` | 10-30s |
 | **TC-3** | Threshold boundary: k=499 (pre-threshold) vs k≥500 (GEMM-based) parity | `tc3_threshold_boundary_sweep.cpp` | 5-15s |
 

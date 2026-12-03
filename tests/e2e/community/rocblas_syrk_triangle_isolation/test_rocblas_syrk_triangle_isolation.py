@@ -2,16 +2,10 @@
 # SPDX-License-Identifier: MIT
 
 """
-test_rocblas_syrk_triangle_isolation.py -- rocBLAS SYRK triangle isolation test suite.
-
-Ported from:   https://github.com/AMD-Internal/AIGQA-Tests/tree/main/test_contents/
-               cust_defect_tests/rocblas_syrk_triangle_isolation
-Upstream ref:  AIGQA-Tests private source withheld; approval recorded
-Ported on:     2026-12-03
-OSS license:   MIT
+rocBLAS SYRK triangle isolation test suite.
 
 Validates:
-    1. TC-1: Concurrent overlapping triangular SYRK on shared device allocation (customer reproducer).
+    1. TC-1: Concurrent overlapping triangular SYRK on shared device allocation.
     2. TC-2: Canary test for triangle boundary memory isolation in SYRK.
     3. TC-3: Threshold boundary sweep to validate SYRK algorithm path transitions.
     4. TC-4: Parity between normal and optimized SYRK algorithm paths.
@@ -34,17 +28,17 @@ import shlex
 import pytest
 
 
-# TC-1: Customer Reproducer — Concurrent overlapping SYRK on shared allocation
+# TC-1: Concurrent overlapping SYRK on shared allocation
 @pytest.mark.runtime.fast  # type: ignore[attr-defined]
 def test_tc1_customer_reproducer(
     target_executor,
     ld_path: dict,
     tc1_customer_reproducer_binary: str,
 ):
-    """Execute TC-1: Customer reproducer regression test.
+    """Execute TC-1: Concurrent overlapping triangular SYRK on shared allocation.
 
     Validates concurrent overlapping triangular SYRK (lower and upper) on a
-    shared device allocation. This was the original customer-reported defect.
+    shared device allocation.
     """
     ld = shlex.quote(ld_path["LD_LIBRARY_PATH"])
     binary = shlex.quote(tc1_customer_reproducer_binary)
