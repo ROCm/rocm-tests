@@ -46,8 +46,7 @@ def test_examine_detects_gpu_with_kfd_builtin_amdgpu(rocm_cli_examination):
     reference_count = len(rocm_cli_examination.reference_devices)
 
     assert examine.get("has_amd_gpu") is True, (
-        f"has_amd_gpu={examine.get('has_amd_gpu')!r} but amd-smi enumerates "
-        f"{reference_count} GPU(s): {examine}"
+        f"has_amd_gpu={examine.get('has_amd_gpu')!r} but amd-smi enumerates " f"{reference_count} GPU(s): {examine}"
     )
     assert examine.get("status") != "no-amd-gpu", f"status=no-amd-gpu on a working GPU host: {examine}"
     assert gpus, f"gpus=[] while amd-smi enumerates {reference_count} GPU(s): {examine}"
@@ -60,9 +59,9 @@ def test_examine_driver_status_matches_amd_smi(rocm_cli_examination):
     reference_devices = rocm_cli_examination.reference_devices
     gpus = examine.get("gpus") or []
 
-    assert len(gpus) == len(reference_devices), (
-        f"gpu count mismatch: examine reported {len(gpus)}, amd-smi reported {len(reference_devices)}: {examine}"
-    )
+    assert len(gpus) == len(
+        reference_devices
+    ), f"gpu count mismatch: examine reported {len(gpus)}, amd-smi reported {len(reference_devices)}: {examine}"
 
     amd_flagged = sum(1 for g in gpus if g.get("is_amd"))
     assert amd_flagged == len(gpus), f"only {amd_flagged} of {len(gpus)} examine entries are flagged is_amd: {examine}"
