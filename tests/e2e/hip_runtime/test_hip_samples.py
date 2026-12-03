@@ -3,24 +3,25 @@
 """Build and run the upstream HIP samples.
 
 ``test_hip_samples`` (nightly) builds 9 single-GPU samples with their own CMake
-projects, runs them, and requires ``PASSED`` or ``Passed``.
+projects, runs them, and requires ``PASSED`` or ``Passed`` and no ``FAILED``.
 
-``test_hip_samples_full`` and ``test_hip_samples_full_multi_gpu`` (weekly / on
-demand) run the full list of 29 samples, with per-sample pass rules: the
+``test_hip_samples_full`` and ``test_hip_samples_full_multi_gpu`` (``ci.weekly``,
+run when selected) run the full list of 29 samples, with per-sample pass rules: the
 dispatch-latency line, a non-zero ``memInfo.total``, ``success`` for 14_gpu_arch
 (gfx908 only) and ``completed`` for the hiprtc sample. Where a sample builds more
-than one executable, every executable is run. After each run the kernel log is
-scanned for GPU faults; ``test_hip_samples_full_fault_scan`` fails when
-the kernel log cannot be read, so a missing scan is visible.
+than one executable, every executable is run. 11_texture_driver is skipped on a
+device without image support. After each run the kernel log is scanned for amdgpu
+page faults that name the sample's process; ``test_hip_samples_full_fault_scan``
+fails when the kernel log cannot be read, so a missing scan is visible.
 
-The samples come from rocm-systems at the commit the installed ROCm was built
-from (see ``hip_samples_repo``).
+Each sample is built by a fixture before the test reserves a GPU, so a build
+failure is a setup error. The samples come from rocm-systems at the commit the
+installed ROCm was built from (see ``hip_samples_repo``).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import os
 import re
 import shlex
 
@@ -40,43 +41,14 @@ _SAMPLES = [
     ("2_Cookbook/13_occupancy", "occupancy"),
 ]
 
-
-@pytest.mark.runtime.medium
-@pytest.mark.parametrize(("sample_path", "exec_name"), _SAMPLES, ids=[s[0] for s in _SAMPLES])
-def test_hip_samples(
-    target_executor,
-    ld_path: dict,
-    rock_dir: str,
-    hip_sample_build,
-    sample_path: str,
-    exec_name: str,
-):
-    """Build one HIP sample via its CMake project, run it, and assert it PASSED."""
-    # Resolving the build triggers the per-sample cmake configure + make; a build
-    # failure surfaces as a fixture ERROR (mirrors the legacy per-sample build step).
-    binary = hip_sample_build(sample_path, exec_name)
-
-    ld = ld_path["LD_LIBRARY_PATH"]
-    result = target_executor.run(f"env LD_LIBRARY_PATH={ld} ROCM_PATH={rock_dir} {binary}")
-    assert result.ok, (
-        f"hip sample {sample_path} run failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
-    )
-    # Legacy generic criterion: 'PASSED' or 'Passed' must appear in the output.
-    assert (
-        "PASSED" in result.stdout or "Passed" in result.stdout
-    ), f"hip sample {sample_path} did not report 'PASSED'/'Passed':\n{result.stdout[:2000]}"
-
-
-# --- Full sample list ---------------------------------------------------------
-
 _LATENCY_RE = re.compile(r"Batch dispatch latency:\s+\d+\.\d+\s+us,\s+std:\s+\d+\.\d+\s+us")
 _MEMINFO_RE = re.compile(r"memInfo\.total:\s+(\d+\.\d+) GB")
 
-# Pass rule per executable. "completed" also rejects the sample's own
+# Pass rule per executable. "passed" also rejects FAILED, because some samples print
+# one verdict per check and still exit 0. "completed" rejects the sample's own
 # "Validation failed." lines.
 _PASS_RULES = {
-    "passed": lambda out: "PASSED" in out or "Passed" in out,
+    "passed": lambda out: "FAILED" not in out and ("PASSED" in out or "Passed" in out),
     "latency": lambda out: _LATENCY_RE.search(out) is not None,
     "meminfo": lambda out: any(float(v) > 0 for v in _MEMINFO_RE.findall(out)),
     "success": lambda out: "success" in out,
@@ -84,8 +56,32 @@ _PASS_RULES = {
     "fortran": lambda out: "Succeeded testing Fortran!" in out,
 }
 
-# Kernel log lines that count as a GPU fault after a sample run.
-_GPU_FAULT_MARKERS = ("GCVM_L2_PROTECTION_FAULT_STATUS", "page fault")
+# 11_texture_driver prints this, and then PASSED, on a device without image support.
+_NO_IMAGE_SUPPORT = "Texture is not support on the device. Skipped."
+
+
+def _check_pass_rule(output: str, what: str, rule: str = "passed") -> None:
+    """Assert a sample's pass rule; skip a sample that reports the device has no image support."""
+    if _NO_IMAGE_SUPPORT in output:
+        pytest.skip(f"{what}: the device has no image support")
+    assert _PASS_RULES[rule](output), f"{what} failed the '{rule}' rule:\n{output[-2000:]}"
+
+
+@pytest.mark.runtime.medium
+@pytest.mark.parametrize("hip_sample", _SAMPLES, ids=[s[0] for s in _SAMPLES], indirect=True)
+def test_hip_samples(hip_sample: tuple[str, str], target_executor, ld_path: dict, rock_dir: str):
+    """Run one HIP sample built with its own CMake project and apply the ``passed`` rule."""
+    sample_path, binary = hip_sample
+    ld = ld_path["LD_LIBRARY_PATH"]
+    result = target_executor.run(f"env LD_LIBRARY_PATH={ld} ROCM_PATH={rock_dir} {binary}")
+    assert result.ok, (
+        f"hip sample {sample_path} run failed (exit={result.exit_code}):\n"
+        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
+    )
+    _check_pass_rule(result.stdout, f"hip sample {sample_path}")
+
+
+# --- Full sample list ---------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -100,6 +96,8 @@ class _FullSample:
     # These samples append amdgpu-arch's result to GPU_ARCH themselves, so passing
     # -DGPU_ARCH as well gives the offload bundler a duplicate target.
     own_arch_detection: bool = False
+    # Builds a Fortran executable; hip_full_sample picks the Fortran compiler.
+    fortran: bool = False
 
 
 def _sample(path: str, exe: str, rule: str = "passed", **kwargs) -> _FullSample:
@@ -134,11 +132,7 @@ _FULL_SAMPLES = [
     _sample("2_Cookbook/16_assembly_to_executable", "square_asm.out", own_arch_detection=True),
     _sample("2_Cookbook/17_llvm_ir_to_executable", "square_ir.out", own_arch_detection=True),
     _sample("2_Cookbook/18_cmake_hip_device", "test_cpp"),
-    _FullSample(
-        "2_Cookbook/19_cmake_lang",
-        (("test_cpp1", "passed"), ("test_fortran", "fortran")),
-        cmake_args=("-DCMAKE_Fortran_COMPILER=gfortran",),
-    ),
+    _FullSample("2_Cookbook/19_cmake_lang", (("test_cpp1", "passed"), ("test_fortran", "fortran")), fortran=True),
     # This one builds with CXX=amdclang++.
     _sample(
         "2_Cookbook/21_cmake_hip_cxx_clang",
@@ -153,31 +147,34 @@ _FULL_SAMPLES = [
 _FULL_MULTI_GPU_SAMPLES = [_sample("2_Cookbook/8_peer2peer", "peer2peer")]
 
 
-def _kernel_log(target_executor) -> str | None:
-    """Return the kernel log, or ``None`` when neither ``dmesg`` nor ``sudo -n dmesg`` can read it."""
+def _kernel_log_reader(target_executor) -> str | None:
+    """Return ``dmesg`` or ``sudo -n dmesg``, whichever can read the kernel log here, else ``None``."""
     for cmd in ("dmesg", "sudo -n dmesg"):
-        result = target_executor.run(f"{cmd} 2>/dev/null", timeout=60.0)
-        if result.ok and (result.stdout or "").strip():
-            return result.stdout
+        if target_executor.run(f"{cmd} 2>/dev/null | grep -q .", timeout=60.0).ok:
+            return cmd
     return None
 
 
-def _run_full_sample(target_executor, ld_path: dict, rock_dir: str, hip_sample_build, built_binary, sample) -> None:
-    """Build one sample, run each of its executables in the build dir, apply its pass rules."""
-    first_exe = sample.executables[0][0]
-    cmake_args = [arg.format(rock_dir=rock_dir) for arg in sample.cmake_args]
-    binary = hip_sample_build(
-        sample.path,
-        first_exe,
-        compiler_mode=sample.compiler_mode,
-        extra_cmake_args=cmake_args or None,
-        gpu_arch="" if sample.own_arch_detection else None,
-    )
-    build_dir = os.path.dirname(binary)
+def _gpu_fault_lines(target_executor, reader: str, exe: str) -> set[str]:
+    """Return the kernel log's amdgpu page-fault lines that name ``exe``'s process.
+
+    The grep runs on the node because the executor copies command output into the
+    test's artifact log.
+    """
+    # amdgpu prints "process <name> pid" on, or right after, the page-fault line, and
+    # the kernel truncates a process name to 15 characters.
+    named = shlex.quote(f"process {exe[:15]} pid")
+    result = target_executor.run(f"{reader} 2>/dev/null | grep -A1 -F 'page fault' | grep -F {named}", timeout=60.0)
+    return set((result.stdout or "").splitlines())
+
+
+def _run_full_sample(target_executor, ld_path: dict, rock_dir: str, sample: _FullSample, build_dir: str) -> None:
+    """Run each executable of a built sample in its build dir and apply its pass rule."""
     ld = ld_path["LD_LIBRARY_PATH"]
+    reader = _kernel_log_reader(target_executor)
     for exe, rule in sample.executables:
-        built_binary(os.path.join(build_dir, exe), exe)
-        before = _kernel_log(target_executor)
+        what = f"hip sample {sample.path} ({exe})"
+        before = _gpu_fault_lines(target_executor, reader, exe) if reader else set()
         # Run from the build dir: several samples load a code object (.code) next to the binary.
         result = target_executor.run(
             f"cd {shlex.quote(build_dir)} && env LD_LIBRARY_PATH={ld} ROCM_PATH={rock_dir} ./{exe}",
@@ -185,63 +182,42 @@ def _run_full_sample(target_executor, ld_path: dict, rock_dir: str, hip_sample_b
         )
         output = result.stdout or ""
         assert result.ok, (
-            f"hip sample {sample.path} ({exe}) failed (exit={result.exit_code}):\n"
+            f"{what} failed (exit={result.exit_code}):\n"
             f"stdout: {output[-2000:]}\nstderr: {(result.stderr or '')[-1000:]}"
         )
-        assert _PASS_RULES[rule](
-            output
-        ), f"hip sample {sample.path} ({exe}) failed the '{rule}' rule:\n{output[-2000:]}"
-        after = _kernel_log(target_executor) if before is not None else None
-        if after is not None:
-            seen = set(before.splitlines())
-            faults = [
-                line for line in after.splitlines() if line not in seen and any(m in line for m in _GPU_FAULT_MARKERS)
-            ]
-            assert not faults, f"hip sample {sample.path} ({exe}): GPU fault in the kernel log:\n" + "\n".join(
-                faults[:10]
-            )
+        _check_pass_rule(output, what, rule)
+        if reader:
+            faults = sorted(_gpu_fault_lines(target_executor, reader, exe) - before)
+            assert not faults, f"{what}: GPU page fault in the kernel log:\n" + "\n".join(faults[:10])
 
 
 @pytest.mark.ci.weekly
 @pytest.mark.runtime.medium
-@pytest.mark.parametrize("sample", _FULL_SAMPLES, ids=[s.path for s in _FULL_SAMPLES])
-def test_hip_samples_full(
-    target_executor,
-    ld_path: dict,
-    rock_dir: str,
-    gpu_arch: str | None,
-    hip_sample_build,
-    built_binary,
-    sample: _FullSample,
-):
-    """Build and run one sample of the full list with its pass rule."""
-    if sample.only_arch and not (gpu_arch or "").startswith(sample.only_arch):
-        pytest.skip(f"{sample.path} runs only on {sample.only_arch}")
-    _run_full_sample(target_executor, ld_path, rock_dir, hip_sample_build, built_binary, sample)
+@pytest.mark.parametrize("hip_full_sample", _FULL_SAMPLES, ids=[s.path for s in _FULL_SAMPLES], indirect=True)
+def test_hip_samples_full(hip_full_sample: tuple[_FullSample, str], target_executor, ld_path: dict, rock_dir: str):
+    """Run one sample of the full list with its pass rule."""
+    _run_full_sample(target_executor, ld_path, rock_dir, *hip_full_sample)
 
 
 @pytest.mark.ci.weekly
 @pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count(2)
 @pytest.mark.runtime.medium
-@pytest.mark.parametrize("sample", _FULL_MULTI_GPU_SAMPLES, ids=[s.path for s in _FULL_MULTI_GPU_SAMPLES])
+@pytest.mark.parametrize(
+    "hip_full_sample", _FULL_MULTI_GPU_SAMPLES, ids=[s.path for s in _FULL_MULTI_GPU_SAMPLES], indirect=True
+)
 def test_hip_samples_full_multi_gpu(
-    target_executor,
-    ld_path: dict,
-    rock_dir: str,
-    hip_sample_build,
-    built_binary,
-    sample: _FullSample,
+    hip_full_sample: tuple[_FullSample, str], target_executor, ld_path: dict, rock_dir: str
 ):
-    """Build and run the multi-GPU sample across at least 2 GPUs."""
-    _run_full_sample(target_executor, ld_path, rock_dir, hip_sample_build, built_binary, sample)
+    """Run the multi-GPU sample across at least 2 GPUs."""
+    _run_full_sample(target_executor, ld_path, rock_dir, *hip_full_sample)
 
 
 @pytest.mark.ci.weekly
 @pytest.mark.runtime.fast
 def test_hip_samples_full_fault_scan(target_executor):
     """The full samples' GPU-fault scan needs a readable kernel log."""
-    assert _kernel_log(target_executor) is not None, (
+    assert _kernel_log_reader(target_executor) is not None, (
         "the kernel log is not readable here (dmesg needs CAP_SYSLOG under kernel.dmesg_restrict=1, and "
         "sudo -n dmesg failed), so test_hip_samples_full cannot scan for GPU faults"
     )

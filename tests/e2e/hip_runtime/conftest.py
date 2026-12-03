@@ -49,13 +49,15 @@ Build output layout::
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import pathlib
 import shlex
+import shutil
 
 import pytest
+
+from tests.common.rocm_systems import rocm_systems_ref
 
 logger = logging.getLogger(__name__)
 _SRC_DIR = "tests/e2e/hip_runtime/src"
@@ -264,43 +266,9 @@ def hip_multi_instance_app_binary(_multi_instance_build_dir: str, built_binary) 
     return built_binary(os.path.join(_multi_instance_build_dir, "hip_multi_instance_app"), "hip_multi_instance_app")
 
 
-# HIP samples are cloned from ROCm/hip-tests rather than vendored.
-# The legacy suite built each installed sample in its own CMake directory with
-# CMAKE_PREFIX_PATH pointing at ROCm. Inject the HIP compiler as well so CMake
-# does not fall back to probing fixed ROCm install paths such as /opt/rocm.
-
-
-def _rocm_systems_ref(rock_dir: str, cmake_executor) -> str:
-    """Pick the rocm-systems ref for the HIP samples.
-
-    Order: ``ROCM_TEST_ROCM_SYSTEMS_REF``, else the commit the installed ROCm was
-    built from (TheRock manifest ``pin_sha``), else ``develop``. The pinned commit
-    keeps the samples in step with the installed ROCm.
-    """
-    override = os.environ.get("ROCM_TEST_ROCM_SYSTEMS_REF")
-    if override:
-        return override
-    manifest = f"{rock_dir}/share/therock/therock_manifest.json"
-    if cmake_executor is not None:
-        result = cmake_executor.run(f"cat {shlex.quote(manifest)}", timeout=60)
-        raw = result.stdout if result.ok else None
-    else:
-        try:
-            raw = pathlib.Path(manifest).read_text()
-        except OSError:
-            raw = None
-    if raw:
-        try:
-            for sm in json.loads(raw).get("submodules", []):
-                if sm.get("submodule_name") == "rocm-systems" or "rocm-systems" in sm.get("submodule_url", ""):
-                    sha = sm.get("pin_sha")
-                    if sha:
-                        logger.info("hip samples: pinning rocm-systems to manifest commit %s", sha)
-                        return sha
-        except ValueError as exc:
-            logger.warning("hip samples: TheRock manifest is not valid JSON (%s)", exc)
-    logger.warning("hip samples: no rocm-systems pin_sha in %s; falling back to 'develop'", manifest)
-    return "develop"
+# Each HIP sample is its own CMake project, built with CMAKE_PREFIX_PATH pointing at
+# ROCm. The HIP compiler is injected as well so CMake does not fall back to probing
+# fixed ROCm install paths such as /opt/rocm.
 
 
 @pytest.fixture(scope="session")
@@ -310,7 +278,7 @@ def hip_samples_repo(external_build, compiler_build_dir: str, rock_dir: str, cma
     samples_dir = external_build.clone_repo(
         _ROCM_SYSTEMS_URL,
         dest,
-        ref=_rocm_systems_ref(rock_dir, cmake_executor),
+        ref=rocm_systems_ref(rock_dir, cmake_executor, "hip samples"),
         sparse_subtree=_HIP_SAMPLES_SUBTREE,
     )
     # Cone-mode sparse checkout materialises the files of each parent directory,
@@ -372,6 +340,74 @@ def hip_sample_spirv_build(cmake_build_dir, hip_samples_repo: str, built_binary)
         return built_binary(os.path.join(build_dir, exec_name), exec_name)
 
     return _build
+
+
+def _fortran_compiler(rock_dir: str, cmake_executor, label: str) -> str:
+    """Return the ROCm install's flang, else ``gfortran`` on the build node; fail when neither is there."""
+    for name in ("amdflang", "flang"):
+        flang = os.path.join(rock_dir, "lib", "llvm", "bin", name)
+        if cmake_executor is not None:
+            found = cmake_executor.run(f"test -x {shlex.quote(flang)}", timeout=15.0).ok
+        else:
+            found = os.access(flang, os.X_OK)
+        if found:
+            return flang
+    if cmake_executor is not None:
+        result = cmake_executor.run("command -v gfortran", timeout=15.0)
+        gfortran = result.stdout.strip() if result.ok else None
+    else:
+        gfortran = shutil.which("gfortran")
+    if not gfortran:
+        pytest.fail(
+            f"{label} needs a Fortran compiler: gfortran on the build node or flang in the ROCm install "
+            f"(looked for amdflang and flang under {rock_dir}/lib/llvm/bin)"
+        )
+    return gfortran
+
+
+# The sample fixtures below are session-scoped and parametrized indirectly, one
+# instance per sample. pytest sets up session fixtures before the function-scoped
+# autouse fixture that reserves the test's GPU, so each sample is built first and a
+# build failure is a setup error.
+
+
+@pytest.fixture(scope="session")
+def hip_sample(request, hip_sample_build) -> tuple[str, str]:
+    """Build the ``(sample_path, exec_name)`` sample; return ``(sample_path, binary)``."""
+    sample_path, exec_name = request.param
+    return sample_path, hip_sample_build(sample_path, exec_name)
+
+
+@pytest.fixture(scope="session")
+def hip_sample_spirv(request, hip_sample_spirv_build) -> tuple[str, str]:
+    """Build the ``(sample_path, exec_name)`` sample for SPIR-V; return ``(sample_path, binary)``."""
+    sample_path, exec_name = request.param
+    return sample_path, hip_sample_spirv_build(sample_path, exec_name)
+
+
+@pytest.fixture(scope="session")
+def hip_full_sample(request, hip_sample_build, built_binary, rock_dir: str, gpu_arch: str | None, cmake_executor):
+    """Build one ``_FullSample`` of ``test_hip_samples`` with its options; return ``(sample, build_dir)``.
+
+    A sample gated to another arch is skipped before it is built.
+    """
+    sample = request.param
+    if sample.only_arch and not (gpu_arch or "").startswith(sample.only_arch):
+        pytest.skip(f"{sample.path} runs only on {sample.only_arch}")
+    cmake_args = [arg.format(rock_dir=rock_dir) for arg in sample.cmake_args]
+    if sample.fortran:
+        cmake_args.append(f"-DCMAKE_Fortran_COMPILER={_fortran_compiler(rock_dir, cmake_executor, sample.path)}")
+    binary = hip_sample_build(
+        sample.path,
+        sample.executables[0][0],
+        compiler_mode=sample.compiler_mode,
+        extra_cmake_args=cmake_args or None,
+        gpu_arch="" if sample.own_arch_detection else None,
+    )
+    build_dir = os.path.dirname(binary)
+    for exe, _ in sample.executables[1:]:
+        built_binary(os.path.join(build_dir, exe), exe)
+    return sample, build_dir
 
 
 @pytest.fixture(scope="session")
