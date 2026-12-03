@@ -11,9 +11,9 @@ import logging
 
 import pytest
 
-from framework.rocm.libs import amd_smi, stack
+from framework.rocm.libs import amd_smi
 from tests.common.rocm_cli_installer import ensure_rocm_cli
-from tests.e2e.system_tools.rocm_cli._constants import AMDKFD_MODULE_RE
+from tests.e2e.system_tools.rocm_cli._constants import AMDGPU_LOADED_RE, AMDKFD_MODULE_RE
 
 logger = logging.getLogger("rocm.test")
 
@@ -35,10 +35,14 @@ class RocmCliExamination:
     amdkfd_module_present: bool
 
 
-def _amdkfd_module_present(target_executor) -> bool:
+def _amdgpu_loaded(lsmod_output: str) -> bool:
+    """Return True if lsmod output shows the amdgpu module loaded or referenced."""
+    return bool(AMDGPU_LOADED_RE.search(lsmod_output))
+
+
+def _amdkfd_module_present(lsmod_output: str) -> bool:
     """Return True if a standalone ``amdkfd`` kernel module is loaded (distinct from ``amdgpu``)."""
-    result = target_executor.run("lsmod")
-    return bool(result.ok and AMDKFD_MODULE_RE.search(result.stdout))
+    return bool(AMDKFD_MODULE_RE.search(lsmod_output))
 
 
 def _resolve_amd_smi(target_executor, rock_dir: str) -> str:
@@ -119,9 +123,12 @@ def rocm_cli_examination(target_executor, rock_dir: str) -> RocmCliExamination:
             f"human-readable output: {human_readable.stdout[:2000]}"
         )
 
+    lsmod_result = target_executor.run("lsmod")
+    lsmod_output = lsmod_result.stdout if lsmod_result.ok else ""
+
     return RocmCliExamination(
         examine=examine,
         reference_devices=reference_devices,
-        amdgpu_loaded_lsmod=stack.is_driver_loaded(target_executor),
-        amdkfd_module_present=_amdkfd_module_present(target_executor),
+        amdgpu_loaded_lsmod=_amdgpu_loaded(lsmod_output),
+        amdkfd_module_present=_amdkfd_module_present(lsmod_output),
     )
