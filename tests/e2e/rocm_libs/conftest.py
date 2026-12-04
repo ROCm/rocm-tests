@@ -133,10 +133,10 @@ def equilibration_batch_kalman_binary(gpu_arch: str | None, cmake_build_dir, req
         subdir="rocm_libs/equilibration_batch_kalman",
         gpu_arch=gpu_arch,
         label="rocm_libs/equilibration_batch_kalman",
-        artifact="equilibration_batch_kalman",
+        artifact="equilibration_batch_kalman" + _EXE,
         target="equilibration_batch_kalman",
     )
-    return str(built_binary(os.path.join(build_dir, "equilibration_batch_kalman"), "equilibration_batch_kalman"))
+    return str(built_binary(os.path.join(build_dir, "equilibration_batch_kalman" + _EXE), "equilibration_batch_kalman"))
 
 
 @pytest.fixture(scope="session")
@@ -150,10 +150,12 @@ def async_mixed_precision_workflow_binary(
         subdir="rocm_libs/async_mixed_precision_workflow",
         gpu_arch=gpu_arch,
         label="rocm_libs/async_mixed_precision_workflow",
-        artifact="async_mixed_precision_workflow",
+        artifact="async_mixed_precision_workflow" + _EXE,
         target="async_mixed_precision_workflow",
     )
-    binary = built_binary(os.path.join(build_dir, "async_mixed_precision_workflow"), "async_mixed_precision_workflow")
+    binary = built_binary(
+        os.path.join(build_dir, "async_mixed_precision_workflow" + _EXE), "async_mixed_precision_workflow"
+    )
     return str(binary)
 
 
@@ -168,10 +170,12 @@ def sparse_csrrf_analysis_reuse_binary(
         subdir="rocm_libs/sparse_csrrf_analysis_reuse",
         gpu_arch=gpu_arch,
         label="rocm_libs/sparse_csrrf_analysis_reuse",
-        artifact="sparse_csrrf_analysis_reuse",
+        artifact="sparse_csrrf_analysis_reuse" + _EXE,
         target="sparse_csrrf_analysis_reuse",
     )
-    return str(built_binary(os.path.join(build_dir, "sparse_csrrf_analysis_reuse"), "sparse_csrrf_analysis_reuse"))
+    return str(
+        built_binary(os.path.join(build_dir, "sparse_csrrf_analysis_reuse" + _EXE), "sparse_csrrf_analysis_reuse")
+    )
 
 
 @pytest.fixture(scope="session")
@@ -221,10 +225,10 @@ def miopen_np_nts_tensors_binary(
         subdir="rocm_libs/miopen_np_nts_tensors",
         gpu_arch=resolved_gpu_arch,
         label="rocm_libs/miopen_np_nts_tensors",
-        artifact="miopen_np_nts_tensors",
+        artifact="miopen_np_nts_tensors" + _EXE,
         target="miopen_np_nts_tensors",
     )
-    return str(built_binary(os.path.join(build_dir, "miopen_np_nts_tensors"), "miopen_np_nts_tensors"))
+    return str(built_binary(os.path.join(build_dir, "miopen_np_nts_tensors" + _EXE), "miopen_np_nts_tensors"))
 
 
 @pytest.fixture(scope="session")
@@ -238,7 +242,7 @@ def _hip_mempool_env_cache() -> dict[str, str]:
 
 
 @pytest.fixture
-def hip_mempool_env(target_executor, ld_path: dict, hip_mempool_probe_binary: str, _hip_mempool_env_cache: dict) -> str:
+def hip_mempool_env(request, target_executor, ld_path: dict, _hip_mempool_env_cache: dict) -> str:
     """Return the env-var prefix needed for the HIP stream-ordered memory pool.
 
     The probe runs on the node selected by ``target_executor``.  If VM-backed
@@ -247,12 +251,17 @@ def hip_mempool_env(target_executor, ld_path: dict, hip_mempool_probe_binary: st
     decision is cached per host and does not change workload sizing or pass/fail
     criteria.
     """
+    if os.name == "nt":
+        # The workaround is for Linux amdgpu stacks without HIP virtual-memory
+        # management. It does not apply on Windows, so skip the probe.
+        return ""
+    probe_binary = request.getfixturevalue("hip_mempool_probe_binary")
     ld = ld_path["LD_LIBRARY_PATH"]
     first = next(iter(target_executor))
     host_key = getattr(getattr(first, "node_spec", None), "label", None) or type(first).__name__
 
     if host_key not in _hip_mempool_env_cache:
-        probe = target_executor.run(f"env LD_LIBRARY_PATH={ld} {hip_mempool_probe_binary}")
+        probe = target_executor.run(f"env LD_LIBRARY_PATH={ld} {probe_binary}")
         stdout = probe.stdout or ""
         if "VMM_POOL=1" in stdout:
             decision = ""

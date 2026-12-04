@@ -18,7 +18,7 @@ Legacy PASS criteria (parse_pass_fail_re):
 
 import pytest
 
-from tests.e2e.rocm_libs._workload import solver_workload
+from tests.e2e.rocm_libs._workload import hip_mempool_env_vars, solver_workload
 
 # Output tokens that fail the run.  The binary only warns about a NaN/Inf or degraded
 # solution norm and still prints PASSED.
@@ -32,10 +32,11 @@ _FAIL_TOKENS = (
 )
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 def test_sparse_csrrf_analysis_reuse(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     sparse_csrrf_analysis_reuse_binary: str,
     hip_mempool_env: str,
     rocblas_library_guard,
@@ -43,12 +44,11 @@ def test_sparse_csrrf_analysis_reuse(
     gpu_arch: str | None,
 ):
     """Validate rocSOLVER sparse CSRRF analysis-reuse across refactorization iterations."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     # Size knob via workload_scale and gpu_arch (-m matrix-size, -n nnz, -i iterations);
     # the pass criterion below is identical regardless of size.
     wl = solver_workload("sparse_csrrf_analysis_reuse", workload_scale, gpu_arch)
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} {hip_mempool_env} {sparse_csrrf_analysis_reuse_binary} {wl.args}",
+        binary_cmd(sparse_csrrf_analysis_reuse_binary, wl.args, env=hip_mempool_env_vars(hip_mempool_env)),
         timeout=wl.timeout,
     )
     assert result.ok, (

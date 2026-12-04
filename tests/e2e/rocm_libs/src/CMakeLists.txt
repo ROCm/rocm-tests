@@ -17,7 +17,7 @@ endif()
 
 # Windows: the HIP SDK has no CMake HIP language support, so the binaries below
 # are built with hipcc directly. Only the binaries ported to Windows are defined
-# here (small_sliding_contact and jacobian_svd_multistream); the rest of this file
+# here (the rocBLAS, rocSOLVER, hipSOLVER and MIOpen workloads except hip_complex_her2); the rest of this file
 # is the unchanged Linux build.
 if(CMAKE_HOST_WIN32)
   project(rocm_libs_tests LANGUAGES NONE)
@@ -85,6 +85,10 @@ if(CMAKE_HOST_WIN32)
 
   rocm_libs_win_exe(small_sliding_contact small_sliding_contact.cpp rocblas)
   rocm_libs_win_exe(jacobian_svd_multistream jacobian_svd_multistream.cpp hipsolver)
+  rocm_libs_win_exe(equilibration_batch_kalman equilibration_batch_kalman.cpp rocblas rocsolver)
+  rocm_libs_win_exe(async_mixed_precision_workflow async_mixed_precision_workflow.cpp rocblas rocsolver)
+  rocm_libs_win_exe(sparse_csrrf_analysis_reuse sparse_csrrf_analysis_reuse.cpp rocblas rocsolver)
+  rocm_libs_win_exe(miopen_np_nts_tensors miopen_np_nts_tensors.cpp MIOpen)
   return()
 endif()
 
