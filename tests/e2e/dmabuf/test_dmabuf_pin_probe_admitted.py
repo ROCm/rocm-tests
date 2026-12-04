@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 
 """
-test_kfd_dmabuf_pin_probe_admitted.py — KFD / amdgpu pin accounting after dma-buf pin.
+test_dmabuf_pin_probe_admitted.py — DMA-BUF pin accounting across RDMA and peer GPUs.
 
 Five pytest sub-cases (``@pytest.mark.parametrize``, same pattern as
 ``test_hip_invalid_codeobject_load`` / ``test_rccl_pat_algo``):
@@ -16,11 +16,11 @@ Five pytest sub-cases (``@pytest.mark.parametrize``, same pattern as
 Confirmed fake_oom / pin_leak / refused probe fails the matching sub-case.
 A sub-case skips when its own prerequisites are missing.
 
-Markers auto-injected by CATEGORY_PROFILES for tests/e2e/kfd/:
-    hw.gpu, layer.driver, ci.nightly, e2e.stack, os.linux
+Markers auto-injected by CATEGORY_PROFILES for tests/e2e/dmabuf/:
+    hw.multi_gpu, layer.driver, ci.weekly, e2e.stack, os.linux
 
 Explicit markers:
-    runtime.soak, ci.weekly, hw.multi_gpu, gpu_count(2)
+    runtime.soak, gpu_count(2)
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ import pytest
 logger = logging.getLogger(__name__)
 
 _SRC_DIR = pathlib.Path(__file__).parent / "src"
-_RDMA_SCRIPT = _SRC_DIR / "kfd_pinned_fake_vram.py"
+_RDMA_SCRIPT = _SRC_DIR / "dmabuf_pinned_vram.py"
 
 _COMMON_ARGS = "--target-gib 0 --chunk-mib 800 --probe-mib 1024 --device 0"
 
@@ -176,15 +176,13 @@ def _resolve_cross_gpu(target_executor, rock_dir: str, src: pathlib.Path) -> dic
 
 
 @pytest.mark.runtime.soak
-@pytest.mark.ci.weekly
-@pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count(2)
 @pytest.mark.parametrize(
     ("subtest", "kind", "args", "timeout", "check_unpin"),
     _SUBTESTS,
     ids=[s[0] for s in _SUBTESTS],
 )
-def test_kfd_dmabuf_pin_probe_admitted(
+def test_dmabuf_pin_probe_admitted(
     target_executor,
     ld_path: dict,
     rock_dir: str,

@@ -60,25 +60,25 @@ VERDICT_SIGNAL = {
 # test name, then the scenario that name denotes. Pass means the probe is admitted.
 SCENARIOS = {
     "pin-all": (
-        "test_kfd_dmabuf_pin_full_working_set",
+        "test_dmabuf_pin_full_working_set",
         "Allocate the working set from the memory free at start and register every chunk as an RDMA dma-buf "
         "memory region, then allocate the probe. Pass when the probe is admitted "
         "while a free buddy block still fits it.",
     ),
     "offset": (
-        "test_kfd_dmabuf_pin_subrange",
+        "test_dmabuf_pin_subrange",
         "Register a 2 MiB subrange of each chunk through the HSA dma-buf export, "
         "then allocate the probe. Pass when the probe is admitted.",
     ),
     "churn": (
-        "test_kfd_dmabuf_pin_churn",
+        "test_dmabuf_pin_churn",
         "Register and release the working set for the configured number of cycles, "
         "probe while it is pinned, then probe again after the last release. "
         "Pass when both probes are admitted.",
     ),
 }
 CONTROL_SCENARIO = (
-    "test_kfd_vram_alloc_without_pin",
+    "test_dmabuf_vram_alloc_without_pin",
     "Allocate the same working set and probe it with no RDMA registration. "
     "Pass when the probe is admitted. Control for the pin scenarios.",
 )
