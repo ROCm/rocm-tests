@@ -450,8 +450,8 @@ jobs:
       runs_on:            ${{ matrix.platform.runs_on }}
       artifact_group:     ${{ matrix.platform.artifact_group }}
       gpu_arch:           ${{ matrix.platform.gpu_arch }}
-      # Run all nightly and weekly markers so the full impacted set is covered.
-      tests_filters:      "ci.nightly or ci.weekly"
+      # --bucket=full runs every ci tier (quick..full) so the full impacted set is covered.
+      bucket:             "full"
       source_repo:        ROCm/rockrel
       artifact_source:    multi_arch_release.yml
       include_dev:        true

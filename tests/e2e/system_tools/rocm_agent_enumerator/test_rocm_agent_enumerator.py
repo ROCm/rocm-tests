@@ -14,7 +14,7 @@ Validates:
        the two ROCm discovery tools.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/system_tools/rocm_agent_enumerator/:
-    hw.gpu, layer.runtime, ci.nightly, os.linux
+    hw.gpu, layer.runtime, ci.comprehensive, os.linux
 
 Explicit markers:
     runtime.fast

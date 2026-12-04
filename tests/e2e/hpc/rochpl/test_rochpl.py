@@ -33,7 +33,7 @@ the rest come from the CATEGORY_PROFILE for tests/e2e/hpc/rochpl/):
     hw.gpu / hw.multi_gpu -- per variant (single- vs multi-GPU count)
     gpu_count(N)   -- per variant: acquire N GPUs from one node
     layer.math_lib -- rocHPL is a GPU compute (rocBLAS/DGEMM) benchmark
-    ci.weekly      -- long-running Linpack performance benchmark (from CATEGORY_PROFILE)
+    ci.full      -- long-running Linpack performance benchmark (from CATEGORY_PROFILE)
     e2e.stack      -- full-stack end-to-end scenario
     os.linux       -- bash/cmake/install.sh build path is Linux-only
     runtime.soak   -- a tuned HPL solve is a long, GPU-saturating run

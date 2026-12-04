@@ -67,7 +67,7 @@ def test_hwq_robustness_smoke(target_executor, ld_path: dict, hwq_robustness_bin
     )
 
 
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.soak
 def test_hwq_robustness_one_hour(target_executor, ld_path: dict, hwq_robustness_binary: str):
     """Run the 1-hour robustness soak variant."""
@@ -81,7 +81,7 @@ def test_hwq_robustness_one_hour(target_executor, ld_path: dict, hwq_robustness_
     )
 
 
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.soak
 def test_hwq_robustness_full_day(target_executor, ld_path: dict, hwq_robustness_binary: str):
     """Run the 24-hour robustness soak variant."""

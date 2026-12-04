@@ -31,7 +31,7 @@ A comprehensive reference for Claude Code operating inside `rocm-tests`. Covers 
 │                                                                          │
 │  ┌──────────────────────────────────────────────────────────────────┐    │
 │  │  conftest.py — Plugin Registration                               │    │
-│  │   MarkDecorator.__getattr__ patch (enables @pytest.mark.ci.pr)   │    │
+│  │   MarkDecorator.__getattr__ patch (enables @pytest.mark.ci.quick)   │    │
 │  │                                                                  │    │
 │  │  Plugin Stack — load order is contractual:                       │    │
 │  │    [1] markers_plugin   → CATEGORY_PROFILES injection            │    │
@@ -73,7 +73,7 @@ A comprehensive reference for Claude Code operating inside `rocm-tests`. Covers 
 │  │      spirv.py             ← assert_spirv_offload_bundle()        │    │
 │  │      ml_provisioning/     ← PyTorch provisioning engine          │    │
 │  │      criu/                ← CRIU checkpoint-restore helpers      │    │
-│  │    dry_run/               ← ci.pr, hw.cpu_only tests (no GPU)    │    │
+│  │    dry_run/               ← ci.quick, hw.cpu_only tests (no GPU)    │    │
 │  │    e2e/                                                          │    │
 │  │      compiler/            ← hipcc, SPIR-V compilation            │    │
 │  │      hip_runtime/         ← HIP driver API, stream, IPC          │    │
@@ -147,7 +147,7 @@ pip install -r requirements-dev.txt   # or: uv pip install -r requirements-dev.t
 
 # Verify wiring before writing code
 pytest tests/ --collect-only -q --no-gpu   # must collect without errors
-pytest tests/ -m "ci.pr" --no-gpu -v       # must pass (PR gate)
+pytest tests/ -m "ci.quick" --no-gpu -v       # must pass (PR gate)
 
 # Start Claude Code — all skills auto-load from .claude/agents/
 claude
@@ -237,7 +237,7 @@ Three built-in skills are accessible via slash commands. Each is backed by a sub
 | Dimension | Decision Rule |
 |---|---|
 | `layer.*` | `runtime`: HIP API / driver; `math_lib`: rocBLAS/RCCL/rocFFT; `ml_framework`: PyTorch on ROCm |
-| `ci.*` | `pr`: fast + DryRun-safe (< 5 min, no GPU download); `nightly`: typical E2E; `weekly`: soak |
+| `ci.*` | `quick`: fast + DryRun-safe (< 5 min, no GPU download; pairs with `runtime.fast`); `standard`: typical E2E (`runtime.medium`); `full`: soak (`runtime.soak`); `comprehensive`: extended-coverage suite in its own testplan job (no runtime pairing). Component-scoped alternatives `ci.rl.<tier>` (rocm-libraries) / `ci.rs.<tier>` (rocm-systems) replace the plain tier and pair on the tier suffix |
 | `hw.*` | `gpu`: one GPU; `multi_gpu`: two or more; `cpu_only`: DryRun / framework tests |
 | `runtime.*` | `fast` (<5 min); `medium` (<30 min); `soak` (hours) |
 | `os.*` | `linux` for all current E2E tests |
@@ -291,7 +291,7 @@ Three built-in skills are accessible via slash commands. Each is backed by a sub
 | ERROR | `gpu_indices` with bare int argument instead of list |
 | WARNING | Assertion only on `result.exit_code`; no stdout sentinel or threshold check |
 | WARNING | ML test with no NaN/Inf guard; no `pytest.skip` for optional prereq |
-| WARNING | `ci.pr` + `runtime.medium` conflict; test downloading models marked `ci.pr` |
+| WARNING | `ci.quick` + `runtime.medium` conflict; test downloading models marked `ci.quick` |
 | WARNING | Background-process test without `assert monitor.is_alive` after `start_background()` |
 | WARNING | External clone with floating `ref="main"` instead of pinned tag/SHA |
 
@@ -313,9 +313,9 @@ Coverage uniqueness, missing failure modes, parametrize opportunities.
 
 #### `automation`
 Marker accuracy, runtime weight vs actual wall time, CI gate placement.
-- `ci.pr` + `runtime.medium` = CONFLICT — medium tests must be `ci.nightly` or higher.
+- `ci.quick` + `runtime.medium` = CONFLICT — medium tests must be `ci.standard` or higher.
 - Wrong `runtime.*` weight misleads `DynamicScheduler` → longer nightly wall time.
-- Soak tests must be `ci.weekly`; soak tests without `timeout=` on `target_executor.run()` are incomplete.
+- Soak tests must be `ci.full`; soak tests without `timeout=` on `target_executor.run()` are incomplete.
 
 #### `devops`
 VRAM requirements, prerequisite declarations, health gate impact, artifact volume, OSS compliance.
@@ -348,7 +348,7 @@ silently update. It presents findings and asks the user to choose: update, prese
 | "multi-GPU variant" | New function: `hw.multi_gpu` + `gpu_count(N)` + `target_executor` |
 | "test more sizes" / "parametrize" | `@pytest.mark.parametrize(...)` on new function |
 | "negative test" / "what if it fails" | New function with same `hw.gpu` markers; assert `not result.ok` + error string |
-| "soak variant" / "run longer" | New function: `ci.weekly` + `runtime.soak` + explicit `timeout=` |
+| "soak variant" / "run longer" | New function: `ci.full` + `runtime.soak` + explicit `timeout=` |
 | "monitor background" | New function using `start_background()` + `monitor.stop()` |
 
 **Usage:**
@@ -451,7 +451,7 @@ Architecture VRAM reference: gfx1100 (RX 7900 XTX) = 24 GB; gfx942 (MI300X) = 19
 | Scenario | Command pattern |
 |---|---|
 | Local DryRun | `pytest tests/ --no-gpu` |
-| Local single GPU, nightly | `pytest tests/e2e/ -m "hw.gpu and ci.nightly"` |
+| Local single GPU, nightly | `pytest tests/e2e/ -m hw.gpu --bucket=comprehensive` |
 | Remote fleet (default policy) | `pytest tests/e2e/ --remote-node host.yaml -n 8` |
 | Remote fleet, fast-feedback | `pytest tests/e2e/ --remote-node host.yaml -n 8 --schedule-policy resource-least` |
 | VRAM guard + fleet | `pytest tests/e2e/ --remote-node host.yaml -n 8 --vram-headroom-gb 4.0` |
@@ -488,7 +488,7 @@ def my_kernel(compile_binary):
 ```python
 # tests/e2e/my_area/test_kernel.py
 @pytest.mark.hw.gpu
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_kernel_launches(my_kernel, target_executor, allure_reporter):
@@ -693,7 +693,7 @@ Phase 3 — lazy install (Path A; retried per test until first success)
 ```python
 import pytest
 
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.hw.gpu
 @pytest.mark.layer.ml_framework
 @pytest.mark.runtime.medium
@@ -790,7 +790,7 @@ def criu(external_build, cmake_executor, framework_config):
 import pytest
 
 @pytest.mark.hw.gpu
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.medium
 def test_checkpoint_restore(criu, target_executor, allure_reporter):
@@ -812,7 +812,7 @@ python3 tests/common/criu/installer.py v4.1
 
 # Disable auto-install in pytest (node already has CRIU):
 export ROCM_TEST_CRIU_AUTO_INSTALL=0
-pytest tests/e2e/recovery/criu/ -m "hw.gpu and ci.nightly" ...
+pytest tests/e2e/recovery/criu/ -m hw.gpu --bucket=comprehensive ...
 ```
 
 ---
@@ -882,7 +882,7 @@ All gates are enforced by the PostToolUse hook and CI pipeline. A PR will not be
 
 Every `test_*` function must carry at least one marker from each required dimension:
 - `hw.*` — `gpu` / `multi_gpu` / `cpu_only`
-- `ci.*` — `pr` / `nightly` / `weekly`
+- `ci.*` — `quick` / `standard` / `full` / `comprehensive`, or `rl.<tier>` / `rs.<tier>` (rocm-libraries / rocm-systems)
 - `layer.*` — `runtime` / `math_lib` / `ml_framework`
 
 `runtime.*` is not linter-enforced but must always be declared — omitting it disables smart-sharding runtime weights and misleads `DynamicScheduler`.
@@ -904,9 +904,9 @@ GPU tests must assert beyond `exit_code == 0`. Use `parse_metric()` from `framew
 
 ### CI Gate Compatibility
 
-- `ci.pr` + `runtime.medium` is a **hard conflict** — medium tests must be `ci.nightly` or higher
-- `ci.pr` tests that download models or require network access are **rejected**
-- Soak tests must be `ci.weekly`
+- `ci.quick` + `runtime.medium` is a **hard conflict** — medium tests must be `ci.standard` or higher
+- `ci.quick` tests that download models or require network access are **rejected**
+- Soak tests must be `ci.full`
 
 ### Forbidden Patterns
 
@@ -926,7 +926,7 @@ hardcoded /dev/renderD128                  →  os_adapter.list_gpu_device_paths
 1. Create `framework/plugins/my_plugin.py` following the existing pattern.
 2. Add to `conftest.py → pytest_plugins` (remember: `markers_plugin` must be first; `session_plugin` must be second).
 3. Document the plugin in `CLAUDE.md → Architecture → Layer Stack`.
-4. Add a `hw.cpu_only` / `ci.pr` DryRun test under `tests/dry_run/` to validate it in CI without GPU hardware.
+4. Add a `hw.cpu_only` / `ci.quick` DryRun test under `tests/dry_run/` to validate it in CI without GPU hardware.
 
 ### Adding a New Marker Value
 

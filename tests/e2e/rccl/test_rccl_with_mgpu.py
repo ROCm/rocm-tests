@@ -103,7 +103,7 @@ def test_rccl_with_mgpu_mpi_smoke(
 
 @pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count("ALL")
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.soak
 @pytest.mark.parametrize(
     ("collective", "binary_name"),

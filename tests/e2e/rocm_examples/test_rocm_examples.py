@@ -102,6 +102,7 @@ _TOOLS_BINARIES = ("rocgdb", "rocprof", "rocprofv3")
 _PROFILER_SDK_RUNTIME_FILE = "share/rocprofiler-sdk/config.yaml"
 
 
+@pytest.mark.ci.full
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize(("category", "pattern"), _CATEGORIES, ids=[c[0] for c in _CATEGORIES])
 def test_rocm_examples(

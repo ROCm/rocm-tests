@@ -7,7 +7,7 @@ Builds LLNL/RAJA with HIP and requires ctest to pass. This is the functional
 suite. It does not collect or compare RAJAPerf scores.
 
 Markers other than ``runtime.soak`` come from the CATEGORY_PROFILE for
-``tests/e2e/hpc/raja/`` (``ci.weekly``). The full ctest run exceeds 30 minutes.
+``tests/e2e/hpc/raja/`` (``ci.full``). The full ctest run exceeds 30 minutes.
 """
 
 import logging

@@ -8,10 +8,10 @@ Each test installs packages via OS_DEPS, asserts on the InstallResult,
 then verifies the package is actually usable on the node.
 
 Platform coverage:
-  Linux / Ubuntu  — apt    (ci.pr and ci.nightly)
-  Linux / RHEL    — dnf    (ci.nightly, skips on non-dnf nodes)
-  Linux / SLES    — zypper (ci.nightly, skips on non-zypper nodes)
-  Windows         — winget / choco / scoop (ci.nightly, skips on Linux)
+  Linux / Ubuntu  — apt    (ci.quick and ci.comprehensive)
+  Linux / RHEL    — dnf    (ci.comprehensive, skips on non-dnf nodes)
+  Linux / SLES    — zypper (ci.comprehensive, skips on non-zypper nodes)
+  Windows         — winget / choco / scoop (ci.comprehensive, skips on Linux)
   Any platform    — pip, snap (skips if command not available)
 
 Cross-distro tests use dict specs so the framework picks the right
@@ -25,12 +25,12 @@ import pytest
 from framework.plugins.os_deps_plugin import OS_DEPS
 
 # ---------------------------------------------------------------------------
-# Linux / Ubuntu (apt) — ci.pr: always available on dev machines
+# Linux / Ubuntu (apt) — ci.quick: always available on dev machines
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 @pytest.mark.os.linux
@@ -52,7 +52,7 @@ def test_apt_install_common_build_tools(target_executor):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 @pytest.mark.os.linux
@@ -66,7 +66,7 @@ def test_apt_install_version_pinned(target_executor):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 @pytest.mark.os.linux
@@ -81,7 +81,7 @@ def test_apt_install_list_of_packages(target_executor):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 @pytest.mark.os.linux
@@ -101,7 +101,7 @@ def test_apt_already_installed_skips_install(target_executor):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 @pytest.mark.os.linux
@@ -125,7 +125,7 @@ def test_dnf_install_development_tools(target_executor):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 @pytest.mark.os.linux
@@ -156,7 +156,7 @@ def test_dnf_install_openssl_devel(target_executor):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 @pytest.mark.os.linux
@@ -180,7 +180,7 @@ def test_zypper_install_libdrm(target_executor):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 @pytest.mark.os.linux
@@ -256,7 +256,7 @@ def test_invalid_pip_package_raises_error(target_executor):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_pip_install_packaging(target_executor):
@@ -277,7 +277,7 @@ def test_pip_install_packaging(target_executor):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_pip_install_with_extra_args(target_executor):
@@ -302,7 +302,7 @@ def test_pip_install_with_extra_args(target_executor):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_winget_install_package(target_executor):
@@ -323,7 +323,7 @@ def test_winget_install_package(target_executor):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_choco_install_package():
@@ -339,7 +339,7 @@ def test_choco_install_package():
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_scoop_install_package():
