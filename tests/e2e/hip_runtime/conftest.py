@@ -29,6 +29,9 @@ only the required target rather than compiling unrelated HIP runtime binaries:
 - ``mixbench_hip_binary`` — clones ekondis/mixbench and builds ``mixbench-hip``
   (mixed compute/memory throughput microbenchmark; the upstream CMake project
   selects the HIP compiler itself, so no ``--gpu-arch`` is forwarded).
+- ``hip_xnack_build`` — factory that compiles ``bit_extract`` for every
+  xnack/sramecc target id of a gfx id, a binary plus ``-S`` assembly per
+  variant (the caller passes the gfx id, so ``--gpu-arch`` is not used).
 
 Build output layout::
 
@@ -45,10 +48,12 @@ Build output layout::
     output/test-binaries/hip_runtime/partition_isolation/hip_device_count
     output/test-binaries/hip_runtime/mps/rock_mps_test
     output/test-binaries/hip_runtime/mixbench/build/mixbench-hip
+    output/test-binaries/hip_runtime/xnack/<gfx_id>/{XANY,XON,...,SOFFXOFF}{,.s}
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 import os
 import pathlib
@@ -62,6 +67,20 @@ _IPC_MODULE_LOAD_SRC_DIR = "tests/e2e/hip_runtime/src/ipc_module_load"
 _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
 _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
+_XNACK_SRC = "tests/e2e/hip_runtime/src/xnack/bit_extract.cpp"
+
+# Target-id features per bit_extract variant; XANY is built for the plain gfx id.
+_XNACK_VARIANTS = {
+    "XANY": "",
+    "XON": "xnack+",
+    "XOFF": "xnack-",
+    "SON": "sramecc+",
+    "SOFF": "sramecc-",
+    "SONXON": "sramecc+:xnack+",
+    "SONXOFF": "sramecc+:xnack-",
+    "SOFFXON": "sramecc-:xnack+",
+    "SOFFXOFF": "sramecc-:xnack-",
+}
 
 # HIP samples upstream suite (ROCm/hip-tests "samples/" subtree).
 # Samples are the same sources published in ROCm/hip-tests.
@@ -392,3 +411,53 @@ def mixbench_hip_binary(cmake_build_dir, _mixbench_repo: str, built_binary) -> s
         label="hip_runtime/mixbench",
     )
     return built_binary(os.path.join(build_dir, "mixbench-hip"), "mixbench-hip")
+
+
+@dataclass(frozen=True)
+class XnackVariant:
+    """One ``bit_extract`` build for a single target id.
+
+    Attributes:
+        features: Target-id feature string such as ``sramecc+:xnack-``; empty for the plain gfx id.
+        binary:   Compiled executable.
+        assembly: ``-S`` output that carries the ``.amdgcn_target`` directive.
+    """
+
+    features: str
+    binary: str
+    assembly: str
+
+
+@pytest.fixture(scope="session")
+def hip_xnack_build(compile_binary):
+    """Return a factory that builds ``bit_extract`` for every xnack/sramecc target id of a gfx id.
+
+    ``_build(gfx_id)`` compiles each variant with ``--offload-arch=<gfx_id>[:<features>]
+    -fno-offload-lto``, once into a binary and once with ``-S`` into assembly, and returns
+    ``{variant: XnackVariant}``. Each gfx id builds into its own directory, so binaries for
+    one arch are never reused for another.
+    """
+
+    def _build(gfx_id: str) -> dict[str, XnackVariant]:
+        subdir = f"hip_runtime/xnack/{gfx_id}"
+        variants = {}
+        for name, features in _XNACK_VARIANTS.items():
+            target_id = f"{gfx_id}:{features}" if features else gfx_id
+            assembly = compile_binary(
+                src=_XNACK_SRC,
+                output_name=f"{name}.s",
+                arch=target_id,
+                extra_flags=["-S", "-Wno-everything", "-fno-offload-lto"],
+                subdir=subdir,
+            )
+            binary = compile_binary(
+                src=_XNACK_SRC,
+                output_name=name,
+                arch=target_id,
+                extra_flags=["-fno-offload-lto"],
+                subdir=subdir,
+            )
+            variants[name] = XnackVariant(features=features, binary=binary, assembly=assembly)
+        return variants
+
+    return _build
