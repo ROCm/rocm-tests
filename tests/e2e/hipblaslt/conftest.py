@@ -50,6 +50,9 @@ _CMAKE_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_heuristic_workspace"
 _CMAKE_BINARY_NAME = "hipblaslt-heuristic-test"
 _ZERO_MAT_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_zero_mat"
 _ZERO_MAT_BINARY = "hipblaslt_zero_mat"
+_BF16_SWEEP_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_bf16_algo_sweep"
+_BF16_SWEEP_BINARY = "hipblaslt_bf16_algo_sweep_test"
+_BF16_SWEEP_ARCHS = frozenset({"gfx942", "gfx950"})
 _HIPBLASLT_TEST_BINARY = "hipblaslt-test"
 _TENSILE_SELECTION_ENV = "TENSILE_SOLUTION_SELECTION_METHOD"
 
@@ -383,6 +386,35 @@ def hipblaslt_zero_mat_binary(_hip_zero_mat_cmake_build_dir: str, cmake_executor
     if cmake_executor is None:
         assert os.path.isfile(binary), f"hipblaslt_zero_mat: binary not found at {binary} after build"
     return binary
+
+
+@pytest.fixture(scope="session")
+def hipblaslt_bf16_algo_sweep_binary(
+    gpu_arch: str | None, cmake_build_dir, cmake_executor, built_binary, require_gpu_arch_for
+) -> str:
+    """Build the hipBLASLt BF16 algorithm sweep for gfx942 or gfx950; return the binary path.
+
+    Other architectures are skipped before anything is built. A missing ``--gpu-arch``,
+    a missing ``cmake`` or a failed build is a setup error.
+    """
+    require_gpu_arch_for("hipblaslt_bf16_algo_sweep")
+    arch = str(gpu_arch).split(":", 1)[0]
+    if arch not in _BF16_SWEEP_ARCHS:
+        pytest.skip(f"hipBLASLt BF16 algorithm sweep runs on {sorted(_BF16_SWEEP_ARCHS)}; --gpu-arch is {arch}")
+    if cmake_executor is None and not shutil.which("cmake"):
+        pytest.fail("cmake not found on PATH; it is required to build hipblaslt_bf16_algo_sweep")
+    build_dir = cmake_build_dir(
+        src=_BF16_SWEEP_SRC_DIR,
+        subdir="hipblaslt_bf16_algo_sweep",
+        gpu_arch=arch,
+        gpu_arch_var="CMAKE_HIP_ARCHITECTURES",
+        compiler_mode="none",
+        label="hipblaslt_bf16_algo_sweep",
+        sync_dirs=[_BF16_SWEEP_SRC_DIR],
+        artifact=_BF16_SWEEP_BINARY,
+        target=_BF16_SWEEP_BINARY,
+    )
+    return built_binary(os.path.join(build_dir, _BF16_SWEEP_BINARY), _BF16_SWEEP_BINARY)
 
 
 # ---------------------------------------------------------------------------
