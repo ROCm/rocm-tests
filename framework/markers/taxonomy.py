@@ -312,6 +312,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # torch.compile NaN check (ML frameworks): one small causal LM compiled with inductor in the
+    # provisioned PyTorch venv. Single GPU and a few minutes per run, so hw.gpu on the nightly gate.
+    "tests/e2e/ml_frameworks/torch_compile_nan_check": [
+        "hw.gpu",
+        "layer.math_lib",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # UCX HPC communication library: configure/make build + filtered *rocm* gtest suite.
     "tests/e2e/hpc/ucx": [
         "hw.gpu",
