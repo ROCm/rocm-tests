@@ -1,6 +1,3 @@
-# Copyright Advanced Micro Devices, Inc.
-# SPDX-License-Identifier: MIT
-
 """
 test_dmabuf_pin_probe_admitted.py — DMA-BUF pin accounting across RDMA and peer GPUs.
 

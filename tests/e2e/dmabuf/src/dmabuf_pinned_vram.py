@@ -1,5 +1,3 @@
-# Copyright Advanced Micro Devices, Inc.
-# SPDX-License-Identifier: MIT
 """Check that an RDMA dma-buf pin of owned VRAM is not charged twice.
 
 Pin the working set, then probe with hipMalloc. Pass when the probe is admitted
