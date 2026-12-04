@@ -367,14 +367,16 @@ jobs:
           TESTS_FILTERS: ${{ inputs.tests_filters }}
           KEYWORD_FILTER: ${{ inputs.keyword_filter }}
           TEST_PATHS_OVERRIDE: ${{ inputs.test_paths_override }}
-          # Session budget in seconds: total wall time across ALL tests (PR runs only).
+          # Session budget in minutes: total wall time across ALL tests (PR runs only).
           # 0 = no session cap (nightly/weekly). Tests run to natural completion
           # until the budget runs out; pytest then stops and reports partial results.
-          PYTEST_SESSION_TIMEOUT_SECS: ${{ inputs.pytest_session_timeout_mins > 0 && inputs.pytest_session_timeout_mins * 60 || 0 }}
-          # Per-test safety-net in seconds: only kills completely hung/deadlocked tests.
+          # Converted to seconds in the run step (GHA expressions don't support multiplication).
+          PYTEST_SESSION_TIMEOUT_MINS: ${{ inputs.pytest_session_timeout_mins || 0 }}
+          # Per-test safety-net in minutes: only kills completely hung/deadlocked tests.
           # 0 = no per-test limit (nightly/weekly). Never set below the longest
           # expected test runtime — legitimately long tests must not be killed here.
-          PYTEST_TIMEOUT_SECS: ${{ inputs.pytest_timeout_mins > 0 && inputs.pytest_timeout_mins * 60 || 0 }}
+          # Converted to seconds in the run step (GHA expressions don't support multiplication).
+          PYTEST_TIMEOUT_MINS: ${{ inputs.pytest_timeout_mins || 0 }}
         run: |
           source .venv/bin/activate
           export LD_LIBRARY_PATH="$(dirname ${PYTHON_LIB})/../lib:${GITHUB_WORKSPACE}/therock_build/lib:${LD_LIBRARY_PATH}"
@@ -395,10 +397,9 @@ jobs:
           #
           # Both require pytest-timeout>=2.3 (--session-timeout added in 2.2.0).
           #
-          # GHA number inputs multiplied in expressions may produce float strings
-          # (e.g. "900.0"). Strip the decimal suffix before the integer comparison.
-          SESSION_SECS="${PYTEST_SESSION_TIMEOUT_SECS%.*}"
-          PER_TEST_SECS="${PYTEST_TIMEOUT_SECS%.*}"
+          # Convert minutes to seconds in shell (GHA expressions don't support multiplication).
+          SESSION_SECS=$(( PYTEST_SESSION_TIMEOUT_MINS * 60 ))
+          PER_TEST_SECS=$(( PYTEST_TIMEOUT_MINS * 60 ))
           TIMEOUT_ARGS=()
           if [ "${SESSION_SECS}" -gt 0 ]; then
             TIMEOUT_ARGS+=(--session-timeout="${SESSION_SECS}")
