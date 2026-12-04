@@ -33,7 +33,6 @@ def rocblas_syrk_build_dir(cmake_build_dir: Any, rock_dir: str, gpu_arch: str | 
     build_dir: str = cmake_build_dir(
         src=_SRC_DIR,
         subdir=_SUBDIR,
-        rocm_path=rock_dir,
         gpu_arch=gpu_arch,
         gpu_arch_var="AMDGPU_TARGETS",
         label="rocm_libs/rocblas_syrk_triangle_isolation",
