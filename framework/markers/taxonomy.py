@@ -35,13 +35,18 @@ def ci_bucket_markers(bucket: str) -> set[str]:
     Args:
         bucket: A value from CI_BUCKETS, e.g. ``"standard"`` or ``"rl.comprehensive"``.
 
+    A plain tier covers the plain namespace plus every component namespace; a
+    ``<component>.<tier>`` bucket covers only that component.
+
     Returns:
-        Marker names for that tier and every smaller tier in the same namespace, e.g.
-        ``{"ci.quick", "ci.standard"}`` or ``{"ci.rl.quick", "ci.rl.standard", "ci.rl.comprehensive"}``.
+        Marker names for that tier and every smaller tier, e.g. ``"standard"`` →
+        ``{"ci.quick", "ci.standard", "ci.rl.quick", "ci.rl.standard", "ci.rs.quick", "ci.rs.standard"}``
+        and ``"rl.standard"`` → ``{"ci.rl.quick", "ci.rl.standard"}``.
     """
     component, _, tier = bucket.rpartition(".")
-    prefix = f"ci.{component}." if component else "ci."
-    return {prefix + t for t in CI_TIERS[: CI_TIERS.index(tier) + 1]}
+    prefixes = [f"ci.{component}."] if component else ["ci."] + [f"ci.{c}." for c in CI_COMPONENTS]
+    tiers = CI_TIERS[: CI_TIERS.index(tier) + 1]
+    return {prefix + t for prefix in prefixes for t in tiers}
 
 
 MARKER_SCHEMA: dict[str, set[str]] = {

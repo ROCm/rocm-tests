@@ -10,8 +10,9 @@ markers always win; this plugin only fills gaps. Must be loaded FIRST in
 pytest_plugins (markers_plugin.py → all other plugins).
 
 Also implements ``--bucket``: ``--bucket=comprehensive`` keeps only tests marked
-ci.quick, ci.standard or ci.comprehensive (CI_TIERS order); ``--bucket=rl.standard``
-does the same within ci.rl.*. It is ANDed with ``-m``, which stays literal.
+ci.quick, ci.standard or ci.comprehensive (CI_TIERS order), including the matching
+ci.rl.* / ci.rs.* tiers; ``--bucket=rl.standard`` limits selection to ci.rl.*.
+It is ANDed with ``-m``, which stays literal.
 """
 
 from __future__ import annotations
@@ -31,7 +32,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         default=None,
         metavar="BUCKET",
         help="Run a CI tier plus every smaller tier: quick < standard < comprehensive < full. "
-        "Prefix with rl./rs. for component tiers (e.g. rl.standard). Combined with -m using AND. "
+        "A plain tier also selects the matching rl.<tier>/rs.<tier> tests; prefix with rl./rs. "
+        "(e.g. rl.standard) to select only that component. Combined with -m using AND. "
         f"Choices: {', '.join(CI_BUCKETS)}.",
     )
 

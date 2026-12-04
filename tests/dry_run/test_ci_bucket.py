@@ -61,13 +61,17 @@ def _collect(tmp_path: Path, *args: str) -> set[str]:
     return {line.split("::", 1)[1] for line in result.stdout.splitlines() if "::" in line}
 
 
+def _all_namespaces(*tiers: str) -> set[str]:
+    return {f"ci.{p}{t}" for p in ("", "rl.", "rs.") for t in tiers}
+
+
 @pytest.mark.parametrize(
     ("bucket", "expected"),
     [
-        ("quick", {"ci.quick"}),
-        ("standard", {"ci.quick", "ci.standard"}),
-        ("comprehensive", {"ci.quick", "ci.standard", "ci.comprehensive"}),
-        ("full", {"ci.quick", "ci.standard", "ci.comprehensive", "ci.full"}),
+        ("quick", _all_namespaces("quick")),
+        ("standard", _all_namespaces("quick", "standard")),
+        ("comprehensive", _all_namespaces("quick", "standard", "comprehensive")),
+        ("full", _all_namespaces(*_TIERS)),
         ("rl.standard", {"ci.rl.quick", "ci.rl.standard"}),
         ("rs.full", {"ci.rs.quick", "ci.rs.standard", "ci.rs.comprehensive", "ci.rs.full"}),
     ],
@@ -80,17 +84,27 @@ def test_ci_buckets_cover_plain_and_component_tiers():
     assert set(CI_BUCKETS) == {f"{p}{t}" for p in ("", "rl.", "rs.") for t in _TIERS}
 
 
-@pytest.mark.parametrize("prefix", ["", "rl.", "rs."])
 @pytest.mark.parametrize("tier", _TIERS)
-def test_bucket_selects_tier_and_smaller_within_namespace(tmp_path, prefix, tier):
-    """--bucket=<prefix><tier> selects that tier and smaller ones, never another namespace."""
+def test_plain_bucket_includes_component_tiers(tmp_path, tier):
+    """--bucket=<tier> selects that tier and smaller ones in the plain, rl and rs namespaces."""
     smaller = _TIERS[: _TIERS.index(tier) + 1]
-    expected = {f"test_{prefix.replace('.', '_')}{t}" for t in smaller}
-    assert _collect(tmp_path, f"--bucket={prefix}{tier}") == expected
+    expected = {f"test_{p}{t}" for p in ("", "rl_", "rs_") for t in smaller}
+    assert _collect(tmp_path, f"--bucket={tier}") == expected
+
+
+@pytest.mark.parametrize("component", ["rl", "rs"])
+@pytest.mark.parametrize("tier", _TIERS)
+def test_component_bucket_stays_in_its_namespace(tmp_path, component, tier):
+    """--bucket=<component>.<tier> selects that tier and smaller ones in that component only."""
+    smaller = _TIERS[: _TIERS.index(tier) + 1]
+    expected = {f"test_{component}_{t}" for t in smaller}
+    assert _collect(tmp_path, f"--bucket={component}.{tier}") == expected
 
 
 def test_bucket_is_anded_with_m(tmp_path):
-    assert _collect(tmp_path, "--bucket=comprehensive", "-m", "hw.cpu_only") == {"test_standard", "test_comprehensive"}
+    assert _collect(tmp_path, "--bucket=comprehensive", "-m", "hw.cpu_only") == {
+        f"test_{p}{t}" for p in ("", "rl_", "rs_") for t in ("standard", "comprehensive")
+    }
 
 
 def test_m_matches_ci_literally_without_bucket(tmp_path):
