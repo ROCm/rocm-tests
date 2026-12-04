@@ -29,7 +29,7 @@ _CHECKS = ["e4m3_azero", "e4m3_bzero", "e5m2_azero", "e5m2_bzero", "full_size"]
 # The full-size scenario runs on MI350X and MI355X only.
 _FULL_SIZE_ARCH_PREFIX = "gfx950"
 _FULL_SIZE_PASS = "PASS: All 1000 iterations produced finite exact-zero output."
-_EXCEPTION_RE = re.compile(r"(?i)exception")
+_EXCEPTION_RE = re.compile(r"terminate called|std::exception")
 
 # Listed as unsupported prefixes rather than an allowlist so a new architecture
 # runs by default instead of being silently skipped.

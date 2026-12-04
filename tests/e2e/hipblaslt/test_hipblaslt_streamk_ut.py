@@ -11,6 +11,9 @@ one GPU.
 Tests must have actually run and passed -- reporting no failures is not enough,
 since a filter that matches nothing also exits 0 and prints
 ``[  PASSED  ] 0 tests.``
+On gfx115x (Strix Halo) hipBLASLt skips its ``*fast_check_streamk*`` cases ("none of
+the N solutions for this case is a Stream-K kernel"); the rest of the list still runs
+with the StreamK selection method set.
 """
 
 from __future__ import annotations

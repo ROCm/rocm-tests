@@ -459,7 +459,12 @@ def require_tensile_solution_selection(rock_dir: str, cmake_executor, gpu_arch: 
             pytest.fail(reason)
         return
 
-    libraries = [path for pattern in _TENSILE_SELECTION_LIBRARIES for path in sorted(lib_dir.glob(pattern))]
+    # The .so, .so.N and .so.N.x.y names are links to one file; read each file once.
+    libraries = list(
+        dict.fromkeys(
+            path.resolve() for pattern in _TENSILE_SELECTION_LIBRARIES for path in sorted(lib_dir.glob(pattern))
+        )
+    )
     inspected = False
     for library in libraries:
         try:
