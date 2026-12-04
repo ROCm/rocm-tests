@@ -1,0 +1,336 @@
+==============================================================================
+SUMMARY (summary.md)
+==============================================================================
+
+# hipFile Section 13.3 - Storage Topology and Filesystem
+
+- **scale:** smoke
+- **scratch:** /tmp/hftest-<user>
+- **hipfile_version:** 0.7.0
+- **gpu_count:** 8
+- **gpu_name:** AMD Instinct MI325X
+- **fastpath_ok:** True
+- **fastpath_error:** None
+- **integrity_error:** None
+- **hip_runtime_version:** 71826472
+- **os:** Ubuntu 22.04.5 LTS
+- **kernel:** 6.8.0-138-generic
+- **rocm:** 10.3.0
+- **amdgpu:** 7.2.5.31800000
+- **scratch_fs:** ext4
+- **sudo:** True
+- **gpus_used:** 8
+- **Outcomes:** failed=5, passed=12, skipped=1
+
+## Results
+
+| Scenario | Test | Outcome | Regressions | Findings |
+| --- | --- | --- | --- | --- |
+| HF-STO-01 | `test_ext4_ordered_on_nvme` | passed | 0 | 1 |
+| HF-STO-02 | `test_xfs_on_nvme` | passed | 0 | 1 |
+| HF-STO-03 | `test_ext4_non_ordered_journal[journal]` | passed | 0 | 0 |
+| HF-STO-03 | `test_ext4_non_ordered_journal[writeback]` | passed | 0 | 0 |
+| HF-STO-04 | `test_raw_nvme_block_device` | passed | 0 | 0 |
+| HF-STO-05 | `test_lvm_on_nvme[linear]` | passed | 0 | 1 |
+| HF-STO-05 | `test_lvm_on_nvme[striped]` | passed | 0 | 1 |
+| HF-STO-06 | `test_lvm_raid_mirror[raid10]` | passed | 0 | 1 |
+| HF-STO-06 | `test_lvm_raid_mirror[raid1]` | passed | 0 | 1 |
+| HF-STO-07 | `test_lvm_parity_raid` | failed | 2 | 1 |
+| HF-STO-08 | `test_md_passthrough_raid[0]` | passed | 0 | 1 |
+| HF-STO-08 | `test_md_passthrough_raid[10]` | passed | 0 | 1 |
+| HF-STO-08 | `test_md_passthrough_raid[1]` | passed | 0 | 1 |
+| HF-STO-08 | `test_md_passthrough_raid[linear]` | skipped | 0 | 0 |
+| HF-STO-09 | `test_md_parity_raid[5]` | failed | 2 | 1 |
+| HF-STO-09 | `test_md_parity_raid[6]` | failed | 2 | 1 |
+| HF-STO-12 | `test_interposing_layer[crypt]` | failed | 3 | 1 |
+| HF-STO-13 | `test_nvme_over_fabrics` | failed (emulated) | 1 | 2 |
+
+## Regressions and findings
+
+### HF-STO-01 - `test_ext4_ordered_on_nvme`
+
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-02 - `test_xfs_on_nvme`
+
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-05 - `test_lvm_on_nvme[linear]`
+
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-05 - `test_lvm_on_nvme[striped]`
+
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-06 - `test_lvm_raid_mirror[raid10]`
+
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-06 - `test_lvm_raid_mirror[raid1]`
+
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-07 - `test_lvm_parity_raid`
+
+- **REGRESSION:** hipFile ran strict-mode I/O on the fastpath (data verified) on a volume that ais-check reports not hipFile-capable; Section 13.3 expects strict mode to fail here
+- **REGRESSION:** default mode sends writes to the fastpath at 0.05 GB/s, 8x slower than hipFile's POSIX path on the same volume (0.38 GB/s)
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-08 - `test_md_passthrough_raid[0]`
+
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-08 - `test_md_passthrough_raid[10]`
+
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-08 - `test_md_passthrough_raid[1]`
+
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-08 - `test_md_passthrough_raid[linear]`
+
+- Skipped: Skipped: kernel 6.8.0-138-generic has no md linear personality (CONFIG_MD_LINEAR is not set; Linux 6.8 removed it)
+
+### HF-STO-09 - `test_md_parity_raid[5]`
+
+- **REGRESSION:** hipFile ran strict-mode I/O on the fastpath (data verified) on a volume that ais-check reports not hipFile-capable; Section 13.3 expects strict mode to fail here
+- **REGRESSION:** default mode sends writes to the fastpath at 0.05 GB/s, 8x slower than hipFile's POSIX path on the same volume (0.38 GB/s)
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-09 - `test_md_parity_raid[6]`
+
+- **REGRESSION:** hipFile ran strict-mode I/O on the fastpath (data verified) on a volume that ais-check reports not hipFile-capable; Section 13.3 expects strict mode to fail here
+- **REGRESSION:** default mode sends writes to the fastpath at 0.05 GB/s, 7x slower than hipFile's POSIX path on the same volume (0.36 GB/s)
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-12 - `test_interposing_layer[crypt]`
+
+- **REGRESSION:** hipFile ran strict-mode I/O on the fastpath (data verified) on a volume that ais-check reports not hipFile-capable; Section 13.3 expects strict mode to fail here
+- **REGRESSION:** default mode sends reads to the fastpath at 0.01 GB/s, 316x slower than hipFile's POSIX path on the same volume (1.93 GB/s)
+- **REGRESSION:** default-mode aiscp of large.bin took 11.3 s through the fastpath, 35x the 0.3 s of the forced-POSIX copy
+- strict aiscp failed for files whose size is not a multiple of 4096 bytes (['odd-tail.bin', 'under-1MiB.bin', '4095.bin', '4097.bin', '100B.bin']) although it copied the block-aligned files on the fastpath; hipFile documents that the fastpath does not take unaligned requests (strict mode fails, default mode falls back), so this is the expected behaviour
+
+### HF-STO-13 - `test_nvme_over_fabrics`
+
+- Emulated: nvme-loop transport instead of nvme-rdma: no RDMA port is ACTIVE here
+- **REGRESSION:** ais-check reports the volume hipFile-capable, but strict-mode I/O did not run on the fastpath (error hipFileWrite: errno (-1, errno 19))
+- default mode called the fastpath 16 times for 16 I/O calls and fell back to POSIX after each rejection; slower than forced POSIX on the same volume: reads 0.85 vs 2.02 GB/s
+- Kernel log: [68563.808170] amdgpu: Failed to write AIS file: -19; [68563.815991] amdgpu: Failed to read AIS file: -19; [68564.077238] amdgpu: Failed to write AIS file: -19; [68564.120358] amdgpu: Failed to write AIS file: -19; [68564.157984] amdgpu: Failed to write AIS file: -19
+
+## KPIs
+
+| Scenario | KPI | Value | Unit | Baseline | Change |
+| --- | --- | --- | --- | --- | --- |
+| HF-STO-01 | ext4_strict_read_gbps | 3.857 | GB/s |  |  |
+| HF-STO-01 | ext4_default_read_gbps | 4.983 | GB/s |  |  |
+| HF-STO-01 | ext4_strict_write_gbps | 1.171 | GB/s |  |  |
+| HF-STO-01 | ext4_default_write_gbps | 1.192 | GB/s |  |  |
+| HF-STO-02 | xfs_strict_read_gbps | 4.872 | GB/s |  |  |
+| HF-STO-02 | xfs_default_read_gbps | 4.231 | GB/s |  |  |
+| HF-STO-02 | xfs_strict_write_gbps | 1.169 | GB/s |  |  |
+| HF-STO-02 | xfs_default_write_gbps | 1.219 | GB/s |  |  |
+| HF-STO-03 | ext4_journal_default_read_gbps | 2.209 | GB/s |  |  |
+| HF-STO-03 | ext4_journal_default_write_gbps | 0.3449 | GB/s |  |  |
+| HF-STO-03 | ext4_writeback_default_read_gbps | 1.9 | GB/s |  |  |
+| HF-STO-03 | ext4_writeback_default_write_gbps | 0.4196 | GB/s |  |  |
+| HF-STO-04 | raw_nvme_strict_read_gbps | 4.89 | GB/s |  |  |
+| HF-STO-04 | raw_nvme_default_read_gbps | 3.797 | GB/s |  |  |
+| HF-STO-04 | raw_nvme_strict_write_gbps | 1.21 | GB/s |  |  |
+| HF-STO-04 | raw_nvme_default_write_gbps | 1.215 | GB/s |  |  |
+| HF-STO-05 | lvm_linear_strict_read_gbps | 4.784 | GB/s |  |  |
+| HF-STO-05 | lvm_linear_default_read_gbps | 4.212 | GB/s |  |  |
+| HF-STO-05 | lvm_linear_strict_write_gbps | 1.12 | GB/s |  |  |
+| HF-STO-05 | lvm_linear_default_write_gbps | 1.198 | GB/s |  |  |
+| HF-STO-05 | lvm_striped_strict_read_gbps | 5.216 | GB/s |  |  |
+| HF-STO-05 | lvm_striped_default_read_gbps | 5.299 | GB/s |  |  |
+| HF-STO-05 | lvm_striped_strict_write_gbps | 1.359 | GB/s |  |  |
+| HF-STO-05 | lvm_striped_default_write_gbps | 1.316 | GB/s |  |  |
+| HF-STO-06 | lvm_raid10_strict_read_gbps | 6.26 | GB/s |  |  |
+| HF-STO-06 | lvm_raid10_default_read_gbps | 6.759 | GB/s |  |  |
+| HF-STO-06 | lvm_raid10_strict_write_gbps | 1.275 | GB/s |  |  |
+| HF-STO-06 | lvm_raid10_default_write_gbps | 1.337 | GB/s |  |  |
+| HF-STO-06 | lvm_raid1_strict_read_gbps | 4.216 | GB/s |  |  |
+| HF-STO-06 | lvm_raid1_default_read_gbps | 4.994 | GB/s |  |  |
+| HF-STO-06 | lvm_raid1_strict_write_gbps | 1.09 | GB/s |  |  |
+| HF-STO-06 | lvm_raid1_default_write_gbps | 1.199 | GB/s |  |  |
+| HF-STO-07 | lvm_raid5_strict_read_gbps | 8.131 | GB/s |  |  |
+| HF-STO-07 | lvm_raid5_default_read_gbps | 7.17 | GB/s |  |  |
+| HF-STO-07 | lvm_raid5_strict_write_gbps | 0.04868 | GB/s |  |  |
+| HF-STO-07 | lvm_raid5_default_write_gbps | 0.04803 | GB/s |  |  |
+| HF-STO-08 | md_raid0_strict_read_gbps | 6.925 | GB/s |  |  |
+| HF-STO-08 | md_raid0_default_read_gbps | 6.398 | GB/s |  |  |
+| HF-STO-08 | md_raid0_strict_write_gbps | 1.423 | GB/s |  |  |
+| HF-STO-08 | md_raid0_default_write_gbps | 1.499 | GB/s |  |  |
+| HF-STO-08 | md_raid10_strict_read_gbps | 9.112 | GB/s |  |  |
+| HF-STO-08 | md_raid10_default_read_gbps | 8.551 | GB/s |  |  |
+| HF-STO-08 | md_raid10_strict_write_gbps | 1.326 | GB/s |  |  |
+| HF-STO-08 | md_raid10_default_write_gbps | 1.39 | GB/s |  |  |
+| HF-STO-08 | md_raid1_strict_read_gbps | 4.853 | GB/s |  |  |
+| HF-STO-08 | md_raid1_default_read_gbps | 4.239 | GB/s |  |  |
+| HF-STO-08 | md_raid1_strict_write_gbps | 1.185 | GB/s |  |  |
+| HF-STO-08 | md_raid1_default_write_gbps | 1.235 | GB/s |  |  |
+| HF-STO-09 | md_raid5_strict_read_gbps | 7.377 | GB/s |  |  |
+| HF-STO-09 | md_raid5_default_read_gbps | 7.247 | GB/s |  |  |
+| HF-STO-09 | md_raid5_strict_write_gbps | 0.04865 | GB/s |  |  |
+| HF-STO-09 | md_raid5_default_write_gbps | 0.04862 | GB/s |  |  |
+| HF-STO-09 | md_raid6_strict_read_gbps | 9.047 | GB/s |  |  |
+| HF-STO-09 | md_raid6_default_read_gbps | 9.731 | GB/s |  |  |
+| HF-STO-09 | md_raid6_strict_write_gbps | 0.04889 | GB/s |  |  |
+| HF-STO-09 | md_raid6_default_write_gbps | 0.0488 | GB/s |  |  |
+| HF-STO-12 | crypt_strict_read_gbps | 0.006092 | GB/s |  |  |
+| HF-STO-12 | crypt_default_read_gbps | 0.006095 | GB/s |  |  |
+| HF-STO-12 | crypt_strict_write_gbps | 0.1151 | GB/s |  |  |
+| HF-STO-12 | crypt_default_write_gbps | 0.1153 | GB/s |  |  |
+| HF-STO-13 | nvmeof_loop_default_read_gbps | 0.8495 | GB/s |  |  |
+| HF-STO-13 | nvmeof_loop_default_write_gbps | 0.296 | GB/s |  |  |
+
+==============================================================================
+CONSOLE (console.txt)
+==============================================================================
+
+============================= test session starts ==============================
+platform linux -- Python 3.10.12, pytest-9.0.2, pluggy-1.6.0
+hipFile 0.7.0; ROCm 10.3.0; Ubuntu 22.04.5 LTS kernel 6.8.0-138-generic
+results: results/20261130-053938
+rootdir: <repo>/test_contents/hipFile_System_Tests/storage_topology
+configfile: pytest.ini
+testpaths: tests
+plugins: rerunfailures-16.1, metadata-3.1.1, allure-pytest-2.15.3, json-report-1.5.0
+collected 18 items
+
+tests/test_storage_topology.py .........Fs...FFFF                        [100%]
+hipFile results: results/20261130-053938/summary.md
+
+=================================== FAILURES ===================================
+_____________________________ test_lvm_parity_raid _____________________________
+
+item = <Function test_lvm_parity_raid>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - hipFile ran strict-mode I/O on the fastpath (data verified) on a volume that ais-check reports not hipFile-capable; Section 13.3 expects strict mode to fail here
+E           - default mode sends writes to the fastpath at 0.05 GB/s, 8x slower than hipFile's POSIX path on the same volume (0.38 GB/s)
+
+../common/hftest/plugin.py:284: AssertionError
+____________________________ test_md_parity_raid[5] ____________________________
+
+item = <Function test_md_parity_raid[5]>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - hipFile ran strict-mode I/O on the fastpath (data verified) on a volume that ais-check reports not hipFile-capable; Section 13.3 expects strict mode to fail here
+E           - default mode sends writes to the fastpath at 0.05 GB/s, 8x slower than hipFile's POSIX path on the same volume (0.38 GB/s)
+
+../common/hftest/plugin.py:284: AssertionError
+____________________________ test_md_parity_raid[6] ____________________________
+
+item = <Function test_md_parity_raid[6]>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - hipFile ran strict-mode I/O on the fastpath (data verified) on a volume that ais-check reports not hipFile-capable; Section 13.3 expects strict mode to fail here
+E           - default mode sends writes to the fastpath at 0.05 GB/s, 7x slower than hipFile's POSIX path on the same volume (0.36 GB/s)
+
+../common/hftest/plugin.py:284: AssertionError
+________________________ test_interposing_layer[crypt] _________________________
+
+item = <Function test_interposing_layer[crypt]>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - hipFile ran strict-mode I/O on the fastpath (data verified) on a volume that ais-check reports not hipFile-capable; Section 13.3 expects strict mode to fail here
+E           - default mode sends reads to the fastpath at 0.01 GB/s, 316x slower than hipFile's POSIX path on the same volume (1.93 GB/s)
+E           - default-mode aiscp of large.bin took 11.3 s through the fastpath, 35x the 0.3 s of the forced-POSIX copy
+
+../common/hftest/plugin.py:284: AssertionError
+____________________________ test_nvme_over_fabrics ____________________________
+
+item = <Function test_nvme_over_fabrics>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - ais-check reports the volume hipFile-capable, but strict-mode I/O did not run on the fastpath (error hipFileWrite: errno (-1, errno 19))
+
+../common/hftest/plugin.py:284: AssertionError
+=============================== warnings summary ===============================
+tests/test_storage_topology.py::test_nvme_over_fabrics
+  <repo>/test_contents/hipFile_System_Tests/common/hftest/plugin.py:274: UserWarning: New kernel log errors during test:
+  [68563.808170] amdgpu: Failed to write AIS file: -19
+  [68563.815991] amdgpu: Failed to read AIS file: -19
+  [68564.077238] amdgpu: Failed to write AIS file: -19
+  [68564.120358] amdgpu: Failed to write AIS file: -19
+  [68564.157984] amdgpu: Failed to write AIS file: -19
+  [68564.188171] amdgpu: Failed to write AIS file: -19
+  [68564.207901] amdgpu: Failed to write AIS file: -19
+  [68564.221580] amdgpu: Failed to write AIS file: -19
+  [68564.236163] amdgpu: Failed to write AIS file: -19
+  [68564.250145] amdgpu: Failed to write AIS file: -19
+  [68564.265834] amdgpu: Failed to read AIS file: -19
+  [68564.290855] amdgpu: Failed to read AIS file: -19
+  [68564.299258] amdgpu: Failed to read AIS file: -19
+  [68564.307027] amdgpu: Failed to read AIS file: -19
+  [68564.314781] amdgpu: Failed to read AIS file: -19
+  [68564.322258] amdgpu: Failed to read AIS file: -19
+  [68564.329785] amdgpu: Failed to read AIS file: -19
+  [68564.337185] amdgpu: Failed to read AIS file: -19
+  [68565.019223] amdgpu: Failed to read AIS file: -19
+  [68565.092016] amdgpu: Failed to write AIS file: -19
+  [68565.173948] amdgpu: Failed to read AIS file: -19
+  [68565.352813] amdgpu: Failed to read AIS file: -19
+  [68565.420451] amdgpu: Failed to write AIS file: -19
+  [68565.679887] amdgpu: Failed to read AIS file: -19
+  [68565.745532] amdgpu: Failed to write AIS file: -19
+  [68565.794707] amdgpu: Failed to read AIS file: -19
+  [68565.991854] amdgpu: Failed to read AIS file: -19
+  [68566.055818] amdgpu: Failed to write AIS file: -19
+  [68566.277357] amdgpu: Failed to read AIS file: -19
+  [68566.318431] amdgpu: Failed to write AIS file: -19
+    warnings.warn(text)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+- generated xml file: <repo>/test_contents/hipFile_System_Tests/storage_topology/results/20261130-053938/junit.xml -
+=========================== short test summary info ============================
+SKIPPED [1] tests/test_storage_topology.py:1190: kernel 6.8.0-138-generic has no md linear personality (CONFIG_MD_LINEAR is not set; Linux 6.8 removed it)
+FAILED tests/test_storage_topology.py::test_lvm_parity_raid - AssertionError:...
+FAILED tests/test_storage_topology.py::test_md_parity_raid[5] - AssertionErro...
+FAILED tests/test_storage_topology.py::test_md_parity_raid[6] - AssertionErro...
+FAILED tests/test_storage_topology.py::test_interposing_layer[crypt] - Assert...
+FAILED tests/test_storage_topology.py::test_nvme_over_fabrics - AssertionErro...
+======== 5 failed, 12 passed, 1 skipped, 1 warning in 511.59s (0:08:31) ========

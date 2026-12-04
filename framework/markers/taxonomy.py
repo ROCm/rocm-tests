@@ -138,6 +138,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # hipFile (GPU direct storage) system suites, built on the shared harness in
+    # tests/e2e/hipFile/common. Weekly cadence: the storage scenarios wipe the NVMe
+    # drives an operator lists and are marked gpu_state.mutating per test function.
+    "tests/e2e/hipFile": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # Media pipelines (rocDecode and later video paths). The rocDecode test
     # overrides hw.gpu with hw.multi_gpu + gpu_count("all") so every partition
     # on the node is visible.
