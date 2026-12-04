@@ -109,8 +109,8 @@ def test_tools_rocgdb(target_executor, rock_dir: str, rocgdb_suite) -> None:
     """The installed rocgdb must pass the upstream gdb.rocm suite.
 
     Configuration: configure the packaged testsuite in a scratch build directory and run ``gdb.rocm/*.exp``
-    serially with the rocgdb from ``rock_dir``; ``ROCM_PATH`` is that install. ``rocgdb_suite`` fails setup when
-    rocgdb, the testsuite, or dejagnu, expect and tcl are missing.
+    serially with the rocgdb from ``rock_dir``; ``ROCM_PATH`` is that install. ``rocgdb_suite`` skips GPUs the
+    suite is not qualified on, and fails setup when rocgdb, the testsuite, or dejagnu, expect and tcl are missing.
     Verification: unexpected failures, unresolved testcases and ERROR lines in gdb.sum are 0, expected passes are at
     least ``_MIN_EXPECTED_PASSES`` and unsupported tests are at most ``_MAX_UNSUPPORTED``, so a run that stopped
     early fails instead of passing on a handful of tests.
