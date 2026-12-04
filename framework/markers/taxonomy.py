@@ -262,6 +262,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # PyTorch AOTriton attention suite (ML frameworks): checks out ROCm/pytorch at the provisioned
+    # torch wheel's commit and runs test/test_transformers.py as one pytest process. hw.multi_gpu
+    # with gpu_count("all") on the test keeps every GPU on the node visible to that process.
+    "tests/e2e/ml_frameworks/aotriton": [
+        "hw.multi_gpu",
+        "layer.math_lib",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     "tests/e2e/miopen": [
         "hw.gpu",
         "layer.math_lib",
