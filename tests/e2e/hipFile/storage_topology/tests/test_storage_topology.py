@@ -112,7 +112,7 @@ def _sha(path):
 
 
 def _md5(path):
-    h = hashlib.md5()
+    h = hashlib.md5(usedforsecurity=False)
     with open(path, "rb") as f:
         for blk in iter(lambda: f.read(8 * MiB), b""):
             h.update(blk)
@@ -906,7 +906,7 @@ def kmods():
 @pytest.fixture
 def stack(request):
     # MD keeps "homehost:name" in 32 bytes, so device names stay short: a hash of the test id.
-    s = storage.Stack(tag="s" + hashlib.sha1(request.node.nodeid.encode()).hexdigest()[:6])
+    s = storage.Stack(tag="s" + hashlib.sha1(request.node.nodeid.encode(), usedforsecurity=False).hexdigest()[:6])
     rec_name = request.node.name
     yield s
     errors = s.teardown()

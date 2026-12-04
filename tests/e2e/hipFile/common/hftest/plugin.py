@@ -225,7 +225,7 @@ def scratch(cfg, request):
         warnings.warn(
             f"scratch directory {path} disappeared during the test; failures that mention "
             "missing files there come from the environment, not hipFile",
-            stacklevel=2,
+            stacklevel=1,
         )
     _rmtree(path)
 
@@ -267,7 +267,7 @@ def health_watch(request):
         entry["findings"].append("Kernel log: " + "; ".join(new[:5]))
     if mode == "fail":
         pytest.fail(text)
-    warnings.warn(text, stacklevel=2)
+    warnings.warn(text, stacklevel=1)
 
 
 @pytest.hookimpl(wrapper=True)

@@ -729,7 +729,7 @@ def path_summary():
 class Registered:
     """Context manager: open a file and register it with hipFile."""
 
-    def __init__(self, path, flags=os.O_RDONLY | os.O_DIRECT, mode=0o644):
+    def __init__(self, path, flags=os.O_RDONLY | os.O_DIRECT, mode=0o600):
         self.path, self.flags, self.mode = path, flags, mode
 
     def __enter__(self):

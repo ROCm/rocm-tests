@@ -44,7 +44,7 @@ def _io(op, kind):  # noqa: C901
         truncate=op.get("truncate", False),
     )
     res = {"bytes": 0, "error": None}
-    fd = os.open(op["path"], flags, 0o644)
+    fd = os.open(op["path"], flags, 0o600)
     fh = None
     try:
         e, fh = hf.handle_register_raw(fd)

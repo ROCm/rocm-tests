@@ -33,7 +33,7 @@ def _cache():
 def library():
     """Path to the built shim (built once per source hash)."""
     with open(_SRC, "rb") as f:
-        digest = hashlib.sha1(f.read()).hexdigest()[:12]
+        digest = hashlib.sha1(f.read(), usedforsecurity=False).hexdigest()[:12]
     out = os.path.join(_cache(), f"libhf_fault-{digest}.so")
     if os.path.exists(out):
         return out

@@ -57,7 +57,7 @@ def _rocm_version():
 
 def _source_identity():
     """Digest of the example sources and the hipFile install they build against."""
-    h = hashlib.sha1()
+    h = hashlib.sha1(usedforsecurity=False)
     h.update(os.path.realpath(SRC).encode())
     h.update(os.path.realpath(os.path.join(hip.ROCM_PATH, "lib", "libhipfile.so")).encode())
     for dirpath, dirnames, filenames in os.walk(SRC):
@@ -66,7 +66,7 @@ def _source_identity():
             path = os.path.join(dirpath, fn)
             h.update(os.path.relpath(path, SRC).encode())
             with open(path, "rb") as f:
-                h.update(hashlib.sha1(f.read()).digest())
+                h.update(hashlib.sha1(f.read(), usedforsecurity=False).digest())
     return h.hexdigest()[:12]
 
 
@@ -85,7 +85,7 @@ def build(groups=None, defines=None, tag=None):
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k) or not re.fullmatch(r"[A-Za-z0-9_.]+", v):
             raise BuildError(f"define {k}={v!r}: use a plain identifier and literal")
     key = json.dumps(defines, sort_keys=True)
-    tag = tag or ("default" if not defines else hashlib.sha1(key.encode()).hexdigest()[:10])
+    tag = tag or ("default" if not defines else hashlib.sha1(key.encode(), usedforsecurity=False).hexdigest()[:10])
     root = cache_dir(os.path.join("examples", f"{_rocm_version()}-{_source_identity()}", tag))
     src = os.path.join(root, "src")
     out = {}

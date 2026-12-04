@@ -31,7 +31,7 @@ def pattern_bytes(seed, offset, n):
 
 def write_pattern_file(path, size, seed, file_offset=0, sync=True, drop_cache=True):
     """Create (or overwrite a region of) a file with pattern data using normal buffered I/O."""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o644)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
     try:
         done = 0
         while done < size:

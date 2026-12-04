@@ -40,7 +40,7 @@ def binary():
     lib = os.path.realpath(HIPFILE_LIB)
     inc, hip_lib = os.path.join(ROCM_PATH, "include"), os.path.join(ROCM_PATH, "lib")
     with open(_SRC, "rb") as f:
-        digest = hashlib.sha1(f.read() + f"{lib}:{inc}".encode()).hexdigest()[:12]
+        digest = hashlib.sha1(f.read() + f"{lib}:{inc}".encode(), usedforsecurity=False).hexdigest()[:12]
     out = os.path.join(_cache(), f"hf_bench-{digest}")
     if os.path.exists(out):
         return out

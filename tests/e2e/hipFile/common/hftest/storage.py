@@ -115,6 +115,7 @@ def _try_lock(identity):
     """Exclusive non-blocking lock on one namespace; returns an fd, or None if held elsewhere."""
     path = _lock_file(identity)
     try:
+        # World-readable: another user's session opens this lock read-only to flock it.
         fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
     except PermissionError:
         fd = os.open(path, os.O_RDONLY)  # created by another user; flock works read-only
@@ -253,7 +254,7 @@ def _save_claims(claims):
 @contextlib.contextmanager
 def _claims_txn():
     """Serialised read-modify-write of the claims file; yields the dict to modify."""
-    fd = os.open(CLAIMS_PATH + ".lock", os.O_RDWR | os.O_CREAT, 0o644)
+    fd = os.open(CLAIMS_PATH + ".lock", os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         claims = load_claims()

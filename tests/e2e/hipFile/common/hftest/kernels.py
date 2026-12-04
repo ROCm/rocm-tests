@@ -34,7 +34,7 @@ def offload_archs():
 def _build():
     archs = offload_archs()
     with open(_SRC, "rb") as f:
-        digest = hashlib.sha1(f.read() + ",".join(archs).encode()).hexdigest()[:12]
+        digest = hashlib.sha1(f.read() + ",".join(archs).encode(), usedforsecurity=False).hexdigest()[:12]
     out_dir = cache_dir("kernels")
     so = os.path.join(out_dir, f"libhftest_kernels-{digest}.so")
     if os.path.exists(so):
