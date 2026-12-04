@@ -88,7 +88,19 @@ self-contained CMake projects targeting SPIR-V
 
 ---
 
-### 3. ROCm toolchain and runtime
+### 3. llvm-test-suite (vendored `src/array.hip`)
+
+`src/array.hip`, built by `test_hipcc_std_array.py`, is vendored unchanged from
+[llvm/llvm-test-suite](https://github.com/llvm/llvm-test-suite/blob/main/External/HIP/array.hip)
+so the test does not clone llvm-test-suite at runtime. It keeps its upstream SPDX header.
+
+- **Copyright:** the LLVM Project contributors
+- **License:** Apache License v2.0 with LLVM Exceptions (`Apache-2.0 WITH LLVM-exception`)
+- **Upstream license:** https://llvm.org/LICENSE.txt
+
+---
+
+### 4. ROCm toolchain and runtime
 
 Binaries in this directory are compiled by `hipcc` from the ROCm installation on
 the target host and link against that install's HIP runtime. The ROCm stack is not
@@ -114,8 +126,8 @@ terms with the distributed material — the per-file headers for `HIP-Examples`
 `conftest.py`, the `test_*.py` files, and the sources under
 `tests/e2e/compiler/src/` in this repository are original AMD-authored code,
 copyright Advanced Micro Devices, Inc., licensed under the MIT License (the same
-license as the parent repository). They do not derive from `HIP-Examples` or
-`rocm-examples` source code.
+license as the parent repository), except `src/array.hip` (section 3). They do not
+derive from `HIP-Examples` or `rocm-examples` source code.
 
 ---
 

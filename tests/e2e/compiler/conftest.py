@@ -172,6 +172,20 @@ def llvm_mem_intrinsic_stress_binary(compile_binary) -> str:
     return _build(compile_binary, "llvm_mem_intrinsic_stress")
 
 
+@pytest.fixture
+def hipcc_std_array_binary(request, compile_binary) -> str:
+    """Compile one std::array sample at the C++ standard selected by test_hipcc_std_array.py."""
+    source = request.node.callspec.params["source"]
+    std = request.node.callspec.params["std"]
+    return compile_binary(
+        src=f"tests/e2e/compiler/src/{source}.hip",
+        output_name=f"hipcc_std_array_{source}_{std.replace('+', 'x')}",
+        std=std,
+        opt="-O2",
+        subdir=_SUBDIR,
+    )
+
+
 @pytest.fixture(scope="session")
 def hip_examples_repo(external_build, compiler_build_dir: str):
     """Clone HIP-Examples once per session and return the checkout path."""
