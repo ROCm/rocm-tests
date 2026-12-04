@@ -18,25 +18,25 @@ Legacy PASS criteria (parse_pass_fail_re):
 
 import pytest
 
-from tests.e2e.rocm_libs._workload import solver_workload
+from tests.e2e.rocm_libs._workload import hip_mempool_env_vars, solver_workload
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.medium
 def test_sparse_csrrf_analysis_reuse(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     sparse_csrrf_analysis_reuse_binary: str,
     hip_mempool_env: str,
     rocblas_library_guard,
     workload_scale: str,
 ):
     """Validate rocSOLVER sparse CSRRF analysis-reuse across refactorization iterations."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     # Size knob via workload_scale (-m matrix-size, -n nnz, -i iterations); the pass
     # criterion below is identical regardless of size.
     wl = solver_workload("sparse_csrrf_analysis_reuse", workload_scale)
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} {hip_mempool_env} {sparse_csrrf_analysis_reuse_binary} {wl.args}",
+        binary_cmd(sparse_csrrf_analysis_reuse_binary, wl.args, env=hip_mempool_env_vars(hip_mempool_env)),
         timeout=wl.timeout,
     )
     assert result.ok, (
