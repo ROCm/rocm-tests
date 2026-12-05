@@ -92,7 +92,14 @@ on:
           Total test-execution wall-clock budget in minutes (--session-timeout=<N*60>).
           0 means no session cap (nightly/weekly). For PR runs set to ~15: tests run
           to natural completion until the budget is exhausted, then pytest stops and
-          reports partial results. Fast tests consume less budget; slow ones consume more.
+          reports partial results.
+        required: false
+        type: number
+        default: 0
+      pytest_job_timeout_mins:
+        description: >-
+          Hard job-level timeout in minutes. Should be pytest_session_timeout_mins + ~20
+          (setup/teardown overhead). Defaults to 200 when not provided.
         required: false
         type: number
         default: 0
@@ -100,8 +107,7 @@ on:
         description: >-
           Per-test safety-net timeout in minutes (--timeout=<N*60>).
           0 means no per-test limit. For PR runs set to ~10: only catches completely
-          hung/deadlocked tests. Legitimately long tests (up to 8+ min) run normally
-          within the session budget. Never set below the longest expected test runtime.
+          hung/deadlocked tests. Never set below the longest expected test runtime.
         required: false
         type: number
         default: 0
@@ -168,6 +174,10 @@ on:
         required: false
         type: number
         default: 0
+      pytest_job_timeout_mins:
+        required: false
+        type: number
+        default: 0
       pytest_timeout_mins:
         required: false
         type: number
@@ -180,7 +190,8 @@ jobs:
     if: ${{ inputs.target_available != 'false' }}
     # Job cap = session budget + 20 min overhead (setup, artifact upload, teardown).
     # Falls back to 200 min when no session timeout is set (bare --no-gpu or legacy callers).
-    timeout-minutes: ${{ inputs.pytest_session_timeout_mins > 0 && inputs.pytest_session_timeout_mins + 20 || 200 }}
+    # callers to (pytest_session_timeout_mins + 20). Defaults to 200 when not provided.
+    timeout-minutes: ${{ inputs.pytest_job_timeout_mins || 200 }}
     container:
       image: ghcr.io/rocm/no_rocm_image_ubuntu24_04@sha256:4150afe4759d14822f0e3f8930e1124f26e11f68b5c7b91ec9a02b20b1ebbb98
       options: >-
@@ -213,9 +224,7 @@ jobs:
           # Secondary safety net: check_runners in e2e-nightly.yml already vetted
           # runner availability before this job was dispatched. This step catches the
           # rare edge case where a runner went offline between the pre-check and job
-          # pickup. Uses github.run_started_at (workflow trigger time) as the
-          # reference — the window here is intentionally generous (15 min) so that
-          # legitimate slow-start runners are not falsely skipped.
+          # pickup.
           WORKFLOW_QUEUED_AT: ${{ github.run_started_at }}
           RUNNER_NAME: ${{ inputs.runs_on }}
           MAX_QUEUE_WAIT_SECS: '900'   # 15 min safety-net window
@@ -373,6 +382,7 @@ jobs:
           # until the budget runs out; pytest then stops and reports partial results.
           # Converted to seconds in the run step (GHA expressions don't support multiplication).
           PYTEST_SESSION_TIMEOUT_MINS: ${{ inputs.pytest_session_timeout_mins || 0 }}
+          PYTEST_JOB_TIMEOUT_MINS: ${{ inputs.pytest_job_timeout_mins || 200 }}
           # Per-test safety-net in minutes: only kills completely hung/deadlocked tests.
           # 0 = no per-test limit (nightly/weekly). Never set below the longest
           # expected test runtime — legitimately long tests must not be killed here.
@@ -409,7 +419,7 @@ jobs:
             TIMEOUT_ARGS+=(--timeout="${PER_TEST_SECS}" --timeout-method=thread)
           fi
           if [ "${#TIMEOUT_ARGS[@]}" -gt 0 ]; then
-            echo "::notice::Timeout active — session budget ${SESSION_SECS}s, per-test safety net ${PER_TEST_SECS}s, job cap ${{ inputs.pytest_session_timeout_mins > 0 && inputs.pytest_session_timeout_mins + 20 || 200 }}min"
+            echo "::notice::Timeout active — session budget ${SESSION_SECS}s, per-test safety net ${PER_TEST_SECS}s, job cap ${PYTEST_JOB_TIMEOUT_MINS}min"
           fi
 
           # Use caller-supplied paths when provided (PR selective runs),
