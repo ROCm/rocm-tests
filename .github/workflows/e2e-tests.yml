@@ -178,8 +178,9 @@ jobs:
     name: "e2e tests"
     runs-on: ${{ inputs.runs_on }}
     if: ${{ inputs.target_available != 'false' }}
-    # The job hard-kills the runner at 20 min regardless, freeing the GPU slot for PR runs.
-    timeout-minutes: ${{ inputs.pytest_session_timeout_mins > 0 && 20 || 230 }}
+    # Job cap = session budget + 20 min overhead (setup, artifact upload, teardown).
+    # Falls back to 200 min when no session timeout is set (bare --no-gpu or legacy callers).
+    timeout-minutes: ${{ inputs.pytest_session_timeout_mins > 0 && inputs.pytest_session_timeout_mins + 20 || 200 }}
     container:
       image: ghcr.io/rocm/no_rocm_image_ubuntu24_04@sha256:4150afe4759d14822f0e3f8930e1124f26e11f68b5c7b91ec9a02b20b1ebbb98
       options: >-
@@ -408,7 +409,7 @@ jobs:
             TIMEOUT_ARGS+=(--timeout="${PER_TEST_SECS}" --timeout-method=thread)
           fi
           if [ "${#TIMEOUT_ARGS[@]}" -gt 0 ]; then
-            echo "::notice::PR run mode — session budget ${SESSION_SECS}s, per-test safety net ${PER_TEST_SECS}s, job cap ${{ inputs.pytest_session_timeout_mins > 0 && 20 || 230 }}min"
+            echo "::notice::Timeout active — session budget ${SESSION_SECS}s, per-test safety net ${PER_TEST_SECS}s, job cap ${{ inputs.pytest_session_timeout_mins > 0 && inputs.pytest_session_timeout_mins + 20 || 200 }}min"
           fi
 
           # Use caller-supplied paths when provided (PR selective runs),
