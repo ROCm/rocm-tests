@@ -498,6 +498,10 @@ pytest tests/ -m "hw.gpu" -n 4 --schedule-policy resource-least
 
 `--vram-headroom-gb 2.0` (default) reserves a buffer per GPU for OS/driver overhead. Tests marked `@pytest.mark.gpu_vram(N)` are only scheduled on GPUs where `total_vram_gb - headroom_gb >= N`.
 
+On Windows, if `amd-smi` is unavailable or reports incomplete VRAM, total VRAM and GPU
+architecture are read from `hipinfo.exe` (`totalGlobalMem` and `gcnArchName`), resolved
+from the `--rock-dir` `bin` directory first, then `PATH`.
+
 #### Recommended Worker Count
 
 At session start, `DynamicScheduler` prints the recommended `-n` value = total GPU slots across all nodes:

@@ -16,9 +16,8 @@ Linux Detection Strategy (layered enrichment):
 
 Windows Detection Strategy:
   1. amd-smi static --json — primary method (requires ROCm/amd-smi installed).
-  2. PowerShell PnP enumeration — fallback when amd-smi unavailable.
-                                  Get-PnpDevice -Class Display with VEN_1002 filter.
-                                  Returns device count without arch/vram details.
+  2. hipinfo — fallback for HIP-visible GPUs when amd-smi lacks VRAM.
+  3. PowerShell PnP enumeration — final fallback; returns device count only.
 
 Diagnostics: amd-smi list runs once when GPUs are detected and its output is
 captured to output/artifacts/gpu-info-<node>.log for human inspection only.
@@ -28,11 +27,14 @@ Use MockGpuDetector for --mock-gpu.
 from __future__ import annotations
 
 import abc
+import base64
 from dataclasses import dataclass
 import json
 import logging
+import ntpath
 import os
 import pathlib
+import re
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -733,18 +735,56 @@ class GpuDetector(AbstractGpuDetector):
         return gpus
 
 
+_WINDOWS_HIPINFO_QUERY = r"""
+$ProgressPreference = 'SilentlyContinue'
+# Prefer the configured ROCm bin so hipinfo and its HIP runtime come from the same install.
+if ($hipBin) { $env:PATH = "$hipBin;$env:PATH" }
+$command = Get-Command 'hipinfo.exe' -ErrorAction SilentlyContinue
+if (-not $command) {
+    [Console]::Error.WriteLine('hipinfo.exe not found in configured ROCm bin directory or PATH')
+    exit 1
+}
+& $command.Source
+exit $LASTEXITCODE
+"""
+
+
+def _parse_hipinfo(output: str) -> list[GpuInfo]:
+    """Parse per-device total VRAM and architecture from ``hipinfo`` output.
+
+    ``hipinfo`` prints ``totalGlobalMem`` in GB and ``gcnArchName`` with
+    optional feature suffixes (e.g. ``gfx90a:xnack-``).
+
+    Raises:
+        RuntimeError: If a device block lacks a valid total memory value.
+    """
+    blocks = re.split(r"^\s*device#\s+", output, flags=re.MULTILINE)[1:]
+    gpus: list[GpuInfo] = []
+    for index, block in enumerate(blocks):
+        memory = re.search(r"^\s*totalGlobalMem:\s*(\d+(?:\.\d+)?)\s*GB\b", block, re.MULTILINE)
+        vram_mb = round(float(memory.group(1)) * 1024) if memory else 0
+        if vram_mb <= 0:
+            raise RuntimeError(f"hipinfo returned invalid totalGlobalMem for GPU {index}")
+        arch_match = re.search(r"^\s*gcnArchName:\s*(gfx[0-9a-f]+)\b", block, re.MULTILINE)
+        if not arch_match:
+            logger.warning("hipinfo returned no valid architecture for GPU %d", index)
+        gpus.append(GpuInfo(index=index, arch=arch_match.group(1) if arch_match else "unknown", vram_mb=vram_mb))
+    return gpus
+
+
 class WindowsGpuDetector(AbstractGpuDetector):
-    """Detect AMD GPUs on Windows via amd-smi or PnP enumeration.
+    """Detect AMD GPUs on Windows via amd-smi, hipinfo, or PnP.
 
     Windows lacks lspci and KFD sysfs, so detection uses:
     1. Primary: ``amd-smi static --json`` (requires ROCm installation)
-    2. Fallback: PowerShell PnP enumeration via ``Get-PnpDevice`` (no arch/vram details)
+    2. Fallback: ``hipinfo`` for total VRAM and architecture
+    3. Final fallback: PowerShell PnP enumeration (device count only)
 
     The detection result is cached after the first ``detect()`` call.
 
     Args:
-        rock_dir:     Path to TheRock/ROCm install; used for fallback amd-smi
-                      location (``<rock_dir>/bin/amd-smi``) if system amd-smi fails.
+        rock_dir:     Path to TheRock/ROCm install; used to locate amd-smi and
+                      ``hipinfo`` under ``<rock_dir>/bin``.
         ssh_executor: When set, detection runs on the remote host via SSH.
                       When ``None`` (default), detection runs locally.
         artifact_dir: Directory for diagnostic logs (gpu-info-<node>.log).
@@ -770,8 +810,11 @@ class WindowsGpuDetector(AbstractGpuDetector):
 
         Detection strategy:
         1. Try ``amd-smi static --json`` (primary, most complete)
-        2. Fall back to ``Get-PnpDevice`` PowerShell (PnP enumeration)
-        3. Return empty list if both methods fail
+        2. Try ``hipinfo`` for HIP-visible GPU count, total VRAM, and architecture
+        3. Fall back to ``Get-PnpDevice`` PowerShell (device count only)
+        4. Return empty list if all methods fail
+
+        ``hipinfo`` is resolved from ``rock_dir\\bin`` first, then PATH.
 
         Returns:
             List of GpuInfo. Empty list if no GPUs found.
@@ -785,19 +828,40 @@ class WindowsGpuDetector(AbstractGpuDetector):
         gpus: list[GpuInfo] = []
 
         # PRIMARY: amd-smi static --json (most detailed: arch + VRAM)
+        amd_smi_gpus: list[GpuInfo] = []
         try:
             logger.info("GPU detection [%s]: trying amd-smi static --json", target)
-            gpus = self._detect_via_amd_smi_json()
-            if gpus:
-                logger.info("GPU detection [%s]: amd-smi detected %d GPU(s)", target, len(gpus))
-                self._cached = gpus
+            amd_smi_gpus = self._detect_via_amd_smi_json()
+            if amd_smi_gpus:
                 self._run_amd_smi_diagnostic(node_label=node_label)
-                return list(gpus)
-            logger.warning("GPU detection [%s]: amd-smi returned 0 GPU(s)", target)
+                if all(gpu.vram_mb > 0 for gpu in amd_smi_gpus):
+                    logger.info("GPU detection [%s]: amd-smi detected %d GPU(s)", target, len(amd_smi_gpus))
+                    self._cached = amd_smi_gpus
+                    return list(amd_smi_gpus)
+                logger.warning("GPU detection [%s]: amd-smi returned incomplete VRAM data", target)
+            else:
+                logger.warning("GPU detection [%s]: amd-smi returned 0 GPU(s)", target)
         except Exception as exc:  # pylint: disable=broad-exception-caught
             logger.warning("GPU detection [%s]: amd-smi failed: %s", target, exc)
 
-        # FALLBACK: PowerShell PnP enumeration (device count, no arch/vram)
+        # HIP and amd-smi ordinals need not correspond, even when counts match.
+        try:
+            logger.info("GPU detection [%s]: trying hipinfo for VRAM and architecture", target)
+            hip_gpus = self._detect_via_hipinfo()
+            if hip_gpus:
+                logger.info("GPU detection [%s]: hipinfo detected %d GPU(s)", target, len(hip_gpus))
+                self._cached = hip_gpus
+                return list(hip_gpus)
+            logger.warning("GPU detection [%s]: hipinfo returned 0 GPU(s)", target)
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            logger.warning("GPU detection [%s]: hipinfo failed: %s", target, exc)
+
+        if amd_smi_gpus:
+            logger.warning("GPU detection [%s]: returning amd-smi devices with incomplete VRAM data", target)
+            self._cached = amd_smi_gpus
+            return list(amd_smi_gpus)
+
+        # FINAL FALLBACK: PowerShell PnP enumeration (device count, no arch/vram)
         try:
             logger.info("GPU detection [%s]: trying PowerShell PnP enumeration", target)
             gpus = self._detect_via_pnp()
@@ -805,8 +869,8 @@ class WindowsGpuDetector(AbstractGpuDetector):
                 logger.warning(
                     "GPU detection [%s]: PnP fallback active (%d GPU(s) found) — "
                     "arch and VRAM unknown (vram_mb=0). @pytest.mark.gpu_vram "
-                    "filtering will not work correctly. Install amd-smi for full "
-                    "GPU detail.",
+                    "filtering will not work correctly. Install amd-smi or make "
+                    "hipinfo available for VRAM detection.",
                     target,
                     len(gpus),
                 )
@@ -886,6 +950,16 @@ class WindowsGpuDetector(AbstractGpuDetector):
                 continue
 
         raise RuntimeError("No amd-smi candidate succeeded")
+
+    def _detect_via_hipinfo(self) -> list[GpuInfo]:
+        """Query HIP device ordinals, total VRAM, and architecture with ``hipinfo``."""
+        script = _WINDOWS_HIPINFO_QUERY
+        if self._rock_dir:
+            bin_dir = ntpath.join(self._rock_dir, "bin").replace("'", "''")
+            script = f"$hipBin = '{bin_dir}'\n" + script
+        encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
+        raw = self._run_command(f"powershell.exe -NoProfile -NonInteractive -EncodedCommand {encoded}")
+        return _parse_hipinfo(raw)
 
     def _detect_via_pnp(self) -> list[GpuInfo]:
         """Detect GPUs via Windows PowerShell PnP enumeration.
