@@ -11,8 +11,6 @@ Checks: no "FAIL" in stdout, no fatal library errors in stderr.
 
 from __future__ import annotations
 
-import os
-
 import pytest
 
 # Fatal error patterns the hipBLASLt / rocBLAS-lt runtime writes to stderr when
@@ -30,23 +28,11 @@ _FATAL_STDERR_PATTERNS = [
 @pytest.mark.runtime.fast
 def test_hipblaslt_heuristic_workspace_constraint(
     target_executor,
-    ld_path: dict,
-    tensile_lib_path: str,
+    hipblaslt_cmd,
     hipblaslt_heuristic_workspace_binary: str,
 ):
     """Validate hipBLASLt heuristic workspace constraint is respected."""
-    if os.name == "nt":
-        # cmd.exe: no ``env`` command and no LD_LIBRARY_PATH. The runtime DLLs are
-        # copied next to the binary by the build, and the SDK ``bin`` is on PATH.
-        command = f'set "HIPBLASLT_TENSILE_LIBPATH={tensile_lib_path}" && "{hipblaslt_heuristic_workspace_binary}"'
-    else:
-        ld = ld_path["LD_LIBRARY_PATH"]
-        command = (
-            f"env LD_LIBRARY_PATH={ld}"
-            f" HIPBLASLT_TENSILE_LIBPATH={tensile_lib_path}"
-            f" {hipblaslt_heuristic_workspace_binary}"
-        )
-    result = target_executor.run(command)
+    result = target_executor.run(hipblaslt_cmd(hipblaslt_heuristic_workspace_binary))
     assert result.ok, (
         f"hipblaslt_heuristic_workspace failed (exit={result.exit_code}):\n"
         f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"

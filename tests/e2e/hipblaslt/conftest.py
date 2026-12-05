@@ -49,10 +49,12 @@ _SUBDIR = "hipblaslt"
 _CMAKE_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_heuristic_workspace"
 _CMAKE_BINARY_NAME = "hipblaslt-heuristic-test"
 # The Windows build produces an .exe; the CMake target name is the same.
-_CMAKE_BINARY_FILE = _CMAKE_BINARY_NAME + (".exe" if os.name == "nt" else "")
+_EXE = ".exe" if os.name == "nt" else ""
+_CMAKE_BINARY_FILE = _CMAKE_BINARY_NAME + _EXE
+_WIN_CPP_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_windows_cpp"
 _ZERO_MAT_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_zero_mat"
 _ZERO_MAT_BINARY = "hipblaslt_zero_mat"
-_HIPBLASLT_TEST_BINARY = "hipblaslt-test"
+_HIPBLASLT_TEST_BINARY = "hipblaslt-test" + _EXE
 _TENSILE_SELECTION_ENV = "TENSILE_SOLUTION_SELECTION_METHOD"
 
 
@@ -218,19 +220,81 @@ def _check_hipblaslt_headers(rock_dir: str) -> None:
 
 
 @pytest.fixture(scope="session")
-def mini_residual_app_binary(compile_binary, rock_dir: str, cmake_executor) -> str:
-    """Compile mini_residual_app.cpp → binary path.  Used by test_mini_residual_app.py."""
+def _hipblaslt_windows_cpp_build_dir(gpu_arch: str | None, cmake_build_dir) -> str:
+    """Build the Windows-only hipcc targets for the C++ tests; return the build dir.
+
+    Linux compiles these sources directly with ``compile_binary``. That path is not
+    used on Windows, so they are built through the shared hipcc CMake helper instead.
+    """
+    if not shutil.which("cmake"):
+        pytest.skip("cmake not found in PATH — install cmake to run this test locally")
+    return cmake_build_dir(
+        src=_WIN_CPP_SRC_DIR,
+        subdir="hipblaslt_windows_cpp",
+        gpu_arch=gpu_arch,
+        compiler_mode="none",
+        label="hipblaslt_windows_cpp",
+        sync_dirs=[_WIN_CPP_SRC_DIR],
+    )
+
+
+def _windows_cpp_binary(build_dir: str, name: str) -> str:
+    """Return the path of *name* built by ``_hipblaslt_windows_cpp_build_dir``."""
+    binary = os.path.join(build_dir, name + ".exe")
+    assert os.path.isfile(binary), f"{name}: binary not found at {binary} after build"
+    return binary
+
+
+@pytest.fixture(scope="session")
+def mini_residual_app_binary(compile_binary, rock_dir: str, cmake_executor, request) -> str:
+    """Build mini_residual_app.cpp → binary path.  Used by test_mini_residual_app.py."""
+    if os.name == "nt":
+        return _windows_cpp_binary(request.getfixturevalue("_hipblaslt_windows_cpp_build_dir"), "mini_residual_app")
     if cmake_executor is None:
         _check_hipblaslt_headers(rock_dir)
     return _build(compile_binary, "mini_residual_app", rock_dir)
 
 
 @pytest.fixture(scope="session")
-def gemm_heuristic_workspace_budget_binary(compile_binary, rock_dir: str, cmake_executor) -> str:
-    """Compile gemm_heuristic_workspace_budget.cpp → binary path.  Used by test_gemm_heuristic_workspace.py."""
+def gemm_heuristic_workspace_budget_binary(compile_binary, rock_dir: str, cmake_executor, request) -> str:
+    """Build gemm_heuristic_workspace_budget.cpp → binary path.  Used by test_gemm_heuristic_workspace.py."""
+    if os.name == "nt":
+        return _windows_cpp_binary(
+            request.getfixturevalue("_hipblaslt_windows_cpp_build_dir"), "gemm_heuristic_workspace_budget"
+        )
     if cmake_executor is None:
         _check_hipblaslt_headers(rock_dir)
     return _build(compile_binary, "gemm_heuristic_workspace_budget", rock_dir)
+
+
+@pytest.fixture
+def hipblaslt_cmd(request, rock_dir: str, ld_path: dict):
+    """Return a factory that builds the shell command to run a hipBLASLt test binary.
+
+    ``hipblaslt_cmd(binary, args="", tensile=True)`` sets the library search path
+    for the platform and, when *tensile* is true, ``HIPBLASLT_TENSILE_LIBPATH``
+    (resolving and validating ``tensile_lib_path`` only then). Tests do not repeat it:
+
+    - Linux: ``env LD_LIBRARY_PATH=... [HIPBLASLT_TENSILE_LIBPATH=...] <binary> <args>``
+    - Windows (cmd.exe): ``set "PATH=<rock_dir>\\bin;%PATH%" && [set "HIPBLASLT_TENSILE_LIBPATH=..." &&]``
+      ``"<binary>" <args>``
+    """
+
+    def _make(binary: str, args: str = "", *, tensile: bool = True) -> str:
+        suffix = f" {args}" if args else ""
+        tensile_dir = request.getfixturevalue("tensile_lib_path") if tensile else None
+        if os.name == "nt":
+            parts = [f'set "PATH={rock_dir}\\bin;%PATH%"']
+            if tensile_dir:
+                parts.append(f'set "HIPBLASLT_TENSILE_LIBPATH={tensile_dir}"')
+            parts.append(f'"{binary}"{suffix}')
+            return " && ".join(parts)
+        env = f"env LD_LIBRARY_PATH={ld_path['LD_LIBRARY_PATH']}"
+        if tensile_dir:
+            env += f" HIPBLASLT_TENSILE_LIBPATH={tensile_dir}"
+        return f"{env} {binary}{suffix}"
+
+    return _make
 
 
 # ---------------------------------------------------------------------------
@@ -375,7 +439,7 @@ def _hip_zero_mat_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_e
         compiler_mode="optional_auto",
         label="hipblaslt_zero_mat",
         sync_dirs=[_ZERO_MAT_SRC_DIR],
-        artifact=_ZERO_MAT_BINARY,
+        artifact=_ZERO_MAT_BINARY + _EXE,
         target=_ZERO_MAT_BINARY,
     )
 
@@ -383,7 +447,7 @@ def _hip_zero_mat_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_e
 @pytest.fixture(scope="session")
 def hipblaslt_zero_mat_binary(_hip_zero_mat_cmake_build_dir: str, cmake_executor) -> str:
     """Return absolute path to the compiled hipblaslt_zero_mat binary."""
-    binary = os.path.join(_hip_zero_mat_cmake_build_dir, _ZERO_MAT_BINARY)
+    binary = os.path.join(_hip_zero_mat_cmake_build_dir, _ZERO_MAT_BINARY + _EXE)
     if cmake_executor is None:
         assert os.path.isfile(binary), f"hipblaslt_zero_mat: binary not found at {binary} after build"
     return binary
@@ -429,7 +493,11 @@ def require_tensile_solution_selection(rock_dir: str, cmake_executor) -> None:
     skipping on an inconclusive result.
     """
     needle = _TENSILE_SELECTION_ENV
-    library = pathlib.Path(rock_dir) / "lib" / "libhipblaslt.so"
+    library = (
+        pathlib.Path(rock_dir)
+        / ("bin" if os.name == "nt" else "lib")
+        / ("hipblaslt.dll" if os.name == "nt" else "libhipblaslt.so")
+    )
     reason = (
         f"installed hipBLASLt ({library}) does not reference {needle}; "
         "this build cannot exercise StreamK solution selection"
