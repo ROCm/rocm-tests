@@ -1,3 +1,6 @@
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
 cmake_minimum_required(VERSION 3.21)
 
 project(ifoe_crosstray_rccl_allgather_ifoe_subsystem VERSION 1.0.0 LANGUAGES CXX HIP)

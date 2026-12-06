@@ -174,6 +174,15 @@ These files are copyright Advanced Micro Devices, Inc. and are licensed under th
 MIT License (the same license as the parent repository). They do not derive from
 `nccl-tests` or `rccl-tests` source code.
 
+### IFoE RCCL AllGather (ifoe_crosstray_rccl_allgather_ifoe_subsystem)
+
+The test harness, Python test runner, and C++ benchmark sources under
+`src/ifoe_crosstray/` are original AMD-authored code that validates IFoE
+fabric performance and reliability. These sources are copyright Advanced Micro
+Devices, Inc. and are licensed under the MIT License. The test does not derive
+from upstream RCCL or NCCL source code; it exercises the RCCL library as a
+communication substrate to validate fabric subsystem properties.
+
 ---
 
 *This file is provided for compliance with the attribution clauses of the external
