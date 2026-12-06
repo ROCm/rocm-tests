@@ -392,4 +392,20 @@ def require_mpirun(mpi_runtime):
     return mpi_runtime
 
 
+@pytest.fixture(scope="session")
+def ifoe_crosstray_binary(cmake_build_dir, rock_dir: str, gpu_arch: str | None) -> str:
+    """Build IFoE RCCL AllGather binary via CMake; return absolute path."""
+    build = cmake_build_dir(
+        src="tests/e2e/rccl/src/ifoe_crosstray",
+        subdir="rccl/ifoe_crosstray",
+        rocm_path=rock_dir,
+        gpu_arch=gpu_arch,
+        gpu_arch_var="IFOE_GPU_ARCHITECTURES",
+        label="ifoe_crosstray_rccl_allgather",
+    )
+    binary_path = os.path.join(build, "ifoe_crosstray_rccl_allgather_ifoe_subsystem")
+    if not os.path.isfile(binary_path):
+        pytest.fail(f"IFoE RCCL AllGather binary not built: {binary_path}")
+    return binary_path
+
 # requested_gpu_count is provided by the shared suite-level conftest (tests/conftest.py).
