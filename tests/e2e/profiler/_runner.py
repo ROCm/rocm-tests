@@ -8,7 +8,6 @@ from __future__ import annotations
 import ast
 from collections.abc import Callable, Iterable, Mapping
 import functools
-import importlib
 import pathlib
 import types
 
@@ -18,27 +17,23 @@ from tests.common.profiler import gpu_idle
 from tests.common.profiler.node import Stall
 from tests.common.profiler.node_helper.stacks import fork_handler
 from tests.common.profiler.verdict import FAIL, INCONCLUSIVE, INFRA_ERROR, PASS, Finding, Verdict, conclude
-from tests.e2e.profiler._constants import (
-    CONDITIONAL_KNOWN,
-    FORK_HANDLER_KEY,
-    INTERMITTENT_KNOWN,
-    KNOWN_DEFECTS,
-    LEFTOVER_WAIT_S,
-    ProfilerCase,
-)
+from tests.e2e.profiler._constants import CONDITIONAL_KNOWN, FORK_HANDLER_KEY, LEFTOVER_WAIT_S, ProfilerCase
 from tests.e2e.profiler._context import CaseContext
+from tests.e2e.profiler._subarea import case_module, conditional_known, intermittent_known, known_defects
 
 
 def run_case(ctx: CaseContext) -> None:
     """Case verdict, then the stalls the case did not handle (HUNG findings), then the GPU-process checks: a PASS whose
     own processes still held the GPU after the test is INCONCLUSIVE (the PASS may hide a hang); other new GPU processes
-    on the test's GPU are recorded as evidence, those on the node's other GPUs (other jobs) only reported."""
-    module = importlib.import_module(f"tests.e2e.profiler.{ctx.case.module}")
+    on the test's GPU are recorded as evidence, those on the node's other GPUs (other jobs) only reported. A sub-area's
+    case module comes from the sub-area's package and its findings may also use the sub-area's known defects."""
+    module = case_module(ctx.case, ctx.subarea)
+    known = known_defects(ctx.subarea)
     v = case_verdict(module, ctx)
     v.evidence["idle_check"] = ctx.idle_before.get("idle_check", "")
     if ctx.idle_before.get("pids"):
         v.evidence["gpu_processes_at_start"] = ctx.idle_before["pids"]
-    v = stall_verdict(v, ctx.node.unhandled_stalls(), KNOWN_DEFECTS)
+    v = stall_verdict(v, ctx.node.unhandled_stalls(), known)
     v = not_started_verdict(v, ctx.node.not_started)
     elsewhere: list[int] = []
     wait = LEFTOVER_WAIT_S if ctx.node.kfd_leftovers else 10.0
@@ -56,13 +51,8 @@ def run_case(ctx: CaseContext) -> None:
                 reported=v.reported,
                 evidence=v.evidence,
             )
-    conclude(
-        v,
-        KNOWN_DEFECTS,
-        expected=expected_known(ctx.case, module, KNOWN_DEFECTS),
-        item=ctx.test_item,
-        intermittent=INTERMITTENT_KNOWN,
-    )
+    expected = expected_known(ctx.case, module, known, conditional_known(ctx.subarea))
+    conclude(v, known, expected=expected, item=ctx.test_item, intermittent=intermittent_known(ctx.subarea))
 
 
 def case_verdict(module: types.ModuleType, ctx: CaseContext) -> Verdict:
