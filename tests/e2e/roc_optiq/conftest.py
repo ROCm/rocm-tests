@@ -40,10 +40,14 @@ _SUBDIR = "roc_optiq"
 _TEST_BINARY_NAME = "roc-optiq-tests"
 
 # Stub registry — stem → exact Register function name as declared in each .h file.
-# Only the stubs required for this test (roc_optiq_tooltip_column_test) are listed.
-# Additional test stubs will be added in future PRs.
+# All roc-optiq UI test stubs. Register function names must match exactly what
+# is declared in each .h file — not auto-derived from the filename.
 _STUB_REGISTRY = [
     ("compute_metric_tooltip_column_test", "RegisterMetricTooltipColumnTests"),
+    ("compute_theme_font_scaling_test", "RegisterThemeFontScalingTests"),
+    ("compute_table_view_full_coverage", "RegisterComputeTableViewTests"),
+    ("compute_summary_sol_table_test", "RegisterSummarySolTableTests"),
+    ("compute_kernel_sol_table_test", "RegisterKernelSolTableTests"),
 ]
 _STUB_STEMS = [stem for stem, _ in _STUB_REGISTRY]
 
@@ -77,6 +81,7 @@ repo_root = pathlib.Path(sys.argv[1])
 upstream_files_to_restore = [
     "src/view/test/rocprofvis_view_test_access.h",
     "src/app/test/app_tests.cpp",
+    "CMakeLists.txt",
 ]
 for upstream_file_rel in upstream_files_to_restore:
     upstream_file_abs = repo_root / upstream_file_rel
@@ -278,7 +283,13 @@ if test_main_path.is_file():
 app_tests_path = repo_root / "src" / "app" / "test" / "app_tests.cpp"
 if app_tests_path.is_file():
     content = app_tests_path.read_text(encoding="utf-8")
-    for stub_stem, register_func in [("compute_metric_tooltip_column_test", "RegisterMetricTooltipColumnTests")]:
+    for stub_stem, register_func in [
+        ("compute_metric_tooltip_column_test", "RegisterMetricTooltipColumnTests"),
+        ("compute_theme_font_scaling_test", "RegisterThemeFontScalingTests"),
+        ("compute_table_view_full_coverage", "RegisterComputeTableViewTests"),
+        ("compute_summary_sol_table_test", "RegisterSummarySolTableTests"),
+        ("compute_kernel_sol_table_test", "RegisterKernelSolTableTests"),
+    ]:
         stub_include_line = f'#include "{stub_stem}.h"'
         if register_func not in content:
             view_test_access_include = '#include "rocprofvis_view_test_access.h"'
@@ -299,11 +310,21 @@ if app_tests_path.is_file():
 cmake_lists_path = repo_root / "CMakeLists.txt"
 if cmake_lists_path.is_file():
     content = cmake_lists_path.read_text(encoding="utf-8")
-    for stub_stem in ["compute_metric_tooltip_column_test"]:
+    for stub_stem in [
+        "compute_metric_tooltip_column_test",
+        "compute_theme_font_scaling_test",
+        "compute_table_view_full_coverage",
+        "compute_summary_sol_table_test",
+        "compute_kernel_sol_table_test",
+    ]:
         stub_cpp_cmake_ref = f"src/app/test/{stub_stem}.cpp"
         if stub_cpp_cmake_ref not in content:
             cmake_anchors_to_try = [
+                "src/app/test/compute_kernel_sol_table_test.cpp)",
+                "src/app/test/compute_summary_sol_table_test.cpp)",
+                "src/app/test/compute_theme_font_scaling_test.cpp)",
                 "src/app/test/compute_metric_tooltip_column_test.cpp)",
+                "src/app/test/compute_table_view_full_coverage.cpp)",
                 "src/app/test/optiq_welcome_test.cpp)",
                 "src/app/test/app_tests.cpp)",
             ]
@@ -494,7 +515,20 @@ def roc_optiq_build(
     log_path = os.path.join(log_dir, "roc-optiq-build.log")
 
     script = _build_script(repo_dir_str, build_dir_str, rock_dir, jobs, stub_contents)
-    cmd = f"bash -lc {shlex.quote(script)}"
+
+    # The script is too large to pass as a bash -lc argument (5 C++ stubs +
+    # the Python patch heredoc exceed ARG_MAX on Linux).  Write it to a file
+    # and run with "bash <file>" instead.
+    script_path = str(pathlib.Path(log_dir) / "roc-optiq-build.sh")
+    pathlib.Path(script_path).write_text(script, encoding="utf-8")
+
+    if cmake_executor is not None:
+        # Remote: upload the script then execute it on the remote node.
+        remote_script_path = f"/tmp/roc_optiq_build_{os.getpid()}.sh"
+        cmake_executor.upload_file(script_path, remote_script_path)
+        cmd = f"bash {shlex.quote(remote_script_path)}"
+    else:
+        cmd = f"bash {shlex.quote(script_path)}"
 
     logger.info("roc_optiq: running submodule init + stub inject + cmake on build node")
     _run_build(cmd, cmake_executor=cmake_executor, timeout=build_timeout, log_path=log_path)
