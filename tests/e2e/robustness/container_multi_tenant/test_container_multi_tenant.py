@@ -3,39 +3,224 @@
 
 """Container multi-tenant GPU robustness test.
 
-Validates GPU robustness under containerized multi-tenant workloads with two scenarios:
+Validates:
+    1. N Docker containers sharing one GPU each exit 0 with no memory corruption
+       (Scenario 1 — Concurrent Container Integrity).
+    2. All containers report the same PCI bus ID and each sees exactly 1 GPU device.
+    3. VRAM returns within 64 MiB of baseline after all containers exit.
+    4. HIP IPC producer-consumer round-trip inside a single container exits 0
+       (Scenario 2 — HIP IPC Memory Sharing).
 
-Scenario 1 — Concurrent Container Integrity: Launches N Docker containers pinned to
-the same GPU via ROCR_VISIBLE_DEVICES. Each container allocates guard-word buffers
-with a unique seed, runs GPU compute, and verifies data integrity. Orchestrator checks:
-all containers targeted the same physical GPU (PCI bus ID match), each saw exactly
-1 device, all exit 0, and VRAM returns within 64 MiB of baseline.
+Markers auto-injected by CATEGORY_PROFILES: none (tests/e2e/robustness has no profile).
 
-Scenario 2 — HIP IPC Memory Sharing: Inside a single container, launches producer (A)
-and consumer (B) processes sharing GPU memory via HIP IPC. A allocates and fills pattern A,
-exports the IPC handle. B imports the handle, verifies A's data is readable, then writes
-pattern B. A verifies B's update. Validates bidirectional shared GPU memory access.
-
-Overall PASS requires both scenarios to pass.
+Explicit markers:
+    hw.gpu, ci.nightly, layer.runtime, runtime.soak, os.linux
 """
 
-import time
+import re
+import shlex
 
 import pytest
 
+_VRAM_FREE_RE = re.compile(r"^\d+$")
 
-def _parse_results_file(results_path: str) -> dict:
-    """Parse results file from gpu_tenant_workload."""
-    result = {}
+_NUM_CONTAINERS = 3
+_ALLOC_PCT = 10
+_ITERATIONS = 5
+_BUF_MB = 16
+_LEAK_THRESHOLD_MIB = 64
+_IPC_BUF_MB = 16
+_IPC_TIMEOUT = 60
+
+_DOCKER_COMMON = (
+    "--device=/dev/kfd "
+    "--device=/dev/dri "
+    "--group-add video "
+    "--security-opt seccomp=unconfined "
+    "--ipc=host "
+    "-e ROCR_VISIBLE_DEVICES=0"
+)
+
+
+def _get_free_vram_mib(target_executor, amd_smi_binary: str | None) -> int | None:
+    """Return free VRAM in MiB using amd-smi, or None if unavailable."""
+    if not amd_smi_binary:
+        return None
+    smi_q = shlex.quote(amd_smi_binary)
+    result = target_executor.run(
+        f"{smi_q} metric --gpu 0 --mem-usage --json 2>/dev/null | "
+        'python3 -c "'
+        "import sys, json; d = json.load(sys.stdin); "
+        "gpus = d.get('gpu_data', [d]) if isinstance(d, dict) else d; "
+        "g = gpus[0]; mu = g.get('mem_usage'); "
+        "print(int(mu['total_vram']['value']) - int(mu['used_vram']['value'])) if mu else print('')"
+        '"',
+        timeout=30,
+    )
+    if result.ok and result.stdout.strip() and _VRAM_FREE_RE.match(result.stdout.strip()):
+        return int(result.stdout.strip())
+    return None
+
+
+def _get_host_bdf(target_executor, amd_smi_binary: str | None) -> str | None:
+    """Return host PCI bus ID for GPU 0 using amd-smi, or None if unavailable."""
+    if not amd_smi_binary:
+        return None
+    smi_q = shlex.quote(amd_smi_binary)
+    result = target_executor.run(
+        f"{smi_q} static --gpu 0 --bus 2>/dev/null | "
+        "grep -ioP '[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\\.[0-9a-f]' | head -1",
+        timeout=30,
+    )
+    if result.ok and result.stdout.strip():
+        return result.stdout.strip()
+    return None
+
+
+def _launch_tenant_containers(target_executor, image_q: str, shared_dir_q: str) -> list[str]:
+    """Launch all tenant containers detached; return list of container IDs."""
+    container_ids: list[str] = []
+    for i in range(1, _NUM_CONTAINERS + 1):
+        seed = 1000 * i
+        run_cmd = (
+            f"docker run -d {_DOCKER_COMMON} "
+            f"-v {shared_dir_q}:/results "
+            f"{image_q} "
+            f"--id tenant_{i} "
+            f"--seed {seed} "
+            f"--device 0 "
+            f"--alloc-pct {_ALLOC_PCT} "
+            f"--iterations {_ITERATIONS} "
+            f"--buf-mb {_BUF_MB} "
+            f"--results-dir /results"
+        )
+        launch = target_executor.run(run_cmd, timeout=30)
+        assert launch.ok, (
+            f"[Scenario 1] docker run -d for tenant_{i} failed " f"(exit={launch.exit_code}):\n{launch.stderr[:500]}"
+        )
+        cid = launch.stdout.strip()
+        assert cid, f"[Scenario 1] docker run -d returned empty container ID for tenant_{i}"
+        container_ids.append(cid)
+    return container_ids
+
+
+def _wait_containers_and_check(target_executor, container_ids: list[str]) -> None:
+    """Wait for all containers and assert they all exited 0."""
+    exit_failures: list[str] = []
+    for i, cid in enumerate(container_ids, start=1):
+        cid_q = shlex.quote(cid)
+        wait_result = target_executor.run(f"docker wait {cid_q}", timeout=600)
+        exit_code_str = wait_result.stdout.strip() if wait_result.ok else "999"
+        logs_result = target_executor.run(f"docker logs {cid_q} 2>&1", timeout=30)
+        logs_snippet = (logs_result.stdout or "")[:1000]
+        if exit_code_str != "0":
+            exit_failures.append(f"tenant_{i} ({cid[:12]}): exit={exit_code_str}\nlogs: {logs_snippet}")
+    assert not exit_failures, "[Scenario 1] One or more containers failed:\n" + "\n".join(exit_failures)
+
+
+def _verify_results_files(target_executor, shared_dir: str, host_bdf: str | None) -> None:
+    """Read results files from shared dir and assert GPU identity constraints."""
+    pci_bus_ids: list[str] = []
+    device_counts: list[tuple[int, str]] = []
+
+    for i in range(1, _NUM_CONTAINERS + 1):
+        results_path = f"{shared_dir}/tenant_{i}.results"
+        cat_result = target_executor.run(f"cat {shlex.quote(results_path)}", timeout=15)
+        if not cat_result.ok:
+            pytest.fail(
+                f"[Scenario 1] Could not read results file for tenant_{i}: "
+                f"{results_path}\nstderr: {cat_result.stderr[:300]}"
+            )
+        for line in cat_result.stdout.splitlines():
+            if line.startswith("pci_bus_id="):
+                pci_bus_ids.append(line.split("=", 1)[1].strip())
+            elif line.startswith("device_count="):
+                try:
+                    dc = int(line.split("=", 1)[1].strip())
+                    device_counts.append((dc, f"tenant_{i}"))
+                except ValueError:
+                    pass
+
+    assert (
+        len(pci_bus_ids) == _NUM_CONTAINERS
+    ), f"[Scenario 1] Expected {_NUM_CONTAINERS} pci_bus_id entries, got {len(pci_bus_ids)}"
+
+    unique_bdfs = set(pci_bus_ids)
+    assert len(unique_bdfs) == 1, f"[Scenario 1] Containers targeted {len(unique_bdfs)} different GPUs: {unique_bdfs}"
+    container_bdf = pci_bus_ids[0]
+
+    if host_bdf:
+        assert (
+            host_bdf.lower() == container_bdf.lower()
+        ), f"[Scenario 1] Host BDF ({host_bdf}) != container BDF ({container_bdf})"
+
+    for dc, tenant_id in device_counts:
+        assert dc == 1, f"[Scenario 1] {tenant_id} saw {dc} GPUs (expected 1 via ROCR_VISIBLE_DEVICES)"
+
+
+def _run_scenario_1(target_executor, image_q: str, amd_smi_binary: str | None) -> None:
+    """Run Scenario 1: concurrent container integrity check."""
+    baseline_vram = _get_free_vram_mib(target_executor, amd_smi_binary)
+    host_bdf = _get_host_bdf(target_executor, amd_smi_binary)
+
+    mktemp_result = target_executor.run("mktemp -d", timeout=15)
+    assert mktemp_result.ok, (
+        f"[Scenario 1] mktemp -d failed (exit={mktemp_result.exit_code}):\n" f"{mktemp_result.stderr[:500]}"
+    )
+    shared_dir = mktemp_result.stdout.strip()
+    shared_dir_q = shlex.quote(shared_dir)
+    container_ids: list[str] = []
+
     try:
-        with open(results_path) as f:
-            for line in f:
-                if "=" in line:
-                    key, val = line.strip().split("=", 1)
-                    result[key] = val
-    except FileNotFoundError:
-        pass
-    return result
+        container_ids = _launch_tenant_containers(target_executor, image_q, shared_dir_q)
+        _wait_containers_and_check(target_executor, container_ids)
+        _verify_results_files(target_executor, shared_dir, host_bdf)
+
+        if baseline_vram is not None:
+            final_vram = _get_free_vram_mib(target_executor, amd_smi_binary)
+            if final_vram is not None:
+                leak_mib = baseline_vram - final_vram
+                assert leak_mib <= _LEAK_THRESHOLD_MIB, (
+                    f"[Scenario 1] VRAM leak {leak_mib} MiB exceeds threshold "
+                    f"{_LEAK_THRESHOLD_MIB} MiB "
+                    f"(baseline={baseline_vram} MiB, final={final_vram} MiB)"
+                )
+    finally:
+        for cid in container_ids:
+            target_executor.run(f"docker rm -f {shlex.quote(cid)}", timeout=30)
+        target_executor.run(f"rm -rf {shared_dir_q}", timeout=30)
+
+
+def _run_scenario_2(target_executor, image_q: str) -> None:
+    """Run Scenario 2: HIP IPC memory sharing inside a single container."""
+    ipc_shell_cmd = (
+        "/usr/local/bin/hip_ipc_test --role producer --shared-dir /shared "
+        f"--buf-mb {_IPC_BUF_MB} --timeout {_IPC_TIMEOUT} & "
+        "PID_A=$!; "
+        "sleep 2; "
+        "/usr/local/bin/hip_ipc_test --role consumer --shared-dir /shared "
+        f"--buf-mb {_IPC_BUF_MB} --timeout {_IPC_TIMEOUT}; "
+        "EXIT_B=$?; "
+        "wait $PID_A; "
+        "EXIT_A=$?; "
+        "if [ $EXIT_A -eq 0 ] && [ $EXIT_B -eq 0 ]; then exit 0; else exit 1; fi"
+    )
+
+    ipc_run_cmd = (
+        f"docker run --rm {_DOCKER_COMMON} " f"--entrypoint bash " f"{image_q} -c {shlex.quote(ipc_shell_cmd)}"
+    )
+
+    ipc_result = target_executor.run(ipc_run_cmd, timeout=_IPC_TIMEOUT + 60)
+    assert ipc_result.ok, (
+        f"[Scenario 2] HIP IPC container failed (exit={ipc_result.exit_code}):\n"
+        f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
+    )
+
+    combined_output = ipc_result.stdout + ipc_result.stderr
+    assert "PASS" in combined_output, (
+        f"[Scenario 2] Neither producer nor consumer reported PASS.\n"
+        f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
+    )
 
 
 @pytest.mark.hw.gpu
@@ -45,169 +230,17 @@ def _parse_results_file(results_path: str) -> dict:
 @pytest.mark.os.linux
 def test_container_multi_tenant(
     target_executor,
-    tenant_workload_binary,
-    ipc_test_binary,
+    docker_image: str,
+    amd_smi_binary,
+    gpu_arch,
     tmp_path,
 ):
-    """Container multi-tenant GPU robustness test with two scenarios.
+    """Container multi-tenant GPU robustness test: concurrent integrity + HIP IPC sharing.
 
-    Scenario 1 — Concurrent Container Integrity:
-        Launches N containers on same GPU, each with unique seed patterns.
-        Validates: no corruption, same GPU identity, VRAM cleanup.
-
-    Scenario 2 — HIP IPC Memory Sharing:
-        Producer-consumer processes share GPU memory via IPC.
-        Validates: bidirectional access, pattern verification.
-
-    Overall PASS requires both scenarios to pass.
+    Scenario 1 runs N containers in parallel on one GPU and validates data integrity,
+    GPU identity, and VRAM cleanup. Scenario 2 validates HIP IPC memory sharing inside
+    one container. Both scenarios must pass for the test to succeed.
     """
-
-    # ========================================================================
-    # SCENARIO 1: Concurrent Container Integrity
-    # ========================================================================
-
-    num_containers = 3
-    alloc_pct = 10
-    iterations = 5
-    buf_mb = 16
-    leak_threshold_mib = 64
-
-    results_dir_s1 = tmp_path / "scenario1_results"
-    results_dir_s1.mkdir(exist_ok=True)
-
-    # Baseline VRAM check
-    baseline_cmd = (
-        "rocm-smi --showmeminfo vram --json 2>/dev/null | "
-        "python3 -c 'import sys, json; d = json.load(sys.stdin); "
-        'print(sum(int(card.get("VRAM Total Memory (B)", 0)) - '
-        'int(card.get("VRAM Total Used Memory (B)", 0)) '
-        "for card in d.values()) // (1024*1024))'"
-    )
-    baseline_result = target_executor.run(baseline_cmd)
-    baseline_vram = int(baseline_result.stdout.strip()) if baseline_result.ok else 0
-
-    pci_bus_ids = []
-    device_counts = []
-    all_exit_codes = []
-
-    for i in range(1, num_containers + 1):
-        seed = 1000 * i
-        cmd = (
-            f"{tenant_workload_binary} "
-            f"--id tenant_{i} "
-            f"--seed {seed} "
-            f"--device 0 "
-            f"--alloc-pct {alloc_pct} "
-            f"--iterations {iterations} "
-            f"--buf-mb {buf_mb} "
-            f"--results-dir {results_dir_s1}"
-        )
-        result = target_executor.run(cmd)
-        all_exit_codes.append(result.exit_code)
-        assert "PASS" in result.stdout or result.exit_code == 0, (
-            f"[Scenario 1] tenant_{i} did not report PASS. Exit code: {result.exit_code}\n"
-            f"stdout: {result.stdout}\nstderr: {result.stderr}"
-        )
-
-    # Verify results files
-    results_files = list(results_dir_s1.glob("*.results"))
-    assert (
-        len(results_files) == num_containers
-    ), f"[Scenario 1] Expected {num_containers} results files, got {len(results_files)}"
-
-    # Parse results and verify GPU identity
-    for results_file in results_files:
-        parsed = _parse_results_file(str(results_file))
-        if "pci_bus_id" in parsed:
-            pci_bus_ids.append(parsed["pci_bus_id"])
-        if "device_count" in parsed:
-            device_counts.append(int(parsed["device_count"]))
-
-    # All containers must target same GPU
-    if pci_bus_ids:
-        unique_gpus = len(set(pci_bus_ids))
-        assert unique_gpus == 1, (
-            f"[Scenario 1] Containers targeted {unique_gpus} different GPUs. " f"PCI bus IDs: {set(pci_bus_ids)}"
-        )
-
-    # Each container must see exactly 1 GPU
-    for dc in device_counts:
-        assert dc == 1, f"[Scenario 1] Container saw {dc} GPUs (expected 1 via ROCR_VISIBLE_DEVICES)"
-
-    # All containers must exit successfully
-    assert all(
-        code == 0 for code in all_exit_codes
-    ), f"[Scenario 1] Some containers failed. Exit codes: {all_exit_codes}"
-
-    # VRAM leak check
-    time.sleep(2)
-    final_result = target_executor.run(baseline_cmd)
-    final_vram = int(final_result.stdout.strip()) if final_result.ok else 0
-
-    if baseline_vram > 0:
-        leak_mib = baseline_vram - final_vram
-        assert leak_mib <= leak_threshold_mib, (
-            f"[Scenario 1] VRAM leak {leak_mib} MiB exceeds threshold {leak_threshold_mib} MiB. "
-            f"Baseline: {baseline_vram} MiB, Final: {final_vram} MiB"
-        )
-
-    # ========================================================================
-    # SCENARIO 2: HIP IPC Memory Sharing
-    # ========================================================================
-
-    shared_dir = tmp_path / "scenario2_ipc_shared"
-    shared_dir.mkdir(exist_ok=True)
-
-    buf_mb = 16
-    timeout_sec = 60
-
-    # Launch producer in background
-    producer_cmd = (
-        f"{ipc_test_binary} "
-        f"--role producer "
-        f"--shared-dir {shared_dir} "
-        f"--buf-mb {buf_mb} "
-        f"--timeout {timeout_sec}"
-    )
-
-    # Launch consumer after slight delay
-    consumer_cmd = (
-        f"sleep 2 && {ipc_test_binary} "
-        f"--role consumer "
-        f"--shared-dir {shared_dir} "
-        f"--buf-mb {buf_mb} "
-        f"--timeout {timeout_sec}"
-    )
-
-    # Run producer and consumer; they coordinate via shared directory
-    producer_result = target_executor.run(producer_cmd)
-    assert producer_result.ok, (
-        f"[Scenario 2] Producer failed. Exit code: {producer_result.exit_code}\n"
-        f"stdout: {producer_result.stdout}\nstderr: {producer_result.stderr}"
-    )
-    assert (
-        "PASS" in producer_result.stdout
-    ), f"[Scenario 2] Producer did not report PASS. Output: {producer_result.stdout}"
-
-    consumer_result = target_executor.run(consumer_cmd)
-    assert consumer_result.ok, (
-        f"[Scenario 2] Consumer failed. Exit code: {consumer_result.exit_code}\n"
-        f"stdout: {consumer_result.stdout}\nstderr: {consumer_result.stderr}"
-    )
-    assert (
-        "PASS" in consumer_result.stdout
-    ), f"[Scenario 2] Consumer did not report PASS. Output: {consumer_result.stdout}"
-
-    # Verify key patterns in output
-    producer_output = producer_result.stdout
-    consumer_output = consumer_result.stdout
-
-    assert "pattern A" in producer_output.lower(), "[Scenario 2] Producer output missing pattern A reference"
-    assert "pattern B" in producer_output.lower(), "[Scenario 2] Producer output missing pattern B verification"
-    assert "pattern A" in consumer_output.lower(), "[Scenario 2] Consumer output missing pattern A verification"
-    assert "pattern B" in consumer_output.lower(), "[Scenario 2] Consumer output missing pattern B write reference"
-
-    # ========================================================================
-    # OVERALL RESULT
-    # ========================================================================
-    # Both scenarios passed - test overall PASS
+    image_q = shlex.quote(docker_image)
+    _run_scenario_1(target_executor, image_q, amd_smi_binary)
+    _run_scenario_2(target_executor, image_q)
