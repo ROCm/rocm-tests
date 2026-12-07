@@ -1,11 +1,14 @@
 # Cross-GPU dma-buf pin userspace binaries (built on the test node).
-HIPCC ?= hipcc
-ROCM_PATH ?= /opt/rocm
+ROCM_PATH ?=
+ifeq ($(strip $(ROCM_PATH)),)
+$(error ROCM_PATH must point to the ROCm install whose hipcc builds these binaries)
+endif
+HIPCC ?= $(ROCM_PATH)/bin/hipcc
 REPLICATE := replicate_count_dmabufsize
 FAKE_4MB := fake_oom_4mb
 
 CPPFLAGS := -I$(ROCM_PATH)/include -D__HIP_PLATFORM_AMD__
-LDFLAGS := -L$(ROCM_PATH)/lib -Wl,-rpath,$(ROCM_PATH)/lib -L/opt/rocm/lib -Wl,-rpath,/opt/rocm/lib
+LDFLAGS := -L$(ROCM_PATH)/lib -Wl,-rpath,$(ROCM_PATH)/lib
 CXXFLAGS := -O2 -Wall -Wextra -std=c++17
 
 .PHONY: all clean

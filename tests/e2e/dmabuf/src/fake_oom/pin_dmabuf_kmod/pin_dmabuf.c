@@ -310,7 +310,7 @@ static struct miscdevice pin_dmabuf_misc = {
 	.minor = MISC_DYNAMIC_MINOR,
 	.name = "pin_dmabuf",
 	.fops = &pin_dmabuf_fops,
-	.mode = 0666,
+	.mode = 0600,
 };
 
 static int __init pin_dmabuf_init(void)

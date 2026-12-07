@@ -1,3 +1,5 @@
+/* SPDX-License-Identifier: GPL-2.0 WITH Linux-syscall-note OR MIT */
+/* Copyright Advanced Micro Devices, Inc. */
 /* uapi shared by pin_dmabuf.ko and userspace */
 #ifndef PIN_DMABUF_H
 #define PIN_DMABUF_H
