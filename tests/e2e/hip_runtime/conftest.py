@@ -29,6 +29,9 @@ only the required target rather than compiling unrelated HIP runtime binaries:
 - ``mixbench_hip_binary`` — clones ekondis/mixbench and builds ``mixbench-hip``
   (mixed compute/memory throughput microbenchmark; the upstream CMake project
   selects the HIP compiler itself, so no ``--gpu-arch`` is forwarded).
+- ``_hipmempool_affinity_build_dir`` — builds ``mempool_import_residency`` and
+  ``mempool_ipc_producer_consumer`` (hipMemPool import device-affinity
+  regression binaries; requires ``--gpu-arch`` for the fill/verify kernels).
 
 Build output layout::
 
@@ -45,6 +48,8 @@ Build output layout::
     output/test-binaries/hip_runtime/partition_isolation/hip_device_count
     output/test-binaries/hip_runtime/mps/rock_mps_test
     output/test-binaries/hip_runtime/mixbench/build/mixbench-hip
+    output/test-binaries/hip_runtime/hipmempool_device_affinity/mempool_import_residency
+    output/test-binaries/hip_runtime/hipmempool_device_affinity/mempool_ipc_producer_consumer
 """
 
 from __future__ import annotations
@@ -62,6 +67,8 @@ _IPC_MODULE_LOAD_SRC_DIR = "tests/e2e/hip_runtime/src/ipc_module_load"
 _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
 _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
+_HIPMEMPOOL_AFFINITY_SRC_DIR = "tests/e2e/hip_runtime/hipmempool_device_affinity/src"
+_HIPMEMPOOL_AFFINITY_SUBDIR = "hip_runtime/hipmempool_device_affinity"
 
 # HIP samples upstream suite (ROCm/hip-tests "samples/" subtree).
 # Samples are the same sources published in ROCm/hip-tests.
@@ -392,3 +399,39 @@ def mixbench_hip_binary(cmake_build_dir, _mixbench_repo: str, built_binary) -> s
         label="hip_runtime/mixbench",
     )
     return built_binary(os.path.join(build_dir, "mixbench-hip"), "mixbench-hip")
+
+
+@pytest.fixture(scope="session")
+def _hipmempool_affinity_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
+    """Build ``mempool_import_residency`` and ``mempool_ipc_producer_consumer``.
+
+    Both binaries compile fill/verify HIP kernels, so ``--gpu-arch`` is required.
+    """
+    require_gpu_arch_for("hip_runtime/hipmempool_device_affinity")
+    return cmake_build_dir(
+        src=_HIPMEMPOOL_AFFINITY_SRC_DIR,
+        subdir=_HIPMEMPOOL_AFFINITY_SUBDIR,
+        gpu_arch=gpu_arch,
+        compiler_mode="optional_cxx_hip",
+        label=_HIPMEMPOOL_AFFINITY_SUBDIR,
+        sync_dirs=[_HIPMEMPOOL_AFFINITY_SRC_DIR],
+        artifact="mempool_import_residency",
+    )
+
+
+@pytest.fixture(scope="session")
+def mempool_import_residency_binary(_hipmempool_affinity_build_dir: str, built_binary) -> str:
+    """Compiled ``mempool_import_residency`` binary path."""
+    return built_binary(
+        os.path.join(_hipmempool_affinity_build_dir, "mempool_import_residency"),
+        "mempool_import_residency",
+    )
+
+
+@pytest.fixture(scope="session")
+def mempool_ipc_producer_consumer_binary(_hipmempool_affinity_build_dir: str, built_binary) -> str:
+    """Compiled ``mempool_ipc_producer_consumer`` binary path."""
+    return built_binary(
+        os.path.join(_hipmempool_affinity_build_dir, "mempool_ipc_producer_consumer"),
+        "mempool_ipc_producer_consumer",
+    )
