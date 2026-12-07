@@ -154,6 +154,27 @@ requirements.
 
 ---
 
+### 4. IFoE RCCL AllGather Fabric Validation Test
+
+The IFoE fabric validation test suite (`tests/e2e/rccl/src/ifoe_crosstray/`) validates
+AllGather collective communication across IFoE switched fabric topologies using RCCL.
+This test code is original work created by Advanced Micro Devices, Inc. and
+exercises RCCL and HIP APIs to validate bandwidth, reliability, and event stream integrity.
+
+The test measures performance on 1P4G and 2x1P4G GPU configurations, monitors IFoE fabric
+health and counter deltas, and validates XRSEC encryption overhead in comparison modes.
+
+- **Copyright:** Advanced Micro Devices, Inc.
+- **License:** MIT
+- **Upstream source (private):** AMD-internal fabric validation infrastructure
+- **Attribution:** Ported to rocm-tests for public ROCm testing
+
+The source code in `src/ifoe_crosstray/include/` and `src/ifoe_crosstray/src/` carries
+the MIT license header. No third-party source code is vendored; all dependencies are
+resolved at build time (ROCm libraries, OpenMPI).
+
+---
+
 ## Redistribution Guidance
 
 The `rocm-tests` source files in this directory are MIT-licensed first-party test
