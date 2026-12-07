@@ -90,7 +90,7 @@ This produces:
 
 ## Run
 
-`pytest tests/e2e/media/rocdecode_one_stream_per_gpu` runs the three modes in order. The suite calls `compute_partition.set` from `partition_plugin` to set SPX, then DPX, then CPX. When the folder finishes, including on a failure, that fixture sets the compute partition back to the mode it found at the start. Memory partition is not changed. The switch uses `amd-smi set` on the assigned node and needs root or passwordless sudo. Other tests are not switched; they see the restored mode. Other e2e suites reuse the same fixture instead of copying this folder's conftest. The module uses one `xdist_group` so `-n` cannot switch the node from two workers at once.
+`pytest tests/e2e/media/rocdecode_one_stream_per_gpu --gpu-state-mutations=allow` runs the three modes in order on an exclusively reserved host. The suite calls `compute_partition.set` from `partition_plugin` to set SPX, then DPX, then CPX. When the folder finishes, including on a failure, that fixture sets the compute partition back to the mode it found at the start. Memory partition is not changed. The switch uses `amd-smi set` on the assigned node and needs root or passwordless sudo. Other tests are not switched; they see the restored mode. Other e2e suites reuse the same fixture instead of copying this folder's conftest. The mutation opt-in requires running pytest without xdist workers.
 
 Match the program to the host mode.
 
@@ -138,6 +138,21 @@ Other flags, unchanged by the subtest name:
 ```
 
 `--keep-decoder` leaves each decoder open until every selected session is created. `--parallel` creates the selected sessions on one card at the same time. `--touch-all` opens every partition with HIP before decode. `--sequence 0c:0,15:3` plays only those card and XCD steps (`0c` matches `0000:0c:00`). `--allow-partial` decodes when `ROCR_VISIBLE_DEVICES` hides partitions. `--verbose`, `--json`, and `--csv` change the report. `--help` prints the full list.
+
+## Dedicated MI355 GitHub Actions runner
+
+Provision a runner with exclusive access to all eight MI355 GPUs, Docker access
+for its service account, and ROCm with AMD SMI, HIP, and rocDecode at `/opt/rocm`.
+Set the repository variable `ROCDECODE_MI355_RUNNER_GROUP` to its runner group.
+Label the runner `rocdecode-mi355-exclusive`. In the runner group settings,
+restrict access to this repository and the workflow
+`ROCm/rocm-tests/.github/workflows/rocdecode-partition-mi355.yml@refs/heads/main`.
+
+Dispatch **rocDecode MI355 partition switching** from the default branch.
+The workflow runs the SPX, DPX, and CPX default cases in the pinned CI image.
+It mounts only the eight compute partition controls for writing and grants
+access to the live DRM render nodes. Its artifact includes pytest output and
+a host-side sysfs trace that verifies DPX, CPX, and the final SPX restore.
 
 ## PASS / FAIL
 

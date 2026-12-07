@@ -132,6 +132,7 @@ def _run_case(target_executor, ld_path: dict, binaries: dict[str, str], binary_n
 _MARKS = [
     pytest.mark.hw.multi_gpu,  # Every partition on every card. Overrides the media profile hw.gpu.
     pytest.mark.gpu_count("all"),
+    pytest.mark.gpu_state.mutating,
     pytest.mark.runtime.fast,  # One case finishes in under 5 minutes. The mode switch is outside the case.
     # compute_partition holds the node; keep every case on one xdist worker.
     pytest.mark.xdist_group("rocdecode_one_stream_per_gpu"),
