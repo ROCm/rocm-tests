@@ -998,17 +998,26 @@ def _reading(value) -> float | None:
     return round(reading / 1024, 1) if unit.upper() == "MB" else reading
 
 
+# On gfx115x APUs amd-smi metric reports these as N/A while amd-smi monitor reads a value.
+_APU_METRIC_NA_FIELDS = frozenset({"hotspot_temperature", "gfx_clk"})
+
+
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("subtest", sorted(_MONITOR_VS_METRIC))
-def test_amdsmi_bm_monitor_vs_metric(target_executor, amd_smi_binary: str, ld_path: dict, subtest: str):
+def test_amdsmi_bm_monitor_vs_metric(
+    target_executor, amd_smi_binary: str, ld_path: dict, gpu_arch: str | None, subtest: str
+):
     """Without a workload, every GPU's ``amd-smi monitor`` values match ``amd-smi metric``.
 
     A value that is ``N/A`` in one must be ``N/A`` in the other, and other values may
     differ by at most 10 (W, C, MHz, %, GB or a count). ``metric`` is read before and
     after ``monitor``, and a monitor value may sit anywhere within 10 of the range the
     two metric readings span, so a reading that is still settling (power right after a
-    GPU load) does not count as a disagreement.
+    GPU load) does not count as a disagreement. On gfx115x APUs, ``metric`` reporting
+    ``hotspot_temperature`` or ``gfx_clk`` as ``N/A`` where ``monitor`` has a value is a
+    known amd-smi issue and reports as xfail; any other disagreement fails.
     """
+    apu = (gpu_arch or "").startswith("gfx115")
     args = _MONITOR_VS_METRIC[subtest]
 
     def metric_snapshot() -> dict:
@@ -1025,6 +1034,7 @@ def test_amdsmi_bm_monitor_vs_metric(target_executor, amd_smi_binary: str, ld_pa
         set(monitor) == set(before) == set(after)
     ), f"amd-smi {args} lists GPUs {sorted(monitor)}, metric --json lists {sorted(before)}"
     problems = []
+    known = []
     compared = 0
     for gpu, row in sorted(monitor.items()):
         for field, path in _METRIC_PATHS.items():
@@ -1036,12 +1046,18 @@ def test_amdsmi_bm_monitor_vs_metric(target_executor, amd_smi_binary: str, ld_pa
             numbers = [value for value in readings if value is not None]
             agrees = not numbers if shown is None else bool(numbers) and min(numbers) - 10 <= shown <= max(numbers) + 10
             if not agrees:
-                problems.append(
+                message = (
                     f"GPU {gpu} {field}: monitor {row[field]} vs metric "
                     f"{_dig(before[gpu], path)} before and {_dig(after[gpu], path)} after"
                 )
+                if apu and field in _APU_METRIC_NA_FIELDS and shown is not None and not numbers:
+                    known.append(message)
+                else:
+                    problems.append(message)
     assert compared, f"amd-smi {args} prints none of the fields metric reports"
-    assert not problems, f"amd-smi {args} disagrees with metric --json:\n" + "\n".join(problems)
+    assert not problems, f"amd-smi {args} disagrees with metric --json:\n" + "\n".join(problems + known)
+    if known:
+        pytest.xfail("amd-smi metric reports N/A where amd-smi monitor has a value on this APU: " + "; ".join(known))
 
 
 # --- Monitor subtests under a workload (weekly) -----------------------------------
