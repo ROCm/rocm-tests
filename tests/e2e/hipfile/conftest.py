@@ -6,8 +6,9 @@ conftest.py -- Build and environment fixtures for tests/e2e/hipfile/.
 
 hipFile is built from ROCm/rocm-systems (``projects/hipfile``) into a private
 install prefix, then the system test binary is built against it. The suite is
-skipped when no NVMe ext4 mount is found (``ROCM_TEST_HIPFILE_NVME_PATH`` overrides
-auto-detection) or when the kernel UAPI headers lack ``STATX_DIOALIGN`` (Linux 6.1+).
+skipped when no writable directory on an NVMe ext4 mount is found (``<mount>/<user>`` if it
+exists, else the mount root; ``ROCM_TEST_HIPFILE_NVME_PATH`` overrides auto-detection;
+``<mount>/<user>`` is never created) or when the kernel UAPI headers lack ``STATX_DIOALIGN`` (Linux 6.1+).
 """
 
 from __future__ import annotations
@@ -58,8 +59,9 @@ def _sh(cmake_executor, cmd: str, timeout: float = 60.0) -> bool:
     return subprocess.run(["bash", "-c", cmd], capture_output=True, timeout=timeout, check=False).returncode == 0
 
 
-# First ext4 mount on an NVMe device that the current user can write to. The root
-# filesystem and boot/snap mounts are excluded, as are non-ordered data modes.
+# First directory on an ext4 NVMe mount that the current user can write to: an existing
+# "<mount>/<user>" directory, else the mount root. The root filesystem and boot/snap mounts
+# are excluded, as are non-ordered data modes.
 _DETECT_NVME_CMD = (
     "u=$(id -un); "
     "findmnt -rn -t ext4 -o SOURCE,TARGET,OPTIONS | "
@@ -67,9 +69,9 @@ _DETECT_NVME_CMD = (
     r"&& $3 !~ /data=(journal|writeback)/ {print $2}' | "
     # Per mount, prefer a writable "<mount>/<user>" directory (shared NVMe mounts are often
     # owned by one user), then fall back to the mount root when it is writable.
-    'while read -r m; do '
+    "while read -r m; do "
     'for d in "$m/$u" "$m"; do [ -d "$d" ] && [ -w "$d" ] && { echo "$d"; exit 0; }; done; '
-    'done'
+    "done"
 )
 
 # True when any KFD node advertises the AIS capability bit (0x40).
@@ -81,7 +83,7 @@ _AIS_CAPABLE_CMD = (
 
 
 def _detect_nvme_mount(cmake_executor) -> str:
-    """Return the first writable NVMe ext4 mount point on the build node, or ''."""
+    """Return the first writable NVMe ext4 directory (``<mount>/<user>`` or the mount root) on the build node, or ''."""
     if cmake_executor is not None:
         result = cmake_executor.run(_DETECT_NVME_CMD, timeout=30.0)
         out = result.stdout if result.ok else ""
@@ -93,7 +95,7 @@ def _detect_nvme_mount(cmake_executor) -> str:
 
 @pytest.fixture(scope="session")
 def hipfile_nvme_path(cmake_executor) -> str:
-    """Return the NVMe ext4 mount point: env override first, else auto-detected; skip when none."""
+    """Return the NVMe ext4 test directory: env override first, else auto-detected; skip when none."""
     path = os.environ.get(NVME_PATH_ENV, "").strip() or _detect_nvme_mount(cmake_executor)
     if not path:
         pytest.skip(
