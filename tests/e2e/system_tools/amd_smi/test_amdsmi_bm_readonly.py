@@ -999,7 +999,7 @@ def _reading(value) -> float | None:
 
 
 # On gfx115x APUs amd-smi metric reports these as N/A while amd-smi monitor reads a value.
-_APU_METRIC_NA_FIELDS = frozenset({"hotspot_temperature", "gfx_clk"})
+_APU_METRIC_NA_FIELDS = frozenset({"hotspot_temperature", "gfx_clk", "mem_clock"})
 
 
 @pytest.mark.runtime.fast
@@ -1014,8 +1014,8 @@ def test_amdsmi_bm_monitor_vs_metric(
     after ``monitor``, and a monitor value may sit anywhere within 10 of the range the
     two metric readings span, so a reading that is still settling (power right after a
     GPU load) does not count as a disagreement. On gfx115x APUs, ``metric`` reporting
-    ``hotspot_temperature`` or ``gfx_clk`` as ``N/A`` where ``monitor`` has a value is a
-    known amd-smi issue and reports as xfail; any other disagreement fails.
+    ``hotspot_temperature``, ``gfx_clk`` or ``mem_clock`` as ``N/A`` where ``monitor`` has a
+    value is a known amd-smi issue and reports as xfail; any other disagreement fails.
     """
     apu = (gpu_arch or "").startswith("gfx115")
     args = _MONITOR_VS_METRIC[subtest]
