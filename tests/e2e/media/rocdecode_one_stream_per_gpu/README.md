@@ -92,6 +92,31 @@ This produces:
 
 `pytest tests/e2e/media/rocdecode_one_stream_per_gpu` runs the three modes in order. The suite calls `compute_partition.set` from `partition_plugin` to set SPX, then DPX, then CPX. When the folder finishes, including on a failure, that fixture sets the compute partition back to the mode it found at the start. Memory partition is not changed. The switch uses `amd-smi set` on the assigned node and needs root or passwordless sudo. Other tests are not switched; they see the restored mode. Other e2e suites reuse the same fixture instead of copying this folder's conftest. The module uses one `xdist_group` so `-n` cannot switch the node from two workers at once.
 
+For a local node, `amd-smi set` runs wherever pytest runs. A container needs
+write access to the GPU's `current_compute_partition` sysfs attribute and access
+to the render nodes exposed after the switch. Passing through `/dev/kfd` and
+`/dev/dri` gives access to GPU device nodes. Check the sysfs mount separately,
+even if the container user is root:
+
+```bash
+id -u
+for attr in /sys/bus/pci/devices/*/current_compute_partition; do
+    [ -f "$attr" ] || continue
+    findmnt -T "$(readlink -f "$attr")" -o TARGET,OPTIONS
+    printf '%s: ' "$attr"
+    cat "$attr"
+done
+ls /dev/dri/renderD*
+```
+
+If AMD SMI reports `AMDSMI_STATUS_NO_PERM` and sysfs still shows the old mode,
+the switch failed before decode. An SPX case can pass on a runner that starts
+in SPX because the fixture does not write sysfs for a mode that is already
+active. Run the suite directly on an allocated GPU host with root or passwordless
+sudo, or use `--remote-node=host.yaml` to run the switch and the tests on that
+host over SSH. If sysfs shows the requested mode but the test cannot see all
+partitions, compare the host's render nodes with those visible to the test.
+
 Match the program to the host mode.
 
 ```

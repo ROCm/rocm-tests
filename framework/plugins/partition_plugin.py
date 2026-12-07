@@ -402,9 +402,17 @@ def _apply_compute_mode_on(executor: object, mode: str, rock_dir: str | None = N
         if time.monotonic() >= deadline:
             break
         time.sleep(_POLL_SECS)
+    permission_hint = ""
+    if "AMDSMI_STATUS_NO_PERM" in amd_smi_text:
+        permission_hint = (
+            "\nCheck root or passwordless sudo on the GPU host and write access to "
+            "current_compute_partition in sysfs. For a local node, amd-smi runs in "
+            "pytest's environment, including its container. If that environment "
+            "restricts sysfs writes, run pytest on the GPU host or target it via --remote-node."
+        )
     pytest.fail(
         f"compute partition on {label} did not become {mode.upper()} (amd-smi exit {result.exit_code}); "
-        f"sysfs reported {sorted(last) or 'nothing'}.\n{amd_smi_text[-1500:]}"
+        f"sysfs reported {sorted(last) or 'nothing'}.\n{amd_smi_text[-1500:]}{permission_hint}"
     )
 
 
