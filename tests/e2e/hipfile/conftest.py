@@ -61,10 +61,15 @@ def _sh(cmake_executor, cmd: str, timeout: float = 60.0) -> bool:
 # First ext4 mount on an NVMe device that the current user can write to. The root
 # filesystem and boot/snap mounts are excluded, as are non-ordered data modes.
 _DETECT_NVME_CMD = (
+    "u=$(id -un); "
     "findmnt -rn -t ext4 -o SOURCE,TARGET,OPTIONS | "
     r"awk '$1 ~ /^\/dev\/nvme/ && $2 !~ /^\/$/ && $2 !~ /^\/(boot|snap)/ && $3 ~ /(^|,)rw(,|$)/ "
     r"&& $3 !~ /data=(journal|writeback)/ {print $2}' | "
-    'while read -r m; do [ -w "$m" ] && { echo "$m"; break; }; done'
+    # Per mount, prefer a writable "<mount>/<user>" directory (shared NVMe mounts are often
+    # owned by one user), then fall back to the mount root when it is writable.
+    'while read -r m; do '
+    'for d in "$m/$u" "$m"; do [ -d "$d" ] && [ -w "$d" ] && { echo "$d"; exit 0; }; done; '
+    'done'
 )
 
 # True when any KFD node advertises the AIS capability bit (0x40).
@@ -91,7 +96,10 @@ def hipfile_nvme_path(cmake_executor) -> str:
     """Return the NVMe ext4 mount point: env override first, else auto-detected; skip when none."""
     path = os.environ.get(NVME_PATH_ENV, "").strip() or _detect_nvme_mount(cmake_executor)
     if not path:
-        pytest.skip(f"No NVMe ext4 mount found - mount one or set {NVME_PATH_ENV} for the hipFile system tests")
+        pytest.skip(
+            f"No writable NVMe ext4 mount found - mount one, create a writable <mount>/$USER directory "
+            f"on it, or set {NVME_PATH_ENV} for the hipFile system tests"
+        )
     return path
 
 
