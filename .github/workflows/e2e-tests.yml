@@ -191,7 +191,7 @@ jobs:
     # Job cap = session budget + 20 min overhead (setup, artifact upload, teardown).
     # Falls back to 200 min when no session timeout is set (bare --no-gpu or legacy callers).
     # callers to (pytest_session_timeout_mins + 20). Defaults to 200 when not provided.
-    timeout-minutes: ${{ inputs.pytest_job_timeout_mins || 200 }}
+    timeout-minutes: ${{ fromJSON(inputs.pytest_job_timeout_mins || '0') || 200 }}
     container:
       image: ghcr.io/rocm/no_rocm_image_ubuntu24_04@sha256:4150afe4759d14822f0e3f8930e1124f26e11f68b5c7b91ec9a02b20b1ebbb98
       options: >-
