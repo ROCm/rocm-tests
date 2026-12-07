@@ -28,9 +28,6 @@ only the required target rather than compiling unrelated HIP runtime binaries:
   binary for partition isolation; requires ``--gpu-arch``).
 - ``hip_device_count_binary`` — builds ``hip_device_count`` (driver-API only;
   prints ``hipGetDeviceCount()`` to stdout; does not require ``--gpu-arch``).
-- ``hip_runtime_version_binary`` — builds ``hip_runtime_version`` (prints
-  ``hipRuntimeGetVersion()`` and the header ``HIP_VERSION``; does not require
-  ``--gpu-arch``).
 - ``hip_info_binary`` — builds ``hipInfo`` from the ROCm/hip-tests
   ``samples/1_Utils/hipInfo`` CMake project through ``hip_sample_build``.
 - ``mixbench_hip_binary`` — clones ekondis/mixbench and builds ``mixbench-hip``
@@ -51,7 +48,6 @@ Build output layout::
     output/test-binaries/hip_runtime/partition_isolation/golden_workload
     output/test-binaries/hip_runtime/partition_isolation/buggy_workload
     output/test-binaries/hip_runtime/partition_isolation/hip_device_count
-    output/test-binaries/hip_runtime/hip_runtime_version/hip_runtime_version
     output/test-binaries/hip_runtime/hip_samples/1_Utils_hipInfo/build/hipInfo
     output/test-binaries/hip_runtime/mps/rock_mps_test
     output/test-binaries/hip_runtime/mixbench/build/mixbench-hip
@@ -73,7 +69,6 @@ _IPC_MODULE_LOAD_SRC_DIR = "tests/e2e/hip_runtime/src/ipc_module_load"
 _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
 _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
-_HIP_RUNTIME_VERSION_SRC_DIR = "tests/e2e/hip_runtime/src/hip_runtime_version"
 
 # HIP samples upstream suite (ROCm/hip-tests "samples/" subtree).
 # Samples are the same sources published in ROCm/hip-tests.
@@ -408,18 +403,6 @@ def hip_device_count_binary(compile_binary) -> str:
         std="c++17",
         opt="-O0",
         subdir=_PARTITION_ISO_SUBDIR,
-    )
-
-
-@pytest.fixture(scope="session")
-def hip_runtime_version_binary(compile_binary) -> str:
-    """Compile ``hip_runtime_version`` (host code only; no ``--gpu-arch`` required)."""
-    return compile_binary(
-        src=f"{_HIP_RUNTIME_VERSION_SRC_DIR}/hip_runtime_version.cpp",
-        output_name="hip_runtime_version",
-        std="c++17",
-        opt="-O2",
-        subdir="hip_runtime/hip_runtime_version",
     )
 
 
