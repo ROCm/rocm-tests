@@ -57,6 +57,12 @@ permissions:
   pull-requests: read
   actions: read
 
+# Cancel any in-progress or queued run for the same PR when a new commit is pushed.
+# workflow_dispatch runs are never cancelled (no PR number; group is unique per run).
+concurrency:
+  group: pr-test-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   # ── Step 0: verify the actor has write access (rocm-tests-write eligible) ─────
   #
@@ -450,8 +456,11 @@ jobs:
       runs_on:            ${{ matrix.platform.runs_on }}
       artifact_group:     ${{ matrix.platform.artifact_group }}
       gpu_arch:           ${{ matrix.platform.gpu_arch }}
-      # Run all nightly and weekly markers so the full impacted set is covered.
-      tests_filters:      "ci.nightly or ci.weekly"
+      # PR runs: nightly-tier GPU tests only. The hw.gpu guard prevents cpu_only
+      # tests from consuming GPU runner slots. Weekly/soak tests run in the weekly
+      # workflow — they are too long for a PR feedback loop.
+      # os.linux: no Windows runners are available for PR runs.
+      tests_filters:      "ci.nightly and hw.gpu and os.linux"
       source_repo:        ROCm/rockrel
       artifact_source:    multi_arch_release.yml
       include_dev:        true
@@ -460,3 +469,9 @@ jobs:
       test_paths_override: ${{ needs.detect_changes.outputs.test_paths }}
       extra_docker_args:  ${{ matrix.platform.extra_docker_args }}
       artifact_prefix:    pr-artifacts
+      # 15-minute session budget: tests run to natural completion until the shared
+      # budget is exhausted, then pytest stops and reports partial results.
+      pytest_session_timeout_mins: 15
+      # 10-minute per-test safety net: only kills completely hung/deadlocked tests.
+      # The session budget (above) handles the overall time limit.
+      pytest_timeout_mins: 10
