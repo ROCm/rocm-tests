@@ -27,14 +27,12 @@ Use MockGpuDetector for --mock-gpu.
 from __future__ import annotations
 
 import abc
-import base64
 from dataclasses import dataclass
 import json
 import logging
 import ntpath
 import os
 import pathlib
-import re
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -735,41 +733,84 @@ class GpuDetector(AbstractGpuDetector):
         return gpus
 
 
-_WINDOWS_HIPINFO_QUERY = r"""
-$ProgressPreference = 'SilentlyContinue'
-# Prefer the configured ROCm bin so hipinfo and its HIP runtime come from the same install.
-if ($hipBin) { $env:PATH = "$hipBin;$env:PATH" }
-$command = Get-Command 'hipinfo.exe' -ErrorAction SilentlyContinue
-if (-not $command) {
-    [Console]::Error.WriteLine('hipinfo.exe not found in configured ROCm bin directory or PATH')
-    exit 1
+_HIPINFO_JSON_FILTER = r"""
+$lines = %s
+$deviceMatches = [regex]::Matches(
+    ($lines -join [Environment]::NewLine),
+    'device#\s*(\d+).*?gcnArchName:\s*(.+?)\r?\n.*?memInfo\.total:\s*(.+?)(?:\r?\n|$)',
+    'Singleline'
+)
+$devices = $deviceMatches | ForEach-Object {
+    [pscustomobject]@{
+        device       = $_.Groups[1].Value.Trim()
+        gcnArchName  = $_.Groups[2].Value.Trim()
+        memInfoTotal = $_.Groups[3].Value.Trim()
+    }
 }
-& $command.Source
-exit $LASTEXITCODE
+$devices | ConvertTo-Json -Compress
+exit 0
 """
 
 
-def _parse_hipinfo(output: str) -> list[GpuInfo]:
-    """Parse per-device total VRAM and architecture from ``hipinfo`` output.
-
-    ``hipinfo`` prints ``totalGlobalMem`` in GB and ``gcnArchName`` with
-    optional feature suffixes (e.g. ``gfx90a:xnack-``).
+def _parse_hipinfo(raw: str) -> list[GpuInfo]:
+    """Parse per-device index, VRAM, and architecture from structured hipInfo JSON.
 
     Raises:
-        RuntimeError: If a device block lacks a valid total memory value.
+        RuntimeError: If *raw* is not valid JSON, or device entries lack
+                      required/valid ``device``, ``gcnArchName``, or
+                      ``memInfoTotal`` values.
     """
-    blocks = re.split(r"^\s*device#\s+", output, flags=re.MULTILINE)[1:]
-    gpus: list[GpuInfo] = []
-    for index, block in enumerate(blocks):
-        memory = re.search(r"^\s*totalGlobalMem:\s*(\d+(?:\.\d+)?)\s*GB\b", block, re.MULTILINE)
-        vram_mb = round(float(memory.group(1)) * 1024) if memory else 0
-        if vram_mb <= 0:
-            raise RuntimeError(f"hipinfo returned invalid totalGlobalMem for GPU {index}")
-        arch_match = re.search(r"^\s*gcnArchName:\s*(gfx[0-9a-f]+)\b", block, re.MULTILINE)
-        if not arch_match:
-            logger.warning("hipinfo returned no valid architecture for GPU %d", index)
-        gpus.append(GpuInfo(index=index, arch=arch_match.group(1) if arch_match else "unknown", vram_mb=vram_mb))
-    return gpus
+    try:
+        devices = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"hipInfo.exe filter returned invalid JSON: {raw!r}") from exc
+
+    if isinstance(devices, dict):
+        devices = [devices]
+    if not isinstance(devices, list):
+        raise RuntimeError(f"hipInfo.exe filter returned unexpected JSON type: {type(devices).__name__}")
+    if not devices:
+        raise RuntimeError("hipInfo.exe produced no parsable device blocks")
+
+    gpus = []
+    for device in devices:
+        if not isinstance(device, dict):
+            raise RuntimeError(f"hipInfo.exe returned invalid device payload: {device!r}")
+        gpus.append(_hipinfo_device_to_gpu(device))
+
+    if not gpus:
+        raise RuntimeError("hipInfo.exe produced no parsable device blocks")
+
+    return sorted(gpus, key=lambda g: g.index)
+
+
+def _hipinfo_device_to_gpu(device: dict[str, str]) -> GpuInfo:
+    """Convert one parsed hipInfo device map to GpuInfo with validation."""
+    index_raw = device.get("device")
+    try:
+        index = int(index_raw) if index_raw is not None else -1
+    except ValueError as err:
+        raise RuntimeError(f"hipInfo.exe returned invalid device index: {device!r}") from err
+    if index < 0:
+        raise RuntimeError(f"hipInfo.exe returned invalid device index: {device!r}")
+
+    mem_total = device.get("memInfoTotal")
+    if not isinstance(mem_total, str) or not mem_total:
+        raise RuntimeError(f"hipInfo.exe returned invalid memInfo.total for GPU {index}")
+    mem_parts = mem_total.split()
+    if not mem_parts:
+        raise RuntimeError(f"hipInfo.exe returned empty memInfo.total for GPU {index}")
+    try:
+        mem_gb = float(mem_parts[0])
+    except ValueError as err:
+        raise RuntimeError(f"hipInfo.exe returned invalid totalGlobalMem for GPU {index}") from err
+    if mem_gb <= 0:
+        raise RuntimeError(f"hipInfo.exe returned non-positive totalGlobalMem for GPU {index}")
+
+    arch = device.get("gcnArchName")
+    if not arch:
+        logger.warning("hipInfo.exe returned no valid architecture for GPU %d", index)
+    return GpuInfo(index=index, arch=arch or "unknown", vram_mb=round(mem_gb * 1024))
 
 
 class WindowsGpuDetector(AbstractGpuDetector):
@@ -827,17 +868,16 @@ class WindowsGpuDetector(AbstractGpuDetector):
 
         gpus: list[GpuInfo] = []
 
-        # PRIMARY: amd-smi static --json (most detailed: arch + VRAM)
-        amd_smi_gpus: list[GpuInfo] = []
+        # PRIMARY: amd-smi static --json (most detailed: arch + VRAM).
         try:
             logger.info("GPU detection [%s]: trying amd-smi static --json", target)
-            amd_smi_gpus = self._detect_via_amd_smi_json()
-            if amd_smi_gpus:
+            gpus = self._detect_via_amd_smi_json()
+            if gpus:
                 self._run_amd_smi_diagnostic(node_label=node_label)
-                if all(gpu.vram_mb > 0 for gpu in amd_smi_gpus):
-                    logger.info("GPU detection [%s]: amd-smi detected %d GPU(s)", target, len(amd_smi_gpus))
-                    self._cached = amd_smi_gpus
-                    return list(amd_smi_gpus)
+                if all(gpu.vram_mb > 0 for gpu in gpus):
+                    logger.info("GPU detection [%s]: amd-smi detected %d GPU(s)", target, len(gpus))
+                    self._cached = gpus
+                    return list(gpus)
                 logger.warning("GPU detection [%s]: amd-smi returned incomplete VRAM data", target)
             else:
                 logger.warning("GPU detection [%s]: amd-smi returned 0 GPU(s)", target)
@@ -856,10 +896,10 @@ class WindowsGpuDetector(AbstractGpuDetector):
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             logger.warning("GPU detection [%s]: hipinfo failed: %s", target, exc)
 
-        if amd_smi_gpus:
+        if gpus:
             logger.warning("GPU detection [%s]: returning amd-smi devices with incomplete VRAM data", target)
-            self._cached = amd_smi_gpus
-            return list(amd_smi_gpus)
+            self._cached = gpus
+            return list(gpus)
 
         # FINAL FALLBACK: PowerShell PnP enumeration (device count, no arch/vram)
         try:
@@ -934,9 +974,13 @@ class WindowsGpuDetector(AbstractGpuDetector):
         if self._rock_dir:
             amd_smi_candidates.append(os.path.join(self._rock_dir, "bin", "amd-smi"))
 
+        errors: list[str] = []
         for amd_smi_path in amd_smi_candidates:
             try:
-                raw = self._run_command(f"{amd_smi_path} static --json")
+                if amd_smi_path == "amd-smi":
+                    raw = self._run_command(f"{amd_smi_path} static --json")
+                else:
+                    raw = self._run_command(f'& "{amd_smi_path}" static --json')
                 entries = _unwrap_entries(json.loads(raw))
                 gpus: list[GpuInfo] = []
                 for i, dev in enumerate(entries):
@@ -947,19 +991,30 @@ class WindowsGpuDetector(AbstractGpuDetector):
                 return gpus
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 logger.debug("amd-smi at %s failed: %s; trying next candidate", amd_smi_path, exc)
+                errors.append(f"{amd_smi_path}: {exc}")
                 continue
 
-        raise RuntimeError("No amd-smi candidate succeeded")
+        raise RuntimeError(f"No amd-smi candidate succeeded ({'; '.join(errors)})")
 
     def _detect_via_hipinfo(self) -> list[GpuInfo]:
-        """Query HIP device ordinals, total VRAM, and architecture with ``hipinfo``."""
-        script = _WINDOWS_HIPINFO_QUERY
+        """Query HIP device ordinals, total VRAM, and architecture with ``hipInfo.exe``."""
+        hipinfo_candidates: list[str] = []
         if self._rock_dir:
-            bin_dir = ntpath.join(self._rock_dir, "bin").replace("'", "''")
-            script = f"$hipBin = '{bin_dir}'\n" + script
-        encoded = base64.b64encode(script.encode("utf-16le")).decode("ascii")
-        raw = self._run_command(f"powershell.exe -NoProfile -NonInteractive -EncodedCommand {encoded}")
-        return _parse_hipinfo(raw)
+            hipinfo_candidates.append(ntpath.join(self._rock_dir, "bin", "hipInfo.exe"))
+        hipinfo_candidates.append("hipInfo.exe")
+
+        errors: list[str] = []
+        for hipinfo_path in hipinfo_candidates:
+            try:
+                cmd = hipinfo_path if hipinfo_path == "hipInfo.exe" else f'& "{hipinfo_path}"'
+                raw = self._run_command(_HIPINFO_JSON_FILTER % cmd)
+                return _parse_hipinfo(raw)
+            except Exception as exc:  # pylint: disable=broad-exception-caught
+                logger.debug("hipInfo.exe at %s failed: %s; trying next candidate", hipinfo_path, exc)
+                errors.append(f"{hipinfo_path}: {exc}")
+                continue
+
+        raise RuntimeError(f"No hipInfo.exe candidate succeeded ({'; '.join(errors)})")
 
     def _detect_via_pnp(self) -> list[GpuInfo]:
         """Detect GPUs via Windows PowerShell PnP enumeration.
