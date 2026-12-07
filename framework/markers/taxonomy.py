@@ -380,4 +380,14 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # roc-optiq GUI profiling tool validation: headless Dear ImGui binary under Xvfb,
+    # exercises tooltip descriptions and column-label correctness in the Table View UI.
+    # Requires a real GPU for rocprof-compute profile + analyze; nightly cadence.
+    "tests/e2e/roc_optiq": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
 }
