@@ -47,9 +47,11 @@ Layout
 ------
 tests/e2e/compiler/
 ├── src/
-│   └── llvm_memIntrinsic_stress.cpp   ← unique: test_llvm.py
+│   ├── llvm_memIntrinsic_stress.cpp   ← unique: test_llvm.py
+│   └── bf16_topk_pattern.hip          ← unique: test_bf16_topk_compile_matrix.py
 ├── conftest.py  (this file)
-└── test_llvm.py
+├── test_llvm.py
+└── test_bf16_topk_compile_matrix.py
 """
 
 from __future__ import annotations
@@ -242,3 +244,36 @@ def hip_basic_spirv_build(cmake_build_dir, rock_dir: str, rocm_examples_repo, bu
         return built_binary(os.path.join(build_dir, exec_name), exec_name)
 
     return _build
+
+
+# ---------------------------------------------------------------------------
+# bf16 top-K compile-matrix fixtures — used by test_bf16_topk_compile_matrix.py.
+#
+# This source is never linked or executed: hipcc is invoked in compile-only
+# mode (-c) once per (--offload-arch, -O level) cell to check AMDGPU backend
+# codegen, so it does not go through the compile_binary / _SPECS registry
+# above (which always links a runnable binary). Both fixtures resolve once
+# per session and are consumed directly by cpu_executor.run() in the test.
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def bf16_topk_hip_source() -> str:
+    """Return the absolute path to the bf16 top-K comparator-pattern HIP source."""
+    path = pathlib.Path(__file__).resolve().parent / "src" / "bf16_topk_pattern.hip"
+    assert path.is_file(), f"bf16 top-K pattern source not found: {path}"
+    return str(path)
+
+
+@pytest.fixture(scope="session")
+def bf16_topk_hipcc_path(rock_dir: str) -> str:
+    """Return the absolute path to hipcc inside the configured ROCm install.
+
+    Resolves both Linux-style ``hipcc`` and Windows ``hipcc.exe``.
+    """
+    bin_dir = pathlib.Path(rock_dir) / "bin"
+    candidates = [bin_dir / "hipcc.exe", bin_dir / "hipcc"]
+    for path in candidates:
+        if path.is_file():
+            return str(path)
+    pytest.fail(f"hipcc not found under rock_dir (checked {', '.join(str(p) for p in candidates)})")
