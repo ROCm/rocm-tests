@@ -22,7 +22,7 @@ MARKER_SCHEMA: dict[str, set[str]] = {
     # CI gate membership (REQUIRED)
     "ci": {"pr", "nightly", "weekly"},
     # ROCm stack layer under test (REQUIRED)
-    "layer": {"driver", "runtime", "math_lib"},
+    "layer": {"driver", "runtime", "math_lib", "ml_framework"},
     # Expected duration (optional but strongly recommended)
     "runtime": {"fast", "medium", "soak"},
     # Target platform (optional)
@@ -259,6 +259,14 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.multi_gpu",
         "layer.math_lib",
         "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # torch.compile NaN check on a small causal LM using the ROCm torch wheels.
+    "tests/e2e/ml_frameworks/torch_compile_nan_check_wheel": [
+        "hw.gpu",
+        "layer.ml_framework",
+        "ci.nightly",
         "e2e.stack",
         "os.linux",
     ],
