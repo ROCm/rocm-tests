@@ -82,9 +82,17 @@ static bool wait_for_file(const char* path, int timeout_sec) {
     return false;
 }
 
-static void signal_file(const char* path) {
+static bool signal_file(const char* path) {
     FILE* f = std::fopen(path, "w");
-    if (f) { std::fprintf(f, "1\n"); std::fclose(f); }
+    if (!f) {
+        std::fprintf(stderr, "[%s] Cannot create signal file: %s\n", role_name, path);
+        return false;
+    }
+
+    bool ok = std::fprintf(f, "1\n") >= 0;
+    if (std::fclose(f) != 0) ok = false;
+    if (!ok) std::fprintf(stderr, "[%s] Failed writing signal file: %s\n", role_name, path);
+    return ok;
 }
 
 // ---- main ----
@@ -121,11 +129,10 @@ int main(int argc, char** argv) {
     const bool is_producer = (std::strcmp(role, "producer") == 0);
 
     // Paths for coordination.
-    char handle_path[512], ready_path[512], done_path[512], complete_path[512];
+    char handle_path[512], ready_path[512], done_path[512];
     std::snprintf(handle_path,   sizeof(handle_path),   "%s/ipc_handle.bin",    shared_dir);
     std::snprintf(ready_path,    sizeof(ready_path),    "%s/producer_ready",     shared_dir);
     std::snprintf(done_path,     sizeof(done_path),     "%s/consumer_done",      shared_dir);
-    std::snprintf(complete_path, sizeof(complete_path),  "%s/producer_complete",  shared_dir);
 
     HIP_CHECK(hipSetDevice(device));
 
@@ -170,7 +177,11 @@ int main(int argc, char** argv) {
         std::fclose(hf);
 
         // Signal: producer ready.
-        signal_file(ready_path);
+        if (!signal_file(ready_path)) {
+            HIP_CHECK(hipFree(d_buf));
+            HIP_CHECK(hipFree(d_errors));
+            return 1;
+        }
         std::printf("[producer] IPC handle exported, waiting for consumer...\n");
 
         // Step 5: Wait for consumer to finish writing pattern B.
@@ -206,7 +217,6 @@ int main(int argc, char** argv) {
         // Step 7: Cleanup.
         HIP_CHECK(hipFree(d_buf));
         HIP_CHECK(hipFree(d_errors));
-        signal_file(complete_path);
         std::printf("[producer] Resources released, test complete\n");
         return 0;
 
@@ -279,7 +289,7 @@ int main(int argc, char** argv) {
         HIP_CHECK(hipFree(d_errors));
 
         // Signal: consumer done.
-        signal_file(done_path);
+        if (!signal_file(done_path)) return 1;
         std::printf("[consumer] IPC handle closed, signaled producer\n");
         return 0;
     }

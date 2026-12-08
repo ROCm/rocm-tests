@@ -1,11 +1,7 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Fixtures for container multi-tenant robustness tests.
-
-Provides the Docker image build fixture and optional amd-smi binary resolution
-for the container multi-tenant GPU robustness test suite.
-"""
+"""Fixtures for container multi-tenant robustness tests."""
 
 from pathlib import Path, PurePosixPath
 import shlex
@@ -30,8 +26,7 @@ def _detect_gpu_arch(target_executor, rock_dir: str) -> str:
         if result.ok and names:
             return names[0]
         errors.append(
-            f"{enumerator}: exit={result.exit_code}, "
-            f"stdout={result.stdout[:500]!r}, stderr={result.stderr[:500]!r}"
+            f"{enumerator}: exit={result.exit_code}, " f"stdout={result.stdout[:500]!r}, stderr={result.stderr[:500]!r}"
         )
 
     pytest.fail("Could not detect GPU architecture with rocm_agent_enumerator:\n" + "\n".join(errors))
@@ -60,26 +55,3 @@ def docker_image(target_executor, gpu_arch, rock_dir: str) -> str:
         f"stdout: {result.stdout[:3000]}\nstderr: {result.stderr[:1000]}"
     )
     return _IMAGE_NAME
-
-
-@pytest.fixture
-def amd_smi_binary(target_executor, rock_dir: str) -> str | None:
-    """Resolve the amd-smi binary path on the target node.
-
-    Tries rock_dir/bin/amd-smi first, then /usr/bin/amd-smi. Returns None
-    (and skips the VRAM metric) rather than failing — amd-smi is optional.
-
-    Returns:
-        Absolute path to amd-smi if found, else None.
-    """
-    candidates: list[PurePosixPath] = []
-    if rock_dir:
-        candidates.append(PurePosixPath(rock_dir) / "bin" / "amd-smi")
-    candidates.append(PurePosixPath("/opt/rocm/bin/amd-smi"))
-
-    for path in candidates:
-        check = target_executor.run(f"test -x {shlex.quote(str(path))}", timeout=15)
-        if check.ok:
-            return str(path)
-
-    return None
