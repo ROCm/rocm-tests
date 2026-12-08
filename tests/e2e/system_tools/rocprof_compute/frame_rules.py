@@ -157,7 +157,7 @@ def workloads_differ(
 ) -> bool:
     """Return True when names or plotted coordinates differ between the two workloads."""
     if not left or not right:
-        return False
+        return True
     left_names = {item[0] for item in left}
     right_names = {item[0] for item in right}
     left_coords = {(item[2], item[3]) for item in left}

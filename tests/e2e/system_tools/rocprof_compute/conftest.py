@@ -3,8 +3,9 @@
 
 """conftest.py -- Fixtures for tests/e2e/system_tools/rocprof_compute/.
 
-Builds the two HIP workload binaries and resolves the rocprof-compute binary
-path once per session so individual test functions can focus on profiling logic.
+Builds the two HIP workload binaries once per session and resolves
+rocprof-compute on each test's target node so test functions can focus on
+profiling logic.
 """
 
 from __future__ import annotations
@@ -55,19 +56,20 @@ def _install_rocprof_compute_deps(target_executor: object, rock_dir: str) -> Non
     if result.ok:
         logger.info("rocprof_compute_binary: dependencies installed successfully")
     else:
-        logger.warning(
-            "rocprof_compute_binary: dependency install failed (test may fail during analyze): %s",
-            (result.stderr or result.stdout or "")[:200],
+        pytest.fail(
+            "rocprof_compute_binary: dependency install failed\n"
+            f"stdout:\n{result.stdout or ''}\n"
+            f"stderr:\n{result.stderr or ''}"
         )
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def rocprof_compute_binary(target_executor: object, rock_dir: str) -> str:  # type: ignore[type-arg]
     """Resolve the rocprof-compute binary on the target node.
 
     Prefers `{rock_dir}/bin/rocprof-compute` so the binary matches the ROCm
     installation being tested. Falls back to rocprof-compute on PATH.
-    Skips the test when the tool is absent. Installs analyze dependencies.
+    Fails the test when the mandatory tool is absent. Installs analyze dependencies.
     """
     if rock_dir:
         candidate = shlex.quote(f"{rock_dir.rstrip('/')}/bin/rocprof-compute")
@@ -85,4 +87,4 @@ def rocprof_compute_binary(target_executor: object, rock_dir: str) -> str:  # ty
         _install_rocprof_compute_deps(target_executor, rock_dir)
         return binary
 
-    pytest.skip("rocprof-compute not found under {rock_dir}/bin or on PATH")
+    pytest.fail(f"rocprof-compute not found under {rock_dir}/bin or on PATH")

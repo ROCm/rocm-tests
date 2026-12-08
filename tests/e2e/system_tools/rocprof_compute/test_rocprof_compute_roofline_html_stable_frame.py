@@ -129,7 +129,7 @@ def _profile(target_executor, rocprof: str, workdir: str, name: str, binary: str
         rock_dir=rock_dir,
     )
     # Find the single asic-named sub-directory that holds roofline.csv.
-    csvs = _list_remote(target_executor, f"{shlex.quote(workdir)}/workloads/{shlex.quote(name)}/*/roofline.csv")
+    csvs = _list_remote(target_executor, f"{workdir}/workloads/{name}/*/roofline.csv")
     if len(csvs) != 1:
         pytest.fail(
             f"{name} produced {len(csvs)} roofline.csv files under {workdir}/workloads/{name}; "
