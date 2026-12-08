@@ -35,11 +35,7 @@ from framework.executors.background_process import _blocking_stream_run
 logger = logging.getLogger(__name__)
 
 _ROC_OPTIQ_URL = "https://github.com/ROCm/roc-optiq.git"
-# Pinned to the last commit before cmake/profiler-hub.cmake began fetching
-# a draft rocm-systems branch (users/vstempen/profiler-integration-followup)
-# that does not exist as a public ref.  Bump this SHA when roc-optiq main
-# stabilises.  Override at runtime with ROCM_TEST_ROC_OPTIQ_REF=<sha>.
-_ROC_OPTIQ_REF = os.environ.get("ROCM_TEST_ROC_OPTIQ_REF", "v1.2.0")
+_ROC_OPTIQ_REF = "main"
 _SUBDIR = "roc_optiq"
 _TEST_BINARY_NAME = "roc-optiq-tests"
 
@@ -396,6 +392,7 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
           -DBUILD_TESTING=ON \\
           -DROCPROFVIS_ENABLE_UI_TESTS=ON \\
           -DGLFW_LINK_STATIC=ON \\
+          -DROCPROFVIS_ENABLE_PROFILER_HUB=OFF \\
           -DROCM_PATH={shlex.quote(rock_dir)} \\
           -DCMAKE_PREFIX_PATH={shlex.quote(rock_dir)} \\
           -S {shlex.quote(repo_dir_str)} -B {shlex.quote(build_dir_str)}
