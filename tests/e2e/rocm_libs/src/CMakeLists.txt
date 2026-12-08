@@ -22,7 +22,7 @@ endif()
 if(CMAKE_HOST_WIN32)
   project(rocm_libs_tests LANGUAGES NONE)
 
-  find_program(HIPCC hipcc HINTS "${ROCM_PATH}/bin" REQUIRED)
+  find_program(HIPCC hipcc PATHS "${ROCM_PATH}/bin" NO_DEFAULT_PATH REQUIRED)
 
   # Some installs keep the device bitcode where clang does not look by default.
   foreach(_cand IN ITEMS
