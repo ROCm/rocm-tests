@@ -26,6 +26,8 @@ import contextlib
 import logging
 import os
 import pathlib
+import shlex
+import subprocess
 
 import pytest
 
@@ -204,27 +206,57 @@ def hip_complex_her2_binary(gpu_arch: str | None, cmake_build_dir, require_gpu_a
     return str(built_binary(os.path.join(build_dir, "hip_complex_her2"), "hip_complex_her2"))
 
 
+def _detect_gpu_arch(rock_dir: str, cmake_executor) -> str | None:
+    """First GPU arch reported by ``amdgpu-arch``, the tool hipcc uses to pick its default target."""
+    tool = shlex.quote(f"{rock_dir}/lib/llvm/bin/amdgpu-arch")
+    cmd = f"{tool} 2>/dev/null | head -n 1"
+    if cmake_executor is not None:
+        output = cmake_executor.run(cmd).stdout or ""
+    else:
+        output = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False).stdout
+    return output.strip() or None
+
+
+# A failed build reaches the test as a failure, not a setup error.
+_BUILD_FAILURES = (Exception, pytest.fail.Exception)
+
+
 @pytest.fixture(scope="session")
 def miopen_np_nts_tensors_binary(
-    gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for, built_binary, node_pool
-) -> str:
-    """Compile and return the MIOpen NP-NTS tensor convolution binary."""
-    # If gpu_arch is not provided via CLI, try to detect from the GPU pool.
+    gpu_arch: str | None,
+    cmake_build_dir,
+    require_gpu_arch_for,
+    built_binary,
+    node_pool,
+    rock_dir: str,
+    cmake_executor,
+) -> tuple[str | None, str]:
+    """Compile the MIOpen NP-NTS tensor convolution binary; return ``(path, "")`` or ``(None, error)``.
+
+    The arch comes from ``--gpu-arch``, then the GPU pool, then ``amdgpu-arch``.
+    """
     resolved_gpu_arch = gpu_arch
     if not resolved_gpu_arch and node_pool:
         with contextlib.suppress(StopIteration, AttributeError):
             resolved_gpu_arch = next(iter(node_pool.gpus)).arch
     if not resolved_gpu_arch:
-        require_gpu_arch_for("rocm_libs")
-    build_dir = cmake_build_dir(
-        **_COMMON_BUILD_KWARGS,
-        subdir="rocm_libs/miopen_np_nts_tensors",
-        gpu_arch=resolved_gpu_arch,
-        label="rocm_libs/miopen_np_nts_tensors",
-        artifact="miopen_np_nts_tensors",
-        target="miopen_np_nts_tensors",
-    )
-    return str(built_binary(os.path.join(build_dir, "miopen_np_nts_tensors"), "miopen_np_nts_tensors"))
+        resolved_gpu_arch = _detect_gpu_arch(rock_dir, cmake_executor)
+    try:
+        if not resolved_gpu_arch:
+            require_gpu_arch_for("rocm_libs")
+        build_dir = cmake_build_dir(
+            **_COMMON_BUILD_KWARGS,
+            subdir="rocm_libs/miopen_np_nts_tensors",
+            gpu_arch=resolved_gpu_arch,
+            label="rocm_libs/miopen_np_nts_tensors",
+            artifact="miopen_np_nts_tensors",
+            target="miopen_np_nts_tensors",
+        )
+        binary = built_binary(os.path.join(build_dir, "miopen_np_nts_tensors"), "miopen_np_nts_tensors")
+    except _BUILD_FAILURES as exc:
+        logger.error("miopen_np_nts_tensors build failed: %s", exc)
+        return None, str(exc)
+    return str(binary), ""
 
 
 @pytest.fixture(scope="session")
