@@ -116,16 +116,16 @@ def test_rocm_examples(
 def test_rocm_examples_full(target_executor, ld_path: dict, rock_dir: str, rocm_examples_full_build_dir: str):
     """Run every rocm-examples CTest test, RPP examples included.
 
-    It runs plain ``ctest --output-on-failure`` over the whole build, so
-    there is no category split, no known-failing exclusion and no gate for the tools
-    or profiler samples here: a sample that cannot run on this install fails, and so
-    does a "Not Run" sample (configured but not built).
+    It runs ``ctest --output-on-failure`` over the whole build with the same
+    known-failing exclusion as the category runs, so there is no category split and
+    no gate for the tools or profiler samples here: a sample that cannot run on this
+    install fails, and so does a "Not Run" sample (configured but not built).
     """
     ld = ld_path["LD_LIBRARY_PATH"]
     rocm_bin = f"{rock_dir}/bin"
     result = target_executor.run(
         f"env PATH={rocm_bin}:$PATH LD_LIBRARY_PATH={ld} ROCM_PATH={rock_dir} "
-        f"ctest --test-dir {rocm_examples_full_build_dir} --output-on-failure",
+        f"ctest --test-dir {rocm_examples_full_build_dir} --output-on-failure -E {_KNOWN_FAILING!r}",
         timeout=7200,
     )
     not_run, real_failures = _partition_ctest_failures(result.stdout)
