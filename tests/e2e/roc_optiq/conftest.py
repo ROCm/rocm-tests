@@ -17,7 +17,7 @@ are made against remote paths on the coordinator.
 Prerequisites:
     Install the required system packages before running (once per node):
 
-        pytest ... --pre-install pkg=cmake,build-essential,xvfb,libgl1-mesa-dev,libvulkan-dev,libglfw3-dev,ninja-build
+        pytest ... --pre-install pkg=cmake,build-essential,xvfb,libgl1-mesa-dev,libvulkan-dev,libglfw3-dev,ninja-build,libwayland-dev,wayland-protocols,libxkbcommon-dev,libdbus-1-dev
 """
 
 from __future__ import annotations
