@@ -36,6 +36,13 @@ THE SOFTWARE.
 #include <cstring>
 #include <vector>
 
+#ifdef _WIN32
+// MSVC has no setenv(); _putenv_s sets the variable for this process.
+static int setenv(const char* name, const char* value, int /*overwrite*/) {
+    return _putenv_s(name, value);
+}
+#endif
+
 #define HIP_CHECK(stmt)                                                                 \
     do {                                                                                 \
         hipError_t _err = (stmt);                                                        \
