@@ -276,12 +276,10 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
-    # amd-smi system tool suite: UBB_POWER/node THRESHOLD power metric checks,
-    # amd-smi telemetry sampled while RVS IET loads the node, and the amd-smi CLI
-    # subtests. runtime.* declared per function; tests that qualify every GPU on the
-    # node (RVS clock-violation, UBB power-under-load) declare hw.multi_gpu per
-    # function. The CLI subtests that change GPU settings declare ci.weekly,
-    # gpu_state.mutating and hw.multi_gpu; the slower read-only ones declare ci.weekly.
+    # amd-smi system tool suite: UBB_POWER/node THRESHOLD power metric checks plus
+    # amd-smi telemetry sampled while RVS IET loads the node. Read-only; nightly.
+    # runtime.* declared per function; tests that qualify every GPU on the node
+    # (RVS clock-violation, UBB power-under-load) declare hw.multi_gpu per function.
     "tests/e2e/system_tools/amd_smi": [
         "hw.gpu",
         "layer.runtime",
