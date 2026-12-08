@@ -21,6 +21,9 @@ Args: --compute-streams=4 --copy-streams=4 --check-overlap, at the binary's
 default sizes.
 Parametrized over DEBUG_HIP_DYNAMIC_QUEUES modes 0, 1, 2.
 
+The check has no margin, and on MI GPUs the mixed phase beats the sum of parts by
+only about 6% (MI325X: 16.0 ms against 17.1 ms), so a failed run is retried once.
+
 runtime.fast is declared explicitly.
 """
 
@@ -28,6 +31,7 @@ import pytest
 
 
 @pytest.mark.runtime.fast
+@pytest.mark.retry(count=1)
 @pytest.mark.parametrize("dq_mode", [0, 1, 2])
 def test_hwq_compute_copy_overlap(
     target_executor,
