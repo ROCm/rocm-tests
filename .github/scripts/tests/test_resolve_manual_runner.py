@@ -26,7 +26,18 @@ def _load_module():
     return module
 
 
-@pytest.fixture
+def _blank_overrides() -> dict[str, str]:
+    return {
+        "name": "",
+        "artifact_group": "",
+        "gpu_arch": "",
+        "compiler_gpu_arch": "",
+        "tests_filters": "",
+        "extra_docker_args": "",
+    }
+
+
+@pytest.fixture(scope="module")
 def resolver():
     return _load_module()
 
@@ -66,14 +77,7 @@ def test_nominal_resolve_returns_expected_values(resolver, stub_testplan: Path):
     values = resolver.resolve(
         stub_testplan,
         "Navi31 | linux-gfx1100-gpu-rocm-devops-qa | Enabled",
-        overrides={
-            "name": "",
-            "artifact_group": "",
-            "gpu_arch": "",
-            "compiler_gpu_arch": "",
-            "tests_filters": "",
-            "extra_docker_args": "",
-        },
+        overrides=_blank_overrides(),
     )
 
     assert values == {
@@ -92,12 +96,8 @@ def test_arch_family_override_clears_stale_compiler_arch(resolver, stub_testplan
         stub_testplan,
         "linux-gfx1100-gpu-rocm-devops-qa",
         overrides={
-            "name": "",
-            "artifact_group": "",
+            **_blank_overrides(),
             "gpu_arch": "gfx1151",
-            "compiler_gpu_arch": "",
-            "tests_filters": "",
-            "extra_docker_args": "",
         },
     )
 
@@ -146,14 +146,7 @@ def test_missing_required_field_raises_value_error(resolver, tmp_path: Path):
         resolver.resolve(
             testplan,
             "linux-gfx942-gpu-rocm-devops-qa",
-            overrides={
-                "name": "",
-                "artifact_group": "",
-                "gpu_arch": "",
-                "compiler_gpu_arch": "",
-                "tests_filters": "",
-                "extra_docker_args": "",
-            },
+            overrides=_blank_overrides(),
         )
 
 
@@ -162,12 +155,5 @@ def test_unknown_runner_label_raises_value_error(resolver, stub_testplan: Path):
         resolver.resolve(
             stub_testplan,
             "MI355 | linux-does-not-exist | Enabled",
-            overrides={
-                "name": "",
-                "artifact_group": "",
-                "gpu_arch": "",
-                "compiler_gpu_arch": "",
-                "tests_filters": "",
-                "extra_docker_args": "",
-            },
+            overrides=_blank_overrides(),
         )

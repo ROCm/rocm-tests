@@ -35,13 +35,31 @@ jobs:
         run: uv pip install --system -r requirements-dev.txt
 
       - name: black — format check
-        run: black --check --diff framework tests
+        run: >-
+          black --check --diff
+          framework
+          tests
+          .github/scripts/resolve_manual_runner.py
+          .github/scripts/tests/test_resolve_manual_runner.py
 
       - name: ruff — lint check
-        run: ruff check framework tests
+        run: >-
+          ruff check
+          framework
+          tests
+          .github/scripts/resolve_manual_runner.py
+          .github/scripts/tests/test_resolve_manual_runner.py
 
       - name: mypy — type check
-        run: mypy framework --show-error-codes
+        run: >-
+          mypy
+          framework
+          .github/scripts/resolve_manual_runner.py
+          .github/scripts/tests/test_resolve_manual_runner.py
+          --show-error-codes
+
+      - name: pytest — resolver unit tests
+        run: pytest .github/scripts/tests/test_resolve_manual_runner.py -q --no-gpu
 
       - name: pylint — quality score
         run: pylint framework --fail-under=9.5
