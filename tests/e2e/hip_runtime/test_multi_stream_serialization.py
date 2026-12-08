@@ -26,20 +26,21 @@ runtime.fast is declared explicitly.
 import pytest
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 def test_multi_stream_serialization(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     multi_stream_serialization_binary: str,
 ):
     """Validate HIP multi-stream serialization correctness (smoke: 8 rounds)."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     # Smoke parameters: KS_ROUNDS=8, KS_KERNELS=8, KS_ELEMENTS=65536
     # AMD_SERIALIZE_KERNEL is set internally by the binary via setenv().
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld}"
-        f" KS_ROUNDS=8 KS_KERNELS=8 KS_ELEMENTS=65536"
-        f" {multi_stream_serialization_binary}"
+        binary_cmd(
+            multi_stream_serialization_binary,
+            env={"KS_ROUNDS": "8", "KS_KERNELS": "8", "KS_ELEMENTS": "65536"},
+        )
     )
     assert result.ok, (
         f"multi_stream_serialization failed (exit={result.exit_code}):\n"

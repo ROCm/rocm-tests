@@ -59,6 +59,7 @@ import pathlib
 import pytest
 
 logger = logging.getLogger(__name__)
+_EXE = ".exe" if os.name == "nt" else ""
 _SRC_DIR = "tests/e2e/hip_runtime/src"
 _SPLIT_BARRIER_SRC_DIR = "tests/e2e/hip_runtime/src/split_barrier_stress"
 _MULTI_STREAM_QUEUE_HANG_SRC_DIR = "tests/e2e/hip_runtime/src/multi_stream_queue_hang"
@@ -80,16 +81,23 @@ _MIXBENCH_REF = os.environ.get("ROCM_TEST_MIXBENCH_REF", "master")
 
 
 @pytest.fixture(scope="session")
-def _hip_host_cmake_build_dir(cmake_build_dir) -> str:
-    """Build ``hip_invalid_codeobject_load_test`` (HIP driver API only, no GPU_ARCH required)."""
+def _hip_host_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
+    """Build ``hip_invalid_codeobject_load_test`` (HIP driver API only).
+
+    ``--gpu-arch`` is not needed on Linux. The Windows build compiles with hipcc
+    directly, which always takes an offload architecture.
+    """
+    if os.name == "nt":
+        require_gpu_arch_for("hip_runtime/host")
     return cmake_build_dir(
         src=_SRC_DIR,
         subdir="hip_runtime/host_build",
+        gpu_arch=gpu_arch if os.name == "nt" else None,
         extra_cmake_args=["-DBUILD_HIP_KERNEL_TESTS=OFF"],
         compiler_mode="optional_auto",
         label="hip_runtime/host",
         sync_dirs=[_SRC_DIR],
-        artifact="hip_invalid_codeobject_load_test",
+        artifact="hip_invalid_codeobject_load_test" + _EXE,
     )
 
 
@@ -105,7 +113,7 @@ def _hip_stream_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, require_g
         compiler_mode="optional_cxx_hip",
         label="hip_runtime/stream",
         sync_dirs=[_SRC_DIR],
-        artifact="multi_stream_serialization",
+        artifact="multi_stream_serialization" + _EXE,
     )
 
 
@@ -162,7 +170,8 @@ def rock_mps_binary(_rock_mps_build_dir: str, built_binary) -> str:
 def hip_invalid_codeobject_load_binary(_hip_host_cmake_build_dir: str, built_binary) -> str:
     """Compiled ``hip_invalid_codeobject_load_test`` binary path."""
     return built_binary(
-        os.path.join(_hip_host_cmake_build_dir, "hip_invalid_codeobject_load_test"), "hip_invalid_codeobject_load_test"
+        os.path.join(_hip_host_cmake_build_dir, "hip_invalid_codeobject_load_test" + _EXE),
+        "hip_invalid_codeobject_load_test",
     )
 
 
@@ -170,7 +179,8 @@ def hip_invalid_codeobject_load_binary(_hip_host_cmake_build_dir: str, built_bin
 def multi_stream_serialization_binary(_hip_stream_cmake_build_dir: str, built_binary) -> str:
     """Compiled ``multi_stream_serialization`` binary path."""
     return built_binary(
-        os.path.join(_hip_stream_cmake_build_dir, "multi_stream_serialization"), "multi_stream_serialization"
+        os.path.join(_hip_stream_cmake_build_dir, "multi_stream_serialization" + _EXE),
+        "multi_stream_serialization",
     )
 
 
@@ -256,7 +266,7 @@ def _device_alloc_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_a
         compiler_mode="optional_cxx_hip",
         label="hip_runtime/device_side_alloc",
         sync_dirs=[_SRC_DIR],
-        artifact="device_side_alloc",
+        artifact="device_side_alloc" + _EXE,
         target="device_side_alloc",
     )
 
@@ -264,7 +274,7 @@ def _device_alloc_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_a
 @pytest.fixture(scope="session")
 def device_side_alloc_binary(_device_alloc_build_dir: str, built_binary) -> str:
     """Compiled ``device_side_alloc`` binary path."""
-    return built_binary(os.path.join(_device_alloc_build_dir, "device_side_alloc"), "device_side_alloc")
+    return built_binary(os.path.join(_device_alloc_build_dir, "device_side_alloc" + _EXE), "device_side_alloc")
 
 
 @pytest.fixture(scope="session")

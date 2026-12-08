@@ -173,6 +173,7 @@ def _describe_problems(report: _GTestReport, output: str, exit_code: int) -> lis
     return problems
 
 
+@pytest.mark.os.both
 @pytest.mark.gpu_count(1)
 @pytest.mark.parametrize("coverage", _COVERAGE_PARAMS)
 def test_hipblaslt_streamk_ut(  # pylint: disable=unused-argument
@@ -184,7 +185,9 @@ def test_hipblaslt_streamk_ut(  # pylint: disable=unused-argument
 ) -> None:
     """Run the hipBLASLt gtest suite with StreamK solution selection forced."""
     gtest_filter = os.environ.get("ROCM_TEST_HIPBLASLT_STREAMK_FILTER") or _COVERAGE_FILTERS[coverage]
-    ld = ld_path["LD_LIBRARY_PATH"]
+    env = dict(_STREAMK_ENV)
+    if os.name != "nt":
+        env["LD_LIBRARY_PATH"] = ld_path["LD_LIBRARY_PATH"]
 
     logger.info("hipBLASLt StreamK UT (%s): filter=%s", coverage, gtest_filter)
     # HIPBLASLT_TENSILE_LIBPATH is deliberately not exported: the preinstalled client
@@ -199,7 +202,7 @@ def test_hipblaslt_streamk_ut(  # pylint: disable=unused-argument
         target_executor,
         hipblaslt_test_binary,
         gtest_filter=gtest_filter,
-        env={"LD_LIBRARY_PATH": ld, **_STREAMK_ENV},
+        env=env,
         timeout=_TIMEOUT,
     )
     output = result.raw_output

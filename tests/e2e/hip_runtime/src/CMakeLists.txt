@@ -34,6 +34,26 @@ option(BUILD_HIP_KERNEL_TESTS "Build HIP-kernel (offload) tests"    ON)
 option(BUILD_DEVICE_ALLOC_TEST   "Build device_side_alloc"      OFF)
 option(BUILD_MULTI_INSTANCE_TEST "Build hip_multi_instance_app" OFF)
 
+# Windows: the HIP SDK has no CMake HIP language support, so the binaries below
+# are built with hipcc directly through the shared helper. Only the binaries
+# ported to Windows are defined here; the rest of this file is the unchanged
+# Linux build.
+if(CMAKE_HOST_WIN32)
+  project(hip_runtime_tests LANGUAGES NONE)
+  include(hipcc_windows)
+
+  if(BUILD_HOST_ONLY_TESTS)
+    rocm_win_hipcc_exe(hip_invalid_codeobject_load_test hip_invalid_codeobject_load_test.cpp)
+  endif()
+  if(BUILD_HIP_KERNEL_TESTS)
+    rocm_win_hipcc_exe(multi_stream_serialization multi_stream_serialization.cpp)
+  endif()
+  if(BUILD_DEVICE_ALLOC_TEST)
+    rocm_win_hipcc_exe(device_side_alloc device_side_alloc.cpp)
+  endif()
+  return()
+endif()
+
 # The HIP language is only needed when building kernel tests.
 # Declaring it unconditionally causes cmake to require HIP_ARCHITECTURES even
 # for the host-only target, which fails when GPU_ARCH is not supplied.
