@@ -28,6 +28,8 @@ only the required target rather than compiling unrelated HIP runtime binaries:
   binary for partition isolation; requires ``--gpu-arch``).
 - ``hip_device_count_binary`` — builds ``hip_device_count`` (driver-API only;
   prints ``hipGetDeviceCount()`` to stdout; does not require ``--gpu-arch``).
+- ``hip_info_binary`` — builds ``hipInfo`` from the ROCm/hip-tests
+  ``samples/1_Utils/hipInfo`` CMake project through ``hip_sample_build``.
 - ``mixbench_hip_binary`` — clones ekondis/mixbench and builds ``mixbench-hip``
   (mixed compute/memory throughput microbenchmark; the upstream CMake project
   selects the HIP compiler itself, so no ``--gpu-arch`` is forwarded).
@@ -46,6 +48,7 @@ Build output layout::
     output/test-binaries/hip_runtime/partition_isolation/golden_workload
     output/test-binaries/hip_runtime/partition_isolation/buggy_workload
     output/test-binaries/hip_runtime/partition_isolation/hip_device_count
+    output/test-binaries/hip_runtime/hip_samples/1_Utils_hipInfo/build/hipInfo
     output/test-binaries/hip_runtime/mps/rock_mps_test
     output/test-binaries/hip_runtime/mixbench/build/mixbench-hip
 """
@@ -442,6 +445,12 @@ def hip_full_sample(request, hip_sample_build, built_binary, rock_dir: str, gpu_
     for exe, _ in sample.executables[1:]:
         built_binary(os.path.join(build_dir, exe), exe)
     return sample, build_dir
+
+
+@pytest.fixture(scope="session")
+def hip_info_binary(hip_sample_build) -> str:
+    """Build the ``hipInfo`` utility from ROCm/hip-tests ``samples/1_Utils/hipInfo``."""
+    return hip_sample_build("1_Utils/hipInfo", "hipInfo")
 
 
 @pytest.fixture(scope="session")
