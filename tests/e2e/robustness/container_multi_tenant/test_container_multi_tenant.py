@@ -17,6 +17,7 @@ Explicit markers:
     hw.gpu, ci.nightly, layer.runtime, runtime.soak, os.linux
 """
 
+from pathlib import PurePosixPath
 import re
 import shlex
 
@@ -77,9 +78,10 @@ def _get_host_bdf(target_executor, amd_smi_binary: str | None) -> str | None:
     return None
 
 
-def _launch_tenant_containers(target_executor, image_q: str, shared_dir_q: str) -> list[str]:
+def _launch_tenant_containers(target_executor, image_q: str, shared_dir: PurePosixPath) -> list[str]:
     """Launch all tenant containers detached; return list of container IDs."""
     container_ids: list[str] = []
+    shared_dir_q = shlex.quote(str(shared_dir))
     for i in range(1, _NUM_CONTAINERS + 1):
         seed = 1000 * i
         run_cmd = (
@@ -118,14 +120,14 @@ def _wait_containers_and_check(target_executor, container_ids: list[str]) -> Non
     assert not exit_failures, "[Scenario 1] One or more containers failed:\n" + "\n".join(exit_failures)
 
 
-def _verify_results_files(target_executor, shared_dir: str, host_bdf: str | None) -> None:
+def _verify_results_files(target_executor, shared_dir: PurePosixPath, host_bdf: str | None) -> None:
     """Read results files from shared dir and assert GPU identity constraints."""
     pci_bus_ids: list[str] = []
     device_counts: list[tuple[int, str]] = []
 
     for i in range(1, _NUM_CONTAINERS + 1):
-        results_path = f"{shared_dir}/tenant_{i}.results"
-        cat_result = target_executor.run(f"cat {shlex.quote(results_path)}", timeout=15)
+        results_path = shared_dir / f"tenant_{i}.results"
+        cat_result = target_executor.run(f"cat {shlex.quote(str(results_path))}", timeout=15)
         if not cat_result.ok:
             pytest.fail(
                 f"[Scenario 1] Could not read results file for tenant_{i}: "
@@ -167,12 +169,14 @@ def _run_scenario_1(target_executor, image_q: str, amd_smi_binary: str | None) -
     assert mktemp_result.ok, (
         f"[Scenario 1] mktemp -d failed (exit={mktemp_result.exit_code}):\n" f"{mktemp_result.stderr[:500]}"
     )
-    shared_dir = mktemp_result.stdout.strip()
-    shared_dir_q = shlex.quote(shared_dir)
+    shared_dir_value = mktemp_result.stdout.strip()
+    assert shared_dir_value, "[Scenario 1] mktemp -d returned an empty path"
+    shared_dir = PurePosixPath(shared_dir_value)
+    shared_dir_q = shlex.quote(str(shared_dir))
     container_ids: list[str] = []
 
     try:
-        container_ids = _launch_tenant_containers(target_executor, image_q, shared_dir_q)
+        container_ids = _launch_tenant_containers(target_executor, image_q, shared_dir)
         _wait_containers_and_check(target_executor, container_ids)
         _verify_results_files(target_executor, shared_dir, host_bdf)
 
@@ -232,8 +236,6 @@ def test_container_multi_tenant(
     target_executor,
     docker_image: str,
     amd_smi_binary,
-    gpu_arch,
-    tmp_path,
 ):
     """Container multi-tenant GPU robustness test: concurrent integrity + HIP IPC sharing.
 
