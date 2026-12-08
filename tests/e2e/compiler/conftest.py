@@ -261,16 +261,21 @@ def hip_basic_spirv_build(cmake_build_dir, rock_dir: str, rocm_examples_repo, bu
 def bf16_topk_hip_source() -> str:
     """Return the absolute path to the bf16 top-K comparator-pattern HIP source."""
     path = pathlib.Path(__file__).resolve().parent / "src" / "bf16_topk_pattern.hip"
-    assert path.is_file(), f"bf16 top-K pattern source not found: {path}"
+    if not path.is_file():
+        pytest.fail(f"bf16 top-K pattern source not found: {path}")
     return str(path)
 
 
 @pytest.fixture(scope="session")
-def bf16_topk_hipcc_path(rock_dir: str) -> str:
+def bf16_topk_hipcc_path(request: pytest.FixtureRequest, rock_dir: str) -> str:
     """Return the absolute path to hipcc inside the configured ROCm install.
 
     Resolves both Linux-style ``hipcc`` and Windows ``hipcc.exe``.
     """
+    if not request.config.getoption("--gpu-arch", default=None):
+        pytest.skip("test_bf16_topk_compile_matrix requires --gpu-arch; skipping.")
+    if not rock_dir:
+        pytest.fail("bf16_topk_hipcc_path requires --rock-dir to be set.")
     bin_dir = pathlib.Path(rock_dir) / "bin"
     candidates = [bin_dir / "hipcc.exe", bin_dir / "hipcc"]
     for path in candidates:

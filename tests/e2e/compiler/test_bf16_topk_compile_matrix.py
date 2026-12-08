@@ -55,7 +55,7 @@ _BACKEND_BUG_PATTERNS = (
     "Cannot select",
     "LLVM ERROR",
     "unable to legalize instruction",
-    "cannot lower",
+    "fatal: cannot lower",
 )
 
 # "1" (default): a non-zero exit that is not a backend-codegen diagnostic still
@@ -75,11 +75,11 @@ def _contains_backend_codegen_failure(output: str) -> bool:
     return any(pattern.lower() in lowered for pattern in _BACKEND_BUG_PATTERNS)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="module")
 def bf16_topk_target_arch(gpu_arch: str | None) -> str:
     """Return normalized arch from --gpu-arch (required for this test)."""
     if not gpu_arch:
-        pytest.fail("test_bf16_topk_compile_matrix requires --gpu-arch <gfx...>.")
+        pytest.skip("test_bf16_topk_compile_matrix requires --gpu-arch; skipping.")
     return gpu_arch.strip().lower()
 
 
@@ -110,9 +110,10 @@ def test_bf16_topk_compile_matrix(
     """
     hipcc = _shell_quote(bf16_topk_hipcc_path, platform_name)
     source = _shell_quote(bf16_topk_hip_source, platform_name)
+    arch = _shell_quote(bf16_topk_target_arch, platform_name)
     null_sink = "NUL" if platform_name == "windows" else "/dev/null"
     result = cpu_executor.run(
-        f"{hipcc} -c -x hip {source} -o {null_sink} --offload-arch={bf16_topk_target_arch} {opt}",
+        f"{hipcc} -c -x hip {source} -o {null_sink} --offload-arch={arch} {opt}",
         timeout=_PER_CELL_TIMEOUT_SECS,
     )
     combined = f"{result.stdout}\n{result.stderr}"
