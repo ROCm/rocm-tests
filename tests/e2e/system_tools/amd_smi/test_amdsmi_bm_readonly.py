@@ -33,7 +33,7 @@ Validates:
    GPU(s) reserved for the test, ``amd-smi process`` shows it with one PID and at least
    the VRAM it allocated on each of them and on no other GPU; after it exits they are
    idle again.
-5. ``test_amdsmi_bm_monitor_vs_metric``: without a workload, every GPU's
+5. ``test_amdsmi_bm_monitor_vs_metric``: without a workload, the reserved GPU(s)'
    ``monitor --json`` values match ``metric --json`` read before and after it.
 6. ``test_amdsmi_bm_monitor_workload`` and ``test_amdsmi_bm_workload_views`` (weekly):
    the 24 ``AMDSMI_monitor_qt*_workload`` subtests, the plain ``amd-smi`` process table
@@ -41,7 +41,7 @@ Validates:
    the test.
 
 The subtests that need an idle GPU check only the GPU(s) reserved for the test, which
-the ``reserved_gpus`` fixture finds in amd-smi by PCI BDF.
+the ``reserved_gpus`` fixture finds in amd-smi by the PCI BDF rocminfo prints.
 
 Bad pages are checked read-only (``AMDSMI_badpages_json`` and ``AMDSMI_badpages_csv``):
 no subtest injects RAS errors, because retired pages stay until an operator clears them.
@@ -1048,57 +1048,74 @@ _APU_METRIC_NA_FIELDS = frozenset({"hotspot_temperature", "gfx_clk", "mem_clock"
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("subtest", sorted(_MONITOR_VS_METRIC))
 def test_amdsmi_bm_monitor_vs_metric(
-    target_executor, amd_smi_binary: str, ld_path: dict, gpu_arch: str | None, subtest: str
+    target_executor, amd_smi_binary: str, ld_path: dict, gpu_arch: str | None, reserved_gpus: list[int], subtest: str
 ):
-    """Without a workload, every GPU's ``amd-smi monitor`` values match ``amd-smi metric``.
+    """Without a workload, ``amd-smi monitor`` values match ``amd-smi metric`` on the reserved GPU(s).
 
-    A value that is ``N/A`` in one must be ``N/A`` in the other, and other values may
+    Both run with ``-g`` for the GPU(s) reserved for the test, so work on other GPUs
+    does not count. A value that is ``N/A`` in one must be ``N/A`` in the other, and other values may
     differ by at most 10 (W, C, MHz, %, GB or a count). ``metric`` is read before and
     after ``monitor``, and a monitor value may sit anywhere within 10 of the range the
     two metric readings span, so a reading that is still settling (power right after a
-    GPU load) does not count as a disagreement. On gfx115x APUs, ``metric`` reporting
+    GPU load) does not count as a disagreement. An idle GPU's clock can still move by
+    more than that between two calls, so the comparison runs up to three times and a
+    field fails only if it disagrees in every run. On gfx115x APUs, ``metric`` reporting
     ``hotspot_temperature``, ``gfx_clk`` or ``mem_clock`` as ``N/A`` where ``monitor`` has a
     value is a known amd-smi issue and reports as xfail; any other disagreement fails.
     """
     apu = (gpu_arch or "").startswith("gfx115")
-    args = _MONITOR_VS_METRIC[subtest]
+    gpus = _gpu_option(reserved_gpus)
+    args = f"{_MONITOR_VS_METRIC[subtest]} {gpus}"
 
     def metric_snapshot() -> dict:
-        doc = json.loads(run_amd_smi(target_executor, amd_smi_binary, ld_path, "metric --json"))
+        doc = json.loads(run_amd_smi(target_executor, amd_smi_binary, ld_path, f"metric --json {gpus}"))
         return {record.get("gpu"): record for record in gpu_records(doc)}
 
-    before = metric_snapshot()
-    monitor: dict = {}
-    for row in gpu_records(json.loads(run_amd_smi(target_executor, amd_smi_binary, ld_path, args))):
-        monitor.setdefault(row.get("gpu"), row)
-    after = metric_snapshot()
-    assert monitor, f"amd-smi {args} lists no GPU"
-    assert (
-        set(monitor) == set(before) == set(after)
-    ), f"amd-smi {args} lists GPUs {sorted(monitor)}, metric --json lists {sorted(before)}"
-    problems = []
-    known = []
-    compared = 0
-    for gpu, row in sorted(monitor.items()):
-        for field, path in _METRIC_PATHS.items():
-            if field not in row:
-                continue
-            compared += 1
-            shown = _reading(row[field])
-            readings = [_reading(_dig(snap[gpu], path)) for snap in (before, after)]
-            numbers = [value for value in readings if value is not None]
-            agrees = not numbers if shown is None else bool(numbers) and min(numbers) - 10 <= shown <= max(numbers) + 10
-            if not agrees:
-                message = (
-                    f"GPU {gpu} {field}: monitor {row[field]} vs metric "
-                    f"{_dig(before[gpu], path)} before and {_dig(after[gpu], path)} after"
+    def compare() -> tuple[dict[tuple, str], list[str]]:
+        before = metric_snapshot()
+        monitor: dict = {}
+        for row in gpu_records(json.loads(run_amd_smi(target_executor, amd_smi_binary, ld_path, args))):
+            monitor.setdefault(row.get("gpu"), row)
+        after = metric_snapshot()
+        assert monitor, f"amd-smi {args} lists no GPU"
+        assert (
+            set(monitor) == set(before) == set(after) == set(reserved_gpus)
+        ), f"amd-smi {args} lists GPUs {sorted(monitor)}, metric --json {gpus} lists {sorted(before)}"
+        problems: dict[tuple, str] = {}
+        known = []
+        compared = 0
+        for gpu, row in sorted(monitor.items()):
+            for field, path in _METRIC_PATHS.items():
+                if field not in row:
+                    continue
+                compared += 1
+                shown = _reading(row[field])
+                readings = [_reading(_dig(snap[gpu], path)) for snap in (before, after)]
+                numbers = [value for value in readings if value is not None]
+                agrees = (
+                    not numbers if shown is None else bool(numbers) and min(numbers) - 10 <= shown <= max(numbers) + 10
                 )
-                if apu and field in _APU_METRIC_NA_FIELDS and shown is not None and not numbers:
-                    known.append(message)
-                else:
-                    problems.append(message)
-    assert compared, f"amd-smi {args} prints none of the fields metric reports"
-    assert not problems, f"amd-smi {args} disagrees with metric --json:\n" + "\n".join(problems + known)
+                if not agrees:
+                    message = (
+                        f"GPU {gpu} {field}: monitor {row[field]} vs metric "
+                        f"{_dig(before[gpu], path)} before and {_dig(after[gpu], path)} after"
+                    )
+                    if apu and field in _APU_METRIC_NA_FIELDS and shown is not None and not numbers:
+                        known.append(message)
+                    else:
+                        problems[(gpu, field)] = message
+        assert compared, f"amd-smi {args} prints none of the fields metric reports"
+        return problems, known
+
+    problems, known = compare()
+    for _ in range(2):
+        if not problems:
+            break
+        again, known = compare()
+        problems = {key: again[key] for key in problems if key in again}
+    assert not problems, f"amd-smi {args} disagrees with metric --json in three runs:\n" + "\n".join(
+        list(problems.values()) + known
+    )
     if known:
         pytest.xfail("amd-smi metric reports N/A where amd-smi monitor has a value on this APU: " + "; ".join(known))
 
