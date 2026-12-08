@@ -246,6 +246,7 @@ def hip_basic_spirv_build(cmake_build_dir, rock_dir: str, rocm_examples_repo, bu
 
     return _build
 
+
 @pytest.fixture(scope="session")
 def hipcc_cxx_binaries(cmake_build_dir, rock_dir: str, built_binary) -> dict[str, str]:
     """Build ``src/hipcc_cxx_different_compiler`` with ``<rock_dir>/bin/hipcc`` as the CMake CXX compiler.
@@ -268,6 +269,7 @@ def hipcc_cxx_binaries(cmake_build_dir, rock_dir: str, built_binary) -> dict[str
         sync_dirs=[_HIPCC_CXX_SRC_DIR],
     )
     return {name: built_binary(os.path.join(build_dir, name), name) for name in ("hip_test", "hip_test_cxx")}
+
 
 # ---------------------------------------------------------------------------
 # bf16 top-K compile-matrix fixtures — used by test_bf16_topk_compile_matrix.py.
