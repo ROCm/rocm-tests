@@ -27,7 +27,9 @@ THE SOFTWARE.
 
 #include <cstdio>
 #include <cstdlib>
+#ifndef _WIN32
 #include <dirent.h>
+#endif
 #include <string>
 #include <sys/stat.h>
 #include <vector>
@@ -64,18 +66,31 @@ bool fileExists(const std::string& path) {
     return stat(path.c_str(), &st) == 0;
 }
 
+#ifdef _WIN32
+constexpr const char* kNonexistentFile = "C:\\nonexistent_dir\\hip_invalid_codeobj_test.co";
+#else
 constexpr const char* kNonexistentFile = "/tmp/hip_invalid_codeobj_test.co";
+#endif
 std::string getRocmPath() {
     const char* env = std::getenv("ROCM_PATH");
     if (env && env[0] != '\0')
         return env;
+#ifdef _WIN32
+    return "";
+#else
     return "/opt/rocm";
+#endif
 }
 
 // hipBLASLt ships HSACO files under a per-arch subdirectory:
 //   ${ROCM_PATH}/lib/hipblaslt/library/<arch>/Kernels.so-000-<arch>.hsaco
 std::string getHipblasltLibDir(const std::string& arch) {
+#ifdef _WIN32
+    // On Windows the hipBLASLt code objects live under bin/hipblaslt/library/<arch>.
+    return getRocmPath() + "\\bin\\hipblaslt\\library\\" + arch;
+#else
     return getRocmPath() + "/lib/hipblaslt/library/" + arch;
+#endif
 }
 
 std::string getGpuArch() {
