@@ -15,6 +15,8 @@ Validates:
 Platform: gfx906, gfx908, gfx90a, gfx942 and gfx950; other GPUs skip. The arch comes from
 ``--gpu-arch``, else from rocminfo. Only gfx90a, gfx942 and gfx950 switch XNACK per process. MI50
 (gfx906) and MI100 (gfx908) keep their boot-time XNACK mode, so their ``HSA_XNACK=1`` cases skip.
+The ``xnack-off`` cases skip on an APU (MI300A) and on a host booted with ``amdgpu.noretry=0``,
+where XNACK is on without ``HSA_XNACK``.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/hip_runtime/:
     hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
@@ -50,6 +52,17 @@ _GPU_NAME_RE = re.compile(r"Name:\s*(gfx[0-9a-f]+)")
 _SUPPORTED_ARCHS = frozenset({"gfx906", "gfx908", "gfx90a", "gfx942", "gfx950"})
 # amdgpu switches XNACK per process only on these; gfx906 and gfx908 keep the boot-time mode.
 _XNACK_PER_PROCESS_ARCHS = frozenset({"gfx90a", "gfx942", "gfx950"})
+_APU_RE = re.compile(r"Memory Properties:\s*APU")
+
+
+def _xnack_on_by_default(target_executor, rocminfo_out: str) -> str | None:
+    """Why XNACK is on with ``HSA_XNACK`` unset on this node, or ``None``."""
+    if _APU_RE.search(rocminfo_out):
+        return "the GPU is an APU"
+    noretry = target_executor.run("cat /sys/module/amdgpu/parameters/noretry", timeout=30.0)
+    if noretry.ok and (noretry.stdout or "").strip() == "0":
+        return "amdgpu runs with noretry=0"
+    return None
 
 
 @pytest.mark.runtime.fast
@@ -78,6 +91,9 @@ def test_hmm_sanity(
         pytest.skip(f"{arch} is not one of the supported targets ({', '.join(sorted(_SUPPORTED_ARCHS))})")
     if xnack and arch not in _XNACK_PER_PROCESS_ARCHS:
         pytest.skip(f"{arch} keeps its boot-time XNACK mode, so HSA_XNACK=1 cannot switch it")
+    on_by_default = None if xnack else _xnack_on_by_default(target_executor, agents.stdout or "")
+    if on_by_default:
+        pytest.skip(f"{on_by_default}, so XNACK is on with HSA_XNACK unset")
 
     binary = rocminfo if tool == "rocminfo" else hip_info_binary
     xnack_env = ["HSA_XNACK=1"] if xnack else ["-u", "HSA_XNACK"]
