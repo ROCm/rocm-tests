@@ -1,0 +1,502 @@
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""
+conftest.py -- Build fixtures for tests/e2e/roc_optiq/.
+
+Clones roc-optiq, injects the C++ test stubs, and builds the
+``roc-optiq-tests`` target once per session using the framework's
+remote-aware ``external_build`` fixture so the build runs on the same
+node that will execute the test (local or SSH).
+
+All file operations (stub copy, header patching, cmake) run via a single
+shell script dispatched through ``cmake_executor.run()`` when remote or
+``_blocking_stream_run()`` locally — no ``pathlib`` or ``subprocess`` calls
+are made against remote paths on the coordinator.
+
+Prerequisites:
+    Install the required system packages before running (once per node):
+
+        pytest ... --pre-install pkg=cmake,build-essential,xvfb,libgl1-mesa-dev,libvulkan-dev,libglfw3-dev,ninja-build
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import pathlib
+import shlex
+import textwrap
+
+import pytest
+
+from framework.executors.background_process import _blocking_stream_run
+
+logger = logging.getLogger(__name__)
+
+_ROC_OPTIQ_URL = "https://github.com/ROCm/roc-optiq.git"
+_ROC_OPTIQ_REF = "main"
+_SUBDIR = "roc_optiq"
+_TEST_BINARY_NAME = "roc-optiq-tests"
+
+# Stub registry — stem → exact Register function name as declared in each .h file.
+# Only the stubs required for this test (roc_optiq_tooltip_column_test) are listed.
+# Additional test stubs will be added in future PRs.
+_STUB_REGISTRY = [
+    ("compute_metric_tooltip_column_test", "RegisterMetricTooltipColumnTests"),
+]
+_STUB_STEMS = [stem for stem, _ in _STUB_REGISTRY]
+
+# Real C++ stub sources shipped alongside this test area (always on the coordinator).
+_TESTSTUB_DIR = pathlib.Path(__file__).resolve().parent / "testlib"
+
+
+# ---------------------------------------------------------------------------
+# Build + patch script
+#
+# Everything that must run ON THE BUILD NODE lives here as a single shell
+# script.
+# cmake_executor.run() (remote) or _blocking_stream_run() (local) so there
+# are zero coordinator-side pathlib reads/writes against remote paths.
+#
+# The Python patch helper (_PATCH_SCRIPT) is embedded as a heredoc so Python
+# string-manipulation logic (regex, replace) runs on the build node where
+# the files actually live.
+# ---------------------------------------------------------------------------
+
+# Python script that patches the upstream roc-optiq headers and test_main.cpp.
+# Runs on the build node via "python3 <(cat <<'EOF' ... EOF)".
+_PATCH_SCRIPT = r"""
+import re, sys, pathlib, subprocess
+
+repo_root = pathlib.Path(sys.argv[1])
+
+# Restore upstream files to git state before patching so stale content from
+# previous runs does not accumulate.  app_tests.cpp must be restored here
+# because earlier iterations may have appended calls outside function scope.
+upstream_files_to_restore = [
+    "src/view/test/rocprofvis_view_test_access.h",
+    "src/app/test/app_tests.cpp",
+]
+for upstream_file_rel in upstream_files_to_restore:
+    upstream_file_abs = repo_root / upstream_file_rel
+    if upstream_file_abs.is_file():
+        subprocess.run(
+            ["git", "checkout", "--", upstream_file_rel],
+            cwd=str(repo_root),
+            check=False,
+        )
+
+# ── rocprofvis_view_test_access.h ────────────────────────────────────────────
+access_path = repo_root / "src" / "view" / "test" / "rocprofvis_view_test_access.h"
+if access_path.is_file():
+    content = access_path.read_text(encoding="utf-8")
+
+    # 4a: MetricColumnCount
+    if "MetricColumnCount" not in content:
+        old = "    int SortOrder() const { return v.m_sort_order; }"
+        new = (
+            "    int    SortOrder()         const { return v.m_sort_order; }\n"
+            "    size_t MetricColumnCount() const { return v.m_metrics_params.size(); }"
+        )
+        content = content.replace(old, new, 1)
+        print("view_test_access.h: added MetricColumnCount()")
+
+    # 4b: Pin() next to Unpin()
+    wrong_pin = (
+        "\n    void Pin(const MetricId& metric_id)\n"
+        "    {\n"
+        "        v.m_pinned_metrics.insert(metric_id);\n"
+        "        v.m_pinned_metric_table.RefillTable(v.m_pinned_metrics);\n"
+        "    }"
+    )
+    if wrong_pin in content and "m_sort_column_index" in content:
+        compute_table_view_peer_pos = content.find("struct ComputeTableViewTestPeer")
+        wrong_pin_pos = content.find(wrong_pin)
+        if 0 <= wrong_pin_pos < compute_table_view_peer_pos:
+            content = content.replace(wrong_pin, "", 1)
+            print("view_test_access.h: removed misplaced Pin()")
+    unpin = (
+        "    void Unpin(const MetricId& id)\n"
+        "    {\n"
+        "        v.m_pinned_metrics.erase(id);\n"
+        "        v.m_pinned_metric_table.RefillTable(v.m_pinned_metrics);\n"
+        "    }"
+    )
+    pin = (
+        "    void Pin(const MetricId& metric_id)\n"
+        "    {\n"
+        "        v.m_pinned_metrics.insert(metric_id);\n"
+        "        v.m_pinned_metric_table.RefillTable(v.m_pinned_metrics);\n"
+        "    }"
+    )
+    if "void Pin(" not in content and unpin in content:
+        content = content.replace(unpin, unpin + "\n" + pin, 1)
+        print("view_test_access.h: added Pin()")
+
+    # 4c: NotificationManagerTestPeer + include
+    if "rocprofvis_notification_manager.h" not in content:
+        tab_container_include = '#include "widgets/rocprofvis_tab_container.h"'
+        if tab_container_include in content:
+            content = content.replace(
+                tab_container_include,
+                '#include "widgets/rocprofvis_notification_manager.h"\n' + tab_container_include,
+                1,
+            )
+            print("view_test_access.h: added notification_manager include")
+    if "NotificationManagerTestPeer" not in content:
+        notification_peer_block = (
+            "\nstruct NotificationManagerTestPeer\n"
+            "{\n"
+            "    NotificationManager& v;\n"
+            "    size_t Count() const { return v.m_notifications.size(); }\n"
+            "    void   ClearAll() { v.ClearAll(); }\n"
+            "    bool HasMessageContaining(const std::string& needle) const\n"
+            "    {\n"
+            "        for(const auto& note : v.m_notifications)\n"
+            '            if(note.message.find(needle) != std::string::npos) return true;\n'
+            "        return false;\n"
+            "    }\n"
+            "};\n"
+        )
+        namespace_view_close = "}  // namespace View"
+        if namespace_view_close in content:
+            content = content.replace(namespace_view_close, notification_peer_block + "\n" + namespace_view_close, 1)
+            print("view_test_access.h: added NotificationManagerTestPeer")
+
+    # 4e: SolTablePtr / SolTableClientId
+    if "SolTableClientId" not in content:
+        kd = (
+            "    KernelMetricTable* KernelMetricTablePtr() const "
+            "{ return v.m_kernel_metric_table.get(); }"
+        )
+        if kd in content:
+            content = content.replace(
+                kd,
+                kd
+                + "\n    MetricTableWidget* SolTablePtr() const { return v.m_sol_table.get(); }\n"
+                + "    uint64_t SolTableClientId() const\n"
+                + "    { return v.m_sol_table ? v.m_sol_table->GetClientId() : 0; }",
+                1,
+            )
+            print("view_test_access.h: added SolTablePtr/SolTableClientId")
+
+    access_path.write_text(content, encoding="utf-8")
+
+# ── rocprofvis_notification_manager.h ────────────────────────────────────────
+notification_manager_path = repo_root / "src" / "view" / "src" / "widgets" / "rocprofvis_notification_manager.h"
+if notification_manager_path.is_file():
+    content = notification_manager_path.read_text(encoding="utf-8")
+    if "friend struct NotificationManagerTestPeer" not in content:
+        friend_declaration = "\n    friend struct NotificationManagerTestPeer;"
+        friend_added = False
+        exact_uid_anchor = "    uint64_t                 m_next_uid;"
+        if exact_uid_anchor in content:
+            content = content.replace(exact_uid_anchor, exact_uid_anchor + "\n" + friend_declaration, 1)
+            friend_added = True
+            print("notification_manager.h: added friend (exact anchor)")
+        if not friend_added:
+            uid_field_match = re.search(r"(^[ \t]*uint64_t\s+m_next_uid\s*;[ \t]*$)", content, re.MULTILINE)
+            if uid_field_match:
+                insert_pos = uid_field_match.end()
+                content = content[:insert_pos] + "\n" + friend_declaration + content[insert_pos:]
+                friend_added = True
+                print("notification_manager.h: added friend (regex)")
+        if not friend_added:
+            class_close_match = re.search(r"(class\s+NotificationManager\b.*?)(\n\};)", content, re.DOTALL)
+            if class_close_match:
+                class_close_pos = class_close_match.start(2)
+                content = content[:class_close_pos] + friend_declaration + content[class_close_pos:]
+                friend_added = True
+                print("notification_manager.h: added friend (class-close fallback)")
+        if friend_added:
+            notification_manager_path.write_text(content, encoding="utf-8")
+    else:
+        print("notification_manager.h: friend already present")
+
+# ── test_main.cpp ─────────────────────────────────────────────────────────────
+test_main_path = repo_root / "src" / "app" / "test" / "test_main.cpp"
+if test_main_path.is_file():
+    content = test_main_path.read_text(encoding="utf-8")
+    if '"test-name"' not in content:
+        old_run_tests_option = (
+            '    result &= cli_parser.AddOption(\n'
+            '        "t", "run-tests",\n'
+            '        "Run all registered UI tests headlessly, print results, and exit", false);'
+        )
+        new_run_tests_option = (
+            '    result &= cli_parser.AddOption(\n'
+            '        "t", "run-tests",\n'
+            '        "Run all registered UI tests headlessly, print results, and exit", false);\n'
+            '    result &= cli_parser.AddOption(\n'
+            '        "n", "test-name",\n'
+            '        "Run only the named test (category/name or just name)", true);'
+        )
+        if old_run_tests_option in content:
+            content = content.replace(old_run_tests_option, new_run_tests_option, 1)
+            old_queue_tests_call = (
+                '                            ImGuiTestEngine_QueueTests(\n'
+                '                                engine, ImGuiTestGroup_Tests, nullptr,\n'
+                '                                ImGuiTestRunFlags_RunFromCommandLine);'
+            )
+            new_queue_tests_call = (
+                '                            const char* name_filter = nullptr;\n'
+                '                            std::string filter_str;\n'
+                '                            if(cli_parser.WasOptionFound("test-name") &&\n'
+                '                               !cli_parser.GetOptionValue("test-name").empty())\n'
+                '                            {\n'
+                '                                filter_str = cli_parser.GetOptionValue("test-name");\n'
+                '                                name_filter = filter_str.c_str();\n'
+                '                            }\n'
+                '                            ImGuiTestEngine_QueueTests(\n'
+                '                                engine, ImGuiTestGroup_Tests, name_filter,\n'
+                '                                ImGuiTestRunFlags_RunFromCommandLine);'
+            )
+            if old_queue_tests_call in content:
+                content = content.replace(old_queue_tests_call, new_queue_tests_call, 1)
+            test_main_path.write_text(content, encoding="utf-8")
+            print("test_main.cpp: added --test-name filter")
+    else:
+        print("test_main.cpp: --test-name already present")
+
+    content = test_main_path.read_text(encoding="utf-8")
+    old_print_all_results = (
+        '                                std::cout << "  [" << status << "] " << test->Category\n'
+        '                                          << "/" << test->Name << "\\n";'
+    )
+    new_print_known_only = (
+        '                                if(strcmp(status, "UNKNOWN") != 0)\n'
+        '                                    std::cout << "  [" << status << "] " << test->Category\n'
+        '                                              << "/" << test->Name << "\\n";'
+    )
+    if old_print_all_results in content:
+        content = content.replace(old_print_all_results, new_print_known_only, 1)
+        test_main_path.write_text(content, encoding="utf-8")
+        print("test_main.cpp: suppressed [UNKNOWN] lines")
+
+# ── app_tests.cpp ─────────────────────────────────────────────────────────────
+app_tests_path = repo_root / "src" / "app" / "test" / "app_tests.cpp"
+if app_tests_path.is_file():
+    content = app_tests_path.read_text(encoding="utf-8")
+    for stub_stem, register_func in [("compute_metric_tooltip_column_test", "RegisterMetricTooltipColumnTests")]:
+        stub_include_line = f'#include "{stub_stem}.h"'
+        if register_func not in content:
+            view_test_access_include = '#include "rocprofvis_view_test_access.h"'
+            if view_test_access_include in content:
+                replacement = view_test_access_include + f"\n{stub_include_line}"
+                content = content.replace(view_test_access_include, replacement, 1)
+            else:
+                content += f"\n{stub_include_line}\n"
+            print(f"app_tests.cpp: added #include for {stub_stem}")
+        register_call = f"{register_func}(e);"
+        if register_call not in content:
+            if content.rstrip().endswith("}"):
+                content = content.rstrip()[:-1].rstrip() + f"\n    {register_call}\n}}\n"
+            print(f"app_tests.cpp: added {register_call}")
+    app_tests_path.write_text(content, encoding="utf-8")
+
+# ── CMakeLists.txt ────────────────────────────────────────────────────────────
+cmake_lists_path = repo_root / "CMakeLists.txt"
+if cmake_lists_path.is_file():
+    content = cmake_lists_path.read_text(encoding="utf-8")
+    for stub_stem in ["compute_metric_tooltip_column_test"]:
+        stub_cpp_cmake_ref = f"src/app/test/{stub_stem}.cpp"
+        if stub_cpp_cmake_ref not in content:
+            cmake_anchors_to_try = [
+                "src/app/test/compute_metric_tooltip_column_test.cpp)",
+                "src/app/test/optiq_welcome_test.cpp)",
+                "src/app/test/app_tests.cpp)",
+            ]
+            for cmake_anchor in cmake_anchors_to_try:
+                if cmake_anchor in content:
+                    new_cmake_anchor = cmake_anchor.rstrip(")") + " " + stub_cpp_cmake_ref + ")"
+                    content = content.replace(cmake_anchor, new_cmake_anchor, 1)
+                    print(f"CMakeLists.txt: added {stub_cpp_cmake_ref}")
+                    break
+    cmake_lists_path.write_text(content, encoding="utf-8")
+"""
+
+
+def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: int, stub_contents: dict) -> str:
+    """Return the shell script that runs on the build node.
+
+    All file operations (stub copy, header patching, cmake) happen inside
+    this script so they execute on whichever node cmake_executor targets —
+    no coordinator-side pathlib reads/writes against remote paths.
+
+    ``stub_contents`` maps filename → file content (read on the coordinator
+    from _TESTSTUB_DIR, which always exists locally).
+    """
+    # Embed stub file contents as heredocs so they are written on the build node.
+    # All other patching (app_tests.cpp, CMakeLists.txt, header files) is done
+    # inside _PATCH_SCRIPT so Python handles the precise string insertions.
+    stub_writes = []
+    for filename, content in stub_contents.items():
+        dest = f"{repo_dir_str}/src/app/test/{filename}"
+        stub_writes.append(
+            f"cat > {shlex.quote(dest)} << 'ROCM_STUB_HEREDOC_END'\n" f"{content}\n" f"ROCM_STUB_HEREDOC_END"
+        )
+
+    # Embed _PATCH_SCRIPT as a heredoc executed by python3.
+    patch_script_heredoc = (
+        f"python3 - {shlex.quote(repo_dir_str)} << 'ROCM_PATCH_SCRIPT_END'\n"
+        f"{_PATCH_SCRIPT}\n"
+        f"ROCM_PATCH_SCRIPT_END"
+    )
+
+    stubs_block = "\n".join(stub_writes)
+
+    return textwrap.dedent(f"""\
+        set -eu
+        LC_ALL=C
+        export LC_ALL
+
+        # ── submodules ────────────────────────────────────────────────────────
+        echo "roc_optiq: git submodule update --init --recursive"
+        git -C {shlex.quote(repo_dir_str)} submodule update --init --recursive
+
+        # ── stub files ────────────────────────────────────────────────────────
+        echo "roc_optiq: writing stub files"
+        {stubs_block}
+
+        # ── header + test_main patches (Python) ───────────────────────────────
+        echo "roc_optiq: patching upstream headers"
+        {patch_script_heredoc}
+
+        # ── cmake ─────────────────────────────────────────────────────────────
+        mkdir -p {shlex.quote(build_dir_str)}
+        echo "roc_optiq: cmake configure"
+        cmake \\
+          -DCMAKE_BUILD_TYPE=Debug \\
+          -DBUILD_TESTING=ON \\
+          -DROCPROFVIS_ENABLE_UI_TESTS=ON \\
+          -DGLFW_LINK_STATIC=ON \\
+          -DROCM_PATH={shlex.quote(rock_dir)} \\
+          -DCMAKE_PREFIX_PATH={shlex.quote(rock_dir)} \\
+          -S {shlex.quote(repo_dir_str)} -B {shlex.quote(build_dir_str)}
+
+        echo "roc_optiq: cmake build"
+        cmake --build {shlex.quote(build_dir_str)} \\
+          --target {shlex.quote(_TEST_BINARY_NAME)} \\
+          --parallel {jobs}
+        """)
+
+
+def _run_build(cmd: str, *, cmake_executor, timeout: float, log_path: str) -> None:
+    """Dispatch the build script to the correct node.
+
+    Uses ``cmake_executor.run()`` for remote nodes, ``_blocking_stream_run()``
+    locally.  Never calls subprocess directly.
+    """
+    logger.info("roc_optiq: build -> %s", log_path)
+    if cmake_executor is not None:
+        result = cmake_executor.run(cmd, timeout=timeout, stream=True)
+        if not result.ok:
+            pytest.fail(
+                f"roc_optiq: build failed on remote (exit={result.exit_code}):\n"
+                f"stdout: {result.stdout[-4000:]}\nstderr: {result.stderr[-2000:]}"
+            )
+        return
+
+    result = _blocking_stream_run(
+        command=cmd,
+        env=os.environ.copy(),
+        cwd=None,
+        timeout=timeout,
+        stream_stdout=True,
+        stream_stderr=True,
+        log_path=log_path,
+    )
+    if not result.ok:
+        pytest.fail(
+            f"roc_optiq: build failed locally (exit={result.exit_code}). Log: {log_path}\n"
+            f"stdout: {result.stdout[-4000:]}\nstderr: {result.stderr[-2000:]}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Session-scoped fixture
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="session")
+def roc_optiq_build(
+    compiler_build_dir,
+    framework_config,
+    external_build,
+    cmake_executor,
+    rock_dir: str,
+) -> dict:
+    """Clone, patch, and build roc-optiq-tests once per session.
+
+    All file operations — stub copy, header patching, cmake — run inside the
+    script on the build node so there are no coordinator-side reads/writes
+    against remote paths.  Stub file contents are read from _TESTSTUB_DIR
+    on the coordinator (always local) and embedded as heredocs in the script.
+
+    Prerequisites — install once per node with ``--pre-install``:
+
+        pytest ... --pre-install pkg=cmake,build-essential,xvfb,\\
+            libgl1-mesa-dev,libvulkan-dev,libglfw3-dev,ninja-build
+
+    Returns a dict with keys:
+        ``build_dir`` (str): directory containing the roc-optiq-tests binary.
+        ``repo_dir``  (str): root of the cloned roc-optiq source tree.
+        ``rocm_dir``  (str): resolved ROCm install path.
+    """
+    from framework.builder.binary_builder import resolve_parallel_jobs
+
+    build_timeout = float(framework_config.therock.build_timeout_secs)
+
+    # Read stub file contents on the coordinator (always local).
+    if not _TESTSTUB_DIR.is_dir():
+        pytest.fail(
+            f"roc_optiq: testlib directory not found at {_TESTSTUB_DIR}. "
+            "Ensure tests/e2e/roc_optiq/testlib/ is present in the rocm-tests repo."
+        )
+    stub_contents: dict = {}
+    for stem in _STUB_STEMS:
+        for ext in (".h", ".cpp"):
+            fname = f"{stem}{ext}"
+            src = _TESTSTUB_DIR / fname
+            if not src.is_file():
+                pytest.fail(f"roc_optiq: stub file missing: {src}")
+            stub_contents[fname] = src.read_text(encoding="utf-8")
+
+    # clone_repo() clones on the remote host when cmake_executor is set,
+    # locally otherwise.  Returns a path valid on whichever node runs the build.
+    logger.info(
+        "roc_optiq: cloning %s @ %s (first run: ~1 min)",
+        _ROC_OPTIQ_URL,
+        _ROC_OPTIQ_REF,
+    )
+    repo_dir = external_build.clone_repo(
+        _ROC_OPTIQ_URL,
+        f"{_SUBDIR}/roc-optiq",
+        ref=_ROC_OPTIQ_REF,
+        timeout=build_timeout,
+    )
+
+    if cmake_executor is not None and hasattr(cmake_executor, "workspace_path_for"):
+        repo_dir_str = str(cmake_executor.workspace_path_for(repo_dir))
+    else:
+        repo_dir_str = str(pathlib.Path(repo_dir).resolve())
+
+    logger.info("roc_optiq: clone ready at %s", repo_dir_str)
+
+    build_dir_str = str(pathlib.Path(compiler_build_dir).resolve() / _SUBDIR / "build")
+    if cmake_executor is not None and hasattr(cmake_executor, "workspace_path_for"):
+        build_dir_str = str(cmake_executor.workspace_path_for(pathlib.Path(compiler_build_dir) / _SUBDIR / "build"))
+
+    jobs = resolve_parallel_jobs(remote_executor=cmake_executor)
+    log_dir = os.path.join(framework_config.framework.artifact_dir, "roc_optiq")
+    os.makedirs(log_dir, exist_ok=True)
+    log_path = os.path.join(log_dir, "roc-optiq-build.log")
+
+    script = _build_script(repo_dir_str, build_dir_str, rock_dir, jobs, stub_contents)
+    cmd = f"bash -lc {shlex.quote(script)}"
+
+    logger.info("roc_optiq: running submodule init + stub inject + cmake on build node")
+    _run_build(cmd, cmake_executor=cmake_executor, timeout=build_timeout, log_path=log_path)
+
+    return {"build_dir": build_dir_str, "repo_dir": repo_dir_str, "rocm_dir": rock_dir}
