@@ -420,7 +420,8 @@ def hip_sample_spirv(request, hip_sample_spirv_build) -> tuple[str, str]:
 def hip_full_sample(request, hip_sample_build, built_binary, rock_dir: str, gpu_arch: str | None, cmake_executor):
     """Build one ``_FullSample`` of ``test_hip_samples`` with its options; return ``(sample, build_dir)``.
 
-    A sample gated to another arch is skipped before it is built.
+    A sample gated to another arch is skipped before it is built. A sample that picks
+    its own targets gets the session arch, without target features, as ``OFFLOAD_ARCH_STR``.
     """
     sample = request.param
     if sample.only_arch and not (gpu_arch or "").startswith(sample.only_arch):
@@ -428,6 +429,8 @@ def hip_full_sample(request, hip_sample_build, built_binary, rock_dir: str, gpu_
     cmake_args = [arg.format(rock_dir=rock_dir) for arg in sample.cmake_args]
     if sample.fortran:
         cmake_args.append(f"-DCMAKE_Fortran_COMPILER={_fortran_compiler(rock_dir, cmake_executor, sample.path)}")
+    if sample.own_arch_detection and gpu_arch:
+        cmake_args.append(f"-DOFFLOAD_ARCH_STR=--offload-arch={gpu_arch.split(':')[0]}")
     binary = hip_sample_build(
         sample.path,
         sample.executables[0][0],
