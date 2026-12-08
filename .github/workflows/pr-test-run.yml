@@ -456,9 +456,8 @@ jobs:
       runs_on:            ${{ matrix.platform.runs_on }}
       artifact_group:     ${{ matrix.platform.artifact_group }}
       gpu_arch:           ${{ matrix.platform.gpu_arch }}
-      # PR runs: nightly-tier GPU tests only. The hw.gpu guard prevents cpu_only
-      # tests from consuming GPU runner slots. Weekly/soak tests run in the weekly
-      # workflow — they are too long for a PR feedback loop.
+      # PR runs: nightly-tier GPU tests only.
+      # The hw.gpu guard prevents cpu_only tests from consuming GPU runner slots.
       # os.linux: no Windows runners are available for PR runs.
       tests_filters:      "ci.nightly and hw.gpu and os.linux"
       source_repo:        ROCm/rockrel
@@ -472,6 +471,7 @@ jobs:
       # 15-minute session budget: tests run to natural completion until the shared
       # budget is exhausted, then pytest stops and reports partial results.
       pytest_session_timeout_mins: 15
+      pytest_job_timeout_mins: 35  # 15 min session budget + 20 min setup/teardown overhead
       # 10-minute per-test safety net: only kills completely hung/deadlocked tests.
       # The session budget (above) handles the overall time limit.
       pytest_timeout_mins: 10
