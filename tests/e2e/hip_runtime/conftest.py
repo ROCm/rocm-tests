@@ -60,7 +60,7 @@ import shutil
 
 import pytest
 
-from tests.common.rocm_systems import rocm_systems_ref
+from tests.e2e.hip_directed.conftest import _resolve_rocm_systems_ref
 
 logger = logging.getLogger(__name__)
 _SRC_DIR = "tests/e2e/hip_runtime/src"
@@ -309,7 +309,7 @@ def hip_samples_repo(external_build, compiler_build_dir: str, rock_dir: str, cma
     samples_dir = external_build.clone_repo(
         _ROCM_SYSTEMS_URL,
         dest,
-        ref=rocm_systems_ref(rock_dir, cmake_executor, "hip samples"),
+        ref=_resolve_rocm_systems_ref(rock_dir, cmake_executor),
         sparse_subtree=_HIP_SAMPLES_SUBTREE,
     )
     # Cone-mode sparse checkout materialises the files of each parent directory,

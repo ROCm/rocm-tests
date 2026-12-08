@@ -5,12 +5,15 @@
 from __future__ import annotations
 
 import contextlib
+import json
+import logging
 import os
 import pathlib
+import shlex
 
 import pytest
 
-from tests.common.rocm_systems import rocm_systems_ref
+logger = logging.getLogger(__name__)
 
 _ROCM_SYSTEMS_URL = "https://github.com/ROCm/rocm-systems"
 _SUBDIR = "hip_directed"
@@ -25,6 +28,59 @@ _SYSDEPS = "lib/rocm_sysdeps"
 # whole ``build_tests`` meta-target). This keeps the build fast and skips modules
 # like ``coopGrpTest`` that require bleeding-edge HIP headers.
 _EXE_TARGETS = ("DeviceTest", "StreamTest", "MemoryTest1", "ModuleTest")
+
+
+def _read_manifest(rock_dir: str, cmake_executor) -> str | None:
+    """Read the TheRock manifest from the node that owns the ROCm install.
+
+    In ``--remote-node`` mode ``rock_dir`` lives on the remote host, so the file
+    must be read over SSH; a local read would always miss and silently degrade the
+    ref resolution below. Returns ``None`` when the manifest is absent.
+    """
+    manifest = f"{rock_dir}/share/therock/therock_manifest.json"
+    if cmake_executor is not None:
+        result = cmake_executor.run(f"cat {shlex.quote(manifest)}", timeout=60)
+        return result.stdout if result.ok else None
+    try:
+        return pathlib.Path(manifest).read_text()
+    except OSError:
+        return None
+
+
+def _resolve_rocm_systems_ref(rock_dir: str, cmake_executor) -> str:
+    """Pick the rocm-systems ref to clone.
+
+    Order: explicit ``ROCM_TEST_ROCM_SYSTEMS_REF`` env override, else the exact
+    commit the installed ROCm was built from (TheRock manifest ``pin_sha``), else
+    ``develop``. Pinning to the manifest commit keeps the hip-tests source in sync
+    with the installed HIP headers (avoids version skew).
+    """
+    override = os.environ.get("ROCM_TEST_ROCM_SYSTEMS_REF")
+    if override:
+        return override
+    raw = _read_manifest(rock_dir, cmake_executor)
+    if raw is not None:
+        try:
+            data = json.loads(raw)
+            for sm in data.get("submodules", []):
+                name = sm.get("submodule_name", "")
+                url = sm.get("submodule_url", "")
+                if name == "rocm-systems" or "rocm-systems" in url:
+                    sha = sm.get("pin_sha")
+                    if sha:
+                        logger.info("hip_directed: pinning rocm-systems to manifest commit %s", sha)
+                        return sha
+        except ValueError as exc:
+            logger.warning("hip_directed: TheRock manifest is not valid JSON (%s)", exc)
+    # Non-TheRock ROCm installs ship no manifest, so this stays a fallback rather
+    # than a hard failure — but the source may then skew from the installed HIP
+    # headers. Set ROCM_TEST_ROCM_SYSTEMS_REF to pin explicitly.
+    logger.warning(
+        "hip_directed: no rocm-systems pin_sha found in %s; falling back to 'develop', "
+        "which may skew from the installed HIP headers",
+        rock_dir,
+    )
+    return "develop"
 
 
 @contextlib.contextmanager
@@ -54,7 +110,7 @@ def _single_visible_gpu():
 def hip_catch_repo(external_build, compiler_build_dir: str, rock_dir: str, cmake_executor):
     """Clone ROCm/rocm-systems (at the ROCm's manifest-pinned commit) once per session."""
     dest = pathlib.Path(compiler_build_dir) / _SUBDIR / "rocm-systems"
-    ref = rocm_systems_ref(rock_dir, cmake_executor, "hip_directed")
+    ref = _resolve_rocm_systems_ref(rock_dir, cmake_executor)
     repo = external_build.clone_repo(_ROCM_SYSTEMS_URL, dest, ref=ref)
     external_build.assert_license_present(repo)
     return repo
