@@ -46,7 +46,7 @@ _CASES = [
 def _trace(target_executor, rocprofv3, binary, ld_path, root, cwd_kind, env=""):
     """Run ``--kernel-trace`` from ``root/cwd``; return (result, kernel rows written)."""
     cwd, out = f"{root}/cwd", f"{root}/out"
-    setup = f"rm -rf {cwd} {out} && mkdir -p {cwd} {out}"
+    setup = f"rm -rf {cwd} {out} && mkdir -p {cwd} {out} {root}/tmp"
     if cwd_kind == "not_a_directory":
         setup += f" && : > {cwd}/.rocprofv3"
     library = shlex.quote(ld_path["LD_LIBRARY_PATH"])
