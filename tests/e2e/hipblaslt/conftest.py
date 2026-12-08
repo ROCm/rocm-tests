@@ -48,6 +48,8 @@ logger = logging.getLogger(__name__)
 _SUBDIR = "hipblaslt"
 _CMAKE_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_heuristic_workspace"
 _CMAKE_BINARY_NAME = "hipblaslt-heuristic-test"
+# The Windows build produces an .exe; the CMake target name is the same.
+_CMAKE_BINARY_FILE = _CMAKE_BINARY_NAME + (".exe" if os.name == "nt" else "")
 _ZERO_MAT_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_zero_mat"
 _ZERO_MAT_BINARY = "hipblaslt_zero_mat"
 _HIPBLASLT_TEST_BINARY = "hipblaslt-test"
@@ -270,7 +272,7 @@ def _hip_heuristic_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_
         compiler_mode="optional_auto",
         label="hipblaslt_heuristic_workspace",
         sync_dirs=[_CMAKE_SRC_DIR],
-        artifact=_CMAKE_BINARY_NAME,
+        artifact=_CMAKE_BINARY_FILE,
         target=_CMAKE_BINARY_NAME,
     )
 
@@ -306,7 +308,9 @@ def tensile_lib_path(rock_dir: str, gpu_arch: str | None, arch_lib_path, cmake_e
     Returns:
         Absolute path string to the resolved Tensile library directory.
     """
-    library_base = pathlib.Path(rock_dir) / "lib" / "hipblaslt" / "library"
+    # Linux installs keep the kernels under lib/; Windows installs keep them under bin/.
+    library_dir = ("bin", "hipblaslt", "library") if os.name == "nt" else ("lib", "hipblaslt", "library")
+    library_base = pathlib.Path(rock_dir).joinpath(*library_dir)
     tensile_lib = arch_lib_path(library_base)
 
     if gpu_arch:
@@ -354,7 +358,7 @@ def hipblaslt_heuristic_workspace_binary(_hip_heuristic_cmake_build_dir: str, cm
     Returns:
         Absolute path to the ``hipblaslt-heuristic-test`` binary.
     """
-    binary = os.path.join(_hip_heuristic_cmake_build_dir, _CMAKE_BINARY_NAME)
+    binary = os.path.join(_hip_heuristic_cmake_build_dir, _CMAKE_BINARY_FILE)
     if cmake_executor is None:
         assert os.path.isfile(
             binary
