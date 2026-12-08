@@ -258,6 +258,27 @@ def _host_python312() -> str | None:
     return python if _run([python, "-c", "import venv, ensurepip"], timeout=PROBE_TIMEOUT).returncode == 0 else None
 
 
+def _extract_tarball(tarball: str, dest: str) -> None:
+    """Extract member by member, refusing any path or link target that leaves ``dest``."""
+    root = os.path.realpath(dest)
+    with tarfile.open(tarball) as archive:
+        for member in archive.getmembers():
+            if os.path.isabs(member.name) or ".." in member.name.split("/"):
+                raise RuntimeError(f"unsafe path in archive: {member.name}")
+            target = os.path.realpath(os.path.join(root, member.name))
+            if not target.startswith(root + os.sep):
+                raise RuntimeError(f"unsafe path in archive: {member.name}")
+            if member.issym() or member.islnk():
+                base = os.path.dirname(target) if member.issym() else root
+                link = os.path.realpath(os.path.join(base, member.linkname))
+                if os.path.isabs(member.linkname) or not link.startswith(root + os.sep):
+                    raise RuntimeError(f"unsafe link in archive: {member.name} -> {member.linkname}")
+            if hasattr(tarfile, "data_filter"):
+                archive.extract(member, root, filter="data")
+            else:
+                archive.extract(member, root)
+
+
 def _standalone_python312(work: str) -> str:
     machine = platform.machine()
     arch = {"aarch64": "aarch64", "arm64": "aarch64"}.get(machine, machine)
@@ -270,11 +291,7 @@ def _standalone_python312(work: str) -> str:
     try:
         with urllib.request.urlopen(url, timeout=300) as response, open(tarball, "wb") as out:
             shutil.copyfileobj(response, out)
-        with tarfile.open(tarball) as archive:
-            if hasattr(tarfile, "data_filter"):
-                archive.extractall(extract, filter="data")
-            else:
-                archive.extractall(extract)
+        _extract_tarball(tarball, extract)
     except Exception as error:
         raise RuntimeError(f"Failed to download/extract standalone CPython 3.12 from {url}: {error}") from error
     python = os.path.join(extract, "python", "bin", "python3.12")
