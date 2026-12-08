@@ -22,7 +22,7 @@ MARKER_SCHEMA: dict[str, set[str]] = {
     # CI gate membership (REQUIRED)
     "ci": {"pr", "nightly", "weekly"},
     # ROCm stack layer under test (REQUIRED)
-    "layer": {"driver", "runtime", "math_lib"},
+    "layer": {"driver", "runtime", "math_lib", "debug_stack"},
     # Expected duration (optional but strongly recommended)
     "runtime": {"fast", "medium", "soak"},
     # Target platform (optional)
@@ -386,6 +386,25 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.multi_gpu",
         "layer.runtime",
         "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # roc-optiq GUI profiling tool validation: headless Dear ImGui binary under Xvfb,
+    # exercises tooltip descriptions and column-label correctness in the Table View UI.
+    # Requires a real GPU for rocprof-compute profile + analyze; nightly cadence.
+    "tests/e2e/roc_optiq": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # Profiler impact and fidelity (rocprofv3, rocprofiler-sdk, torch.profiler, Triton Proton): records
+    # complete, application unharmed. Weekly by default; single-GPU unprivileged cases opt in to ci.nightly.
+    "tests/e2e/profiler": [
+        "hw.gpu",
+        "layer.debug_stack",
+        "ci.weekly",
         "e2e.stack",
         "os.linux",
     ],
