@@ -7,7 +7,8 @@ Sets ``TENSILE_SOLUTION_SELECTION_METHOD=2`` and runs the preinstalled
 ordinary GEMM correctness while Tensile selects solutions through the StreamK path.
 ``full`` runs the full gtest list with filter ``*`` (under which hipBLASLt skips its
 own stress and sdc_hunt fast-check cases), split into gtest shards that each take
-one GPU.
+one GPU. On gfx950, hipBLASLt's ``HandwrittenAlgoReuse_smoke`` cases fail in some
+full shards until the fix in ROCm/rocm-libraries#17078 is in the installed hipBLASLt.
 Tests must have actually run and passed -- reporting no failures is not enough,
 since a filter that matches nothing also exits 0 and prints
 ``[  PASSED  ] 0 tests.``
