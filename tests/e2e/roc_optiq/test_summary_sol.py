@@ -112,8 +112,7 @@ def test_summary_sol_table_validation(
     work_dir_q = shlex.quote(work_dir)
     mkdir_result = target_executor.run(f"mkdir -p {work_dir_q}", timeout=15.0)
     assert mkdir_result.ok, (
-        f"roc_optiq: failed to create work directory (exit={mkdir_result.exit_code}):\n"
-        f"{mkdir_result.stderr[:500]}"
+        f"roc_optiq: failed to create work directory (exit={mkdir_result.exit_code}):\n" f"{mkdir_result.stderr[:500]}"
     )
 
     # --- Build the HIP profile target app ---

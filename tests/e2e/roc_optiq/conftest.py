@@ -35,7 +35,11 @@ from framework.executors.background_process import _blocking_stream_run
 logger = logging.getLogger(__name__)
 
 _ROC_OPTIQ_URL = "https://github.com/ROCm/roc-optiq.git"
-_ROC_OPTIQ_REF = "main"
+# Pinned to the last commit before cmake/profiler-hub.cmake began fetching
+# a draft rocm-systems branch (users/vstempen/profiler-integration-followup)
+# that does not exist as a public ref.  Bump this SHA when roc-optiq main
+# stabilises.  Override at runtime with ROCM_TEST_ROC_OPTIQ_REF=<sha>.
+_ROC_OPTIQ_REF = os.environ.get("ROCM_TEST_ROC_OPTIQ_REF", "v1.2.0")
 _SUBDIR = "roc_optiq"
 _TEST_BINARY_NAME = "roc-optiq-tests"
 
@@ -518,17 +522,26 @@ def roc_optiq_build(
 
     # The script is too large to pass as a bash -lc argument (5 C++ stubs +
     # the Python patch heredoc exceed ARG_MAX on Linux).  Write it to a file
-    # and run with "bash <file>" instead.
-    script_path = str(pathlib.Path(log_dir) / "roc-optiq-build.sh")
-    pathlib.Path(script_path).write_text(script, encoding="utf-8")
+    # and run with "bash -l <file>" instead.  The -l flag preserves the
+    # login-shell environment (PATH to cmake, git, python3 etc.) exactly as
+    # bash -lc did before.
+    #
+    # For remote nodes: SshExecutor has upload_tree() (directory upload) but
+    # not upload_file().  Place the script in its own subdirectory so
+    # upload_tree() can stage it, then run via cmake_executor.run().
+    script_dir = pathlib.Path(log_dir) / "build-script"
+    script_dir.mkdir(parents=True, exist_ok=True)
+    script_path = script_dir / "roc-optiq-build.sh"
+    script_path.write_text(script, encoding="utf-8")
 
     if cmake_executor is not None:
-        # Remote: upload the script then execute it on the remote node.
-        remote_script_path = f"/tmp/roc_optiq_build_{os.getpid()}.sh"
-        cmake_executor.upload_file(script_path, remote_script_path)
-        cmd = f"bash {shlex.quote(remote_script_path)}"
+        # upload_tree stages the directory on the remote node and returns
+        # the remote path to that directory.
+        remote_script_dir = cmake_executor.upload_tree(str(script_dir))
+        remote_script_path = f"{remote_script_dir}/roc-optiq-build.sh"
+        cmd = f"bash -l {shlex.quote(remote_script_path)}"
     else:
-        cmd = f"bash {shlex.quote(script_path)}"
+        cmd = f"bash -l {shlex.quote(str(script_path))}"
 
     logger.info("roc_optiq: running submodule init + stub inject + cmake on build node")
     _run_build(cmd, cmake_executor=cmake_executor, timeout=build_timeout, log_path=log_path)
