@@ -30,7 +30,7 @@ if(NOT GPU_ARCH)
   message(FATAL_ERROR "GPU_ARCH is not set. Pass -DGPU_ARCH=<arch> (e.g. gfx1201) to cmake.")
 endif()
 
-find_program(ROCM_WIN_HIPCC hipcc HINTS "${ROCM_PATH}/bin" REQUIRED)
+find_program(ROCM_WIN_HIPCC hipcc PATHS "${ROCM_PATH}/bin" NO_DEFAULT_PATH REQUIRED)
 
 # Some installs keep the device bitcode where clang does not look by default.
 foreach(_cand IN ITEMS
