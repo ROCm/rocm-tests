@@ -31,8 +31,8 @@ Verified on 8x MI210: 1720 property lines, all matching their own node/link.
 ``test_rvs_gpup_json`` runs the same config with ``-j``: once with no path, where
 RVS picks the file and names it in ``Json log file created at <path>``, and once
 with a path in a directory the test created, which RVS must report back. The
-``pass`` field of a JSON record covers only GPUP's io_links read, so the records
-are checked against the topology instead. Every action must hold a record for
+``pass`` field of a JSON record covers only GPUP's io_links read, so each record
+must have ``pass`` true and is also checked against the topology. Every action must hold a record for
 each GPU ``rvs -g`` lists. A record's node comes from each node's ``gpu_id``
 file, because GPUP writes a record for every GPU in the topology, including GPUs
 ``rvs -g`` does not list under the job's GPU visibility. Its io_link ids must be
