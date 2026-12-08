@@ -270,11 +270,11 @@ def _run_scenario_2(target_executor, image_q: str, visible_devices: str) -> None
     )
 
 
-@pytest.mark.hw.gpu
-@pytest.mark.ci.nightly
-@pytest.mark.layer.runtime
-@pytest.mark.runtime.soak
-@pytest.mark.os.linux
+@pytest.mark.hw.gpu  # type: ignore[attr-defined]
+@pytest.mark.ci.nightly  # type: ignore[attr-defined]
+@pytest.mark.layer.runtime  # type: ignore[attr-defined]
+@pytest.mark.runtime.soak  # type: ignore[attr-defined]
+@pytest.mark.os.linux  # type: ignore[attr-defined]
 def test_container_multi_tenant(
     target_executor,
     docker_image: str,

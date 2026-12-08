@@ -24,7 +24,7 @@ def _detect_gpu_arch(target_executor, rock_dir: str) -> str:
         result = target_executor.run(f"{shlex.quote(str(enumerator))} -name", timeout=30)
         names = [line.strip() for line in result.stdout.splitlines() if line.strip().startswith("gfx")]
         if result.ok and names:
-            return names[0]
+            return str(names[0])
         errors.append(
             f"{enumerator}: exit={result.exit_code}, " f"stdout={result.stdout[:500]!r}, stderr={result.stderr[:500]!r}"
         )
