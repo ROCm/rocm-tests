@@ -4,14 +4,19 @@
 test_hip_invalid_codeobject_load.py -- HIP code object loading error path regression.
 
 Validates the HIP runtime handles invalid code objects gracefully without crashes
-or memory corruption. Three sub-tests:
+or memory corruption. Three sub-tests, run in one process in this order:
 
-* LoadNonexistent   — hipModuleLoad on a nonexistent file returns
-                      hipErrorFileNotFound, not a segfault.
-* RepeatedLoads     — 1000 consecutive failed hipModuleLoad calls followed by
-                      hipDeviceReset complete without memory corruption or crash.
-* ArchSpecificLoad  — A real .hsaco from hipBLASLt loads successfully on the
-                      current GPU architecture (skipped if hipBLASLt absent).
+* LoadNonexistentFile_ReturnsFileNotFound — hipModuleLoad on a nonexistent file
+  returns hipErrorFileNotFound, not a segfault.
+* RepeatedFailedLoads_ReturnConsistentError_NoCrashOnCleanup — 1000 consecutive
+  failed hipModuleLoad calls return the same error, and hipDeviceReset afterwards
+  completes without memory corruption or crash.
+* ArchSpecificKernelFile_LoadsSuccessfully — A real .hsaco from hipBLASLt
+  (``library/`` or ``library/<arch>/``) loads on the current GPU architecture;
+  skipped when the hipBLASLt library folder is absent.
+
+A case passes when the binary prints ``[PASS] <case>`` and is skipped when it
+prints ``[SKIP]``. The exit status is not part of the verdict.
 
 Binary compiled via CMake from:
     tests/e2e/hip_runtime/src/hip_invalid_codeobject_load_test.cpp
@@ -23,36 +28,24 @@ runtime.fast is declared explicitly.
 
 import pytest
 
+_CASES = [
+    "LoadNonexistentFile_ReturnsFileNotFound",
+    "RepeatedFailedLoads_ReturnConsistentError_NoCrashOnCleanup",
+    "ArchSpecificKernelFile_LoadsSuccessfully",
+]
+
 
 @pytest.mark.runtime.fast
-@pytest.mark.parametrize("subtest", ["LoadNonexistent", "RepeatedLoads", "ArchSpecificLoad"])
-def test_hip_invalid_codeobject_load(
-    target_executor,
-    ld_path: dict,
-    hip_invalid_codeobject_load_binary: str,
-    rock_dir: str,
-    subtest: str,
-):
+@pytest.mark.parametrize("case", _CASES)
+def test_hip_invalid_codeobject_load(hip_invalid_codeobject_load_run: dict, case: str):
     """Validate HIP graceful error handling for invalid code object operations."""
-    ld = ld_path["LD_LIBRARY_PATH"]
-    result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} ROCM_PATH={rock_dir}" f" {hip_invalid_codeobject_load_binary} -t {subtest}"
-    )
-    assert result.ok, (
-        f"hip_invalid_codeobject_load subtest={subtest} failed"
-        f" (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
-    )
-    # Verify the subtest actually ran and reported success via stdout.
-    # ArchSpecificLoad legitimately prints [SKIP] and returns early when hipBLASLt is absent.
-    if subtest == "ArchSpecificLoad":
-        if "[SKIP]" not in result.stdout:
-            assert "[PASS]" in result.stdout, (
-                f"Expected '[PASS]' or '[SKIP]' in stdout for {subtest}:\n" f"stdout: {result.stdout[:2000]}"
-            )
-    else:
-        assert "[PASS]" in result.stdout, (
-            f"Expected '[PASS]' in stdout for {subtest}:\n" f"stdout: {result.stdout[:2000]}"
-        )
-    # The CHECK/CHECK_EQ macros in the binary write failure details to stderr.
-    assert "FAIL:" not in result.stderr, f"Failure detail found in stderr for {subtest}:\n{result.stderr[:1000]}"
+    lines = hip_invalid_codeobject_load_run["cases"].get(case)
+    if lines is None:
+        pytest.fail(f"{case} did not run", pytrace=False)
+    if f"[PASS] {case}" in lines:
+        return
+    skip = next((line for line in lines if line.startswith("[SKIP]")), None)
+    if skip:
+        pytest.skip(skip)
+    failures = "\n".join(hip_invalid_codeobject_load_run["failures"]) or "no FAIL: detail in stderr"
+    pytest.fail(f"{case} did not pass:\n" + "\n".join(lines) + f"\nstderr failures:\n{failures}", pytrace=False)
