@@ -36,6 +36,8 @@ import pytest
 collect_ignore = ["suite"]
 
 _DIR = pathlib.Path(__file__).resolve().parent
+# wheel_job.py imports this from the same relative place on the GPU host.
+_WHEELS_DIR = _DIR.parents[2] / "common" / "rocm_wheels"
 _DEFAULT_TIMEOUT_MIN = "100"
 # ROCM_TEST_HGP_TIMEOUT_MIN <= 0 lifts all job limits; this only bounds a stuck job.
 _NO_CAP_S = 7 * 86400.0
@@ -249,7 +251,10 @@ def _run_job(target_executor, rock_dir: str) -> dict:
     if not is_mi3xx(target_executor, rock_dir):
         return {"skip": "hip_graph_profiler_wheel is only supported on MI3xx platforms"}
     executor = next(iter(target_executor))
-    job_dir = str(executor.upload_tree(str(_DIR))) if hasattr(executor, "upload_tree") else str(_DIR)
+    job_dir = str(_DIR)
+    if hasattr(executor, "upload_tree"):
+        executor.upload_tree(str(_WHEELS_DIR))
+        job_dir = str(executor.upload_tree(str(_DIR)))
     exports = [f"{name}={shlex.quote(os.environ[name])}" for name in _FORWARDED_ENV if name in os.environ]
     job, suite = shlex.quote(f"{job_dir}/wheel_job.py"), shlex.quote(f"{job_dir}/suite")
     command = " ".join(["env", *exports, "python3", job, shlex.quote(rock_dir), suite])
