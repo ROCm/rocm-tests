@@ -5,8 +5,8 @@
 test_cmake_path_verifier.py -- ROCm cmake packaging path compliance check.
 
 Validates:
-    1. One result per package: hip, amd_comgr, amd-dbgapi, hsakmt and the
-       installed math/communication packages. Each cmake config directory must
+    1. One result per package: hip, amd_comgr, amd-dbgapi and the installed
+       math/communication packages. Each cmake config directory must
        exist and must not contain a hardcoded /opt/rocm path outside the
        permitted HIP fallback pattern (HINTS ${ROCM_PATH} PATHS "/opt/rocm").
        miopengemm and rocm-opencl are not checked: TheRock ships no cmake
