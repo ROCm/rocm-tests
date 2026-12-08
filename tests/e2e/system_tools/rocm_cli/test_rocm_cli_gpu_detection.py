@@ -4,9 +4,6 @@
 """
 test_rocm_cli_gpu_detection.py -- rocm-cli `rocm examine` AMD GPU detection validation.
 
-Ported from:   private source withheld; approval recorded
-Upstream ref:  private source withheld; approval recorded
-Ported on:     2026-12-02
 OSS license:   not applicable -- invokes a pre-installed rocm-cli
                (https://github.com/ROCm/rocm-cli) binary; no third-party
                source is copied, vendored, or built by this test.
@@ -73,9 +70,9 @@ def test_examine_driver_status_matches_amd_smi(rocm_cli_examination):
         f"reference architectures {reference_arches}: {examine}"
     )
 
-    assert examine.get("amdgpu_loaded") is not False, (
-        f"amdgpu_loaded=false while lsmod shows amdgpu loaded ({rocm_cli_examination.amdgpu_loaded_lsmod}) "
-        f"and /dev/kfd exists: {examine}"
+    assert examine.get("amdgpu_loaded") is True, (
+        f"amdgpu_loaded={examine.get('amdgpu_loaded')!r} but lsmod shows amdgpu loaded "
+        f"({rocm_cli_examination.amdgpu_loaded_lsmod}) and /dev/kfd exists: {examine}"
     )
 
 
@@ -91,7 +88,7 @@ def test_examine_enumerates_without_standalone_amdkfd(rocm_cli_examination):
     examine = rocm_cli_examination.examine
     amdkfd_loaded = examine.get("amdkfd_loaded")
     has_amd_gpu = examine.get("has_amd_gpu")
-    assert not (amdkfd_loaded is not True and has_amd_gpu is not True), (
+    assert has_amd_gpu is True, (
         f"amdkfd_loaded={amdkfd_loaded!r} suppressed enumeration (has_amd_gpu={has_amd_gpu!r}) "
         f"despite no standalone amdkfd module being loaded: {examine}"
     )

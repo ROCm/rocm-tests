@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shlex
 
 import pytest
 
@@ -84,7 +85,7 @@ def ensure_rocm_cli(target_executor) -> str:
         pytest.skip(f"rocm-cli not found and auto-install disabled. {_INSTALL_HINT}")
 
     channel = os.environ.get("ROCM_TEST_ROCM_CLI_CHANNEL", "").strip()
-    channel_arg = f" -s -- {channel}" if channel else ""
+    channel_arg = f" -s -- {shlex.quote(channel)}" if channel else ""
     logger.warning(
         "rocm-cli not found; auto-installing from %s (channel=%s) ...",
         _INSTALL_SCRIPT_URL,

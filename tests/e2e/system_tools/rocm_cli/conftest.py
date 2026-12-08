@@ -35,6 +35,16 @@ class RocmCliExamination:
     amdkfd_module_present: bool
 
 
+# rocm examine/amd-smi/lsmod report stable data for the lifetime of a test
+# session, so the result is cached here instead of re-running these
+# subprocesses on every test. A pytest fixture scope of "module"/"session"
+# cannot be used instead: this fixture depends on target_executor, which is
+# function-scoped by repo convention (it acquires/releases the GPU lock
+# around each test), and pytest raises ScopeMismatch if a broader-scoped
+# fixture requests a narrower-scoped one.
+_cached_examination: RocmCliExamination | None = None
+
+
 def _amdgpu_loaded(lsmod_output: str) -> bool:
     """Return True if lsmod output shows the amdgpu module loaded or referenced."""
     return bool(AMDGPU_LOADED_RE.search(lsmod_output))
@@ -93,42 +103,56 @@ class _AmdSmiExecutorProxy:
 def rocm_cli_examination(target_executor, rock_dir: str) -> RocmCliExamination:
     """Gather amd-smi/lsmod reference state and the parsed ``rocm examine --json`` document.
 
-    Fails when amd-smi itself cannot be resolved (misconfigured node). Skips
-    when the resolved amd-smi enumerates no GPU, or rocm-cli is unavailable
-    and auto-install is disabled (``ROCM_TEST_ROCM_CLI_AUTO_INSTALL=0``).
-    Fails when rocm-cli auto-installation itself fails, when ``/dev/kfd`` is
-    missing on a host amd-smi reports a GPU for, or when
-    ``rocm examine --json`` does not return parseable JSON, since none of
-    these cases can be evaluated further.
+    The result is cached for the rest of the test session on first success
+    (see ``_cached_examination``).
+
+    Fails when amd-smi itself cannot be resolved (misconfigured node), when
+    the resolved amd-smi enumerates no GPU on this ``hw.gpu`` node, when
+    ``/dev/kfd`` is missing on a host amd-smi reports a GPU for, when
+    ``rocm examine --json`` exits non-zero or does not return parseable
+    JSON, since none of these cases can be evaluated further. Skips only
+    when rocm-cli is unavailable and auto-install is disabled
+    (``ROCM_TEST_ROCM_CLI_AUTO_INSTALL=0``).
     """
+    global _cached_examination
+    if _cached_examination is not None:
+        return _cached_examination
+
     amd_smi_bin = _resolve_amd_smi(target_executor, rock_dir)
     amd_smi_executor = _AmdSmiExecutorProxy(target_executor, amd_smi_bin)
     reference_devices = amd_smi.list_devices(amd_smi_executor)
     if not reference_devices:
-        pytest.skip("amd-smi did not enumerate any GPU on this host")
+        pytest.fail("amd-smi returned no GPUs on a hw.gpu node")
 
     rocm_cli = ensure_rocm_cli(target_executor)
 
-    if not target_executor.run("test -e /dev/kfd").ok:
+    if not target_executor.run("test -e /dev/kfd", timeout=30.0).ok:
         pytest.fail("/dev/kfd is missing while amd-smi enumerates a GPU")
 
-    examine_result = target_executor.run(f'"{rocm_cli}" examine --json')
+    examine_result = target_executor.run(f'"{rocm_cli}" examine --json', timeout=30.0)
+    if not examine_result.ok:
+        pytest.fail(
+            f"'{rocm_cli} examine --json' exited with code {examine_result.exit_code}; "
+            "cannot evaluate this case.\n"
+            f"stdout: {examine_result.stdout[-2000:]}\nstderr: {examine_result.stderr[-2000:]}"
+        )
     try:
         examine = json.loads(examine_result.stdout)
     except json.JSONDecodeError:
-        human_readable = target_executor.run(f'"{rocm_cli}" examine')
+        human_readable = target_executor.run(f'"{rocm_cli}" examine', timeout=30.0)
         pytest.fail(
             "'rocm examine --json' did not return parseable JSON; cannot evaluate this case.\n"
             f"json stdout: {examine_result.stdout[:1000]}\n"
             f"human-readable output: {human_readable.stdout[:2000]}"
         )
 
-    lsmod_result = target_executor.run("lsmod")
+    lsmod_result = target_executor.run("lsmod", timeout=30.0)
     lsmod_output = lsmod_result.stdout if lsmod_result.ok else ""
 
-    return RocmCliExamination(
+    _cached_examination = RocmCliExamination(
         examine=examine,
         reference_devices=reference_devices,
         amdgpu_loaded_lsmod=_amdgpu_loaded(lsmod_output),
         amdkfd_module_present=_amdkfd_module_present(lsmod_output),
     )
+    return _cached_examination
