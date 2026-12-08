@@ -91,13 +91,10 @@ def ck_repo(ck_gpu_arch: str, external_build, compiler_build_dir: str, rock_dir:
 
     Requests ``ck_gpu_arch`` so an unsupported GPU skips before the ref is resolved.
     """
-    dest = pathlib.Path(compiler_build_dir) / _SUBDIR / "rocm-libraries"
-    return external_build.clone_repo(
-        _ROCM_LIBRARIES_URL,
-        dest,
-        ref=_resolve_rocm_libraries_ref(rock_dir, cmake_executor),
-        sparse_subtree=_CK_SPARSE_SUBTREE,
-    )
+    ref = _resolve_rocm_libraries_ref(rock_dir, cmake_executor)
+    # One checkout per ref: a reused checkout lacks a commit the pin has moved to.
+    dest = pathlib.Path(compiler_build_dir) / _SUBDIR / f"rocm-libraries-{ref.replace('/', '_')}"
+    return external_build.clone_repo(_ROCM_LIBRARIES_URL, dest, ref=ref, sparse_subtree=_CK_SPARSE_SUBTREE)
 
 
 @pytest.fixture(scope="session")

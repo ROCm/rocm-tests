@@ -117,7 +117,8 @@ def _require_groups(names: list[str], groups: tuple[str, ...], where: str) -> No
 @pytest.fixture(scope="session")
 def rocm_examples_repo(external_build, compiler_build_dir: str):
     """Clone ROCm/rocm-examples once per session; return the checkout path."""
-    dest = pathlib.Path(compiler_build_dir) / _SUBDIR / "rocm-examples"
+    # One checkout per ref: a reused checkout lacks a commit the pin has moved to.
+    dest = pathlib.Path(compiler_build_dir) / _SUBDIR / f"rocm-examples-{_ROCM_EXAMPLES_REF.replace('/', '_')}"
     repo = external_build.clone_repo(_ROCM_EXAMPLES_URL, dest, ref=_ROCM_EXAMPLES_REF)
     external_build.assert_license_present(repo)
     return repo

@@ -1075,15 +1075,6 @@ def clone_repo(  # noqa: C901
                         )
 
             if ref:
-                # A reused checkout can predate a pinned commit, so fetch a ref it lacks.
-                commit = shlex.quote(f"{ref}^{{commit}}")
-                if not remote_executor.run(f"git -C {abs_dest} cat-file -e {commit}", timeout=60.0).ok:
-                    fetched = remote_executor.run(f"git -C {abs_dest} fetch origin {shlex.quote(ref)}", timeout=timeout)
-                    if not fetched.ok:
-                        raise RuntimeError(
-                            f"git fetch origin {ref!r} failed on remote (exit={fetched.exit_code}): "
-                            f"{fetched.stderr[:1000]}"
-                        )
                 co = remote_executor.run(f"git -C {abs_dest} checkout {ref}", timeout=timeout)
                 if not co.ok:
                     raise RuntimeError(
@@ -1153,22 +1144,6 @@ def clone_repo(  # noqa: C901
                 ), f"git sparse-checkout re-assert failed (exit={proc.returncode}):\n{proc.stderr[-2000:]}"
 
         if ref:
-            present = subprocess.run(
-                ["git", "-C", str(repo_dir), "cat-file", "-e", f"{ref}^{{commit}}"],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            if present.returncode != 0:
-                proc = subprocess.run(
-                    ["git", "-C", str(repo_dir), "fetch", "origin", ref],
-                    capture_output=True,
-                    text=True,
-                    timeout=timeout,
-                )
-                assert (
-                    proc.returncode == 0
-                ), f"git fetch origin {ref!r} failed (exit={proc.returncode}):\n{proc.stderr[-2000:]}"
             proc = subprocess.run(
                 ["git", "-C", str(repo_dir), "checkout", ref],
                 capture_output=True,
