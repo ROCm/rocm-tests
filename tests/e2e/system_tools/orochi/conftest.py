@@ -25,7 +25,7 @@ import subprocess
 
 import pytest
 
-from framework.executors.background_process import _blocking_stream_run
+from framework.executors.local_executor import run_cmd_get_stdout_stderr
 
 logger = logging.getLogger(__name__)
 
@@ -77,21 +77,16 @@ def _find_vs2022_msbuild() -> pathlib.Path:
 
 
 def _run_build_step(cmd: list[str], *, cwd: pathlib.Path, timeout: float, label: str) -> None:
-    """Run one Orochi build step with the framework's Windows-safe stream runner."""
-    result = _blocking_stream_run(
-        command=subprocess.list2cmdline(cmd),
-        env=os.environ.copy(),
+    """Run one Orochi build step with live streaming and strict exit checking."""
+    exit_code, stdout, stderr = run_cmd_get_stdout_stderr(
+        *cmd,
         cwd=str(cwd),
+        env=os.environ.copy(),
         timeout=timeout,
-        stream_stdout=True,
-        stream_stderr=True,
-        log_path=None,
     )
-    if not result.ok:
-        raise RuntimeError(
-            f"Orochi {label} failed (exit={result.exit_code}):\n"
-            f"stdout: {result.stdout[-4000:]}\nstderr: {result.stderr[-2000:]}"
-        )
+    if exit_code != 0:
+        failure_tail = f"stdout: {stdout[-4000:]}\nstderr: {stderr[-2000:]}"
+        pytest.fail(f"Orochi {label} failed (exit={exit_code}):\n" f"{failure_tail}")
 
 
 def _stage_rocm_runtime_dlls(bin_dir: pathlib.Path, rock_dir: str) -> None:
@@ -152,7 +147,8 @@ def orochi_scripts_dir(
         external_build.assert_license_present(repo_dir)
 
         premake_exe = repo_dir / "tools" / "premake5" / "win" / "premake5.exe"
-        assert premake_exe.is_file(), f"Orochi: bundled premake5 not found at {premake_exe}"
+        if not premake_exe.is_file():
+            pytest.fail(f"Orochi: bundled premake5 not found at {premake_exe}")
         _run_build_step(
             [str(premake_exe), "vs2022"],
             cwd=repo_dir,
@@ -161,7 +157,8 @@ def orochi_scripts_dir(
         )
 
         sln_path = repo_dir / "YamatanoOrochi.sln"
-        assert sln_path.is_file(), f"Orochi: premake5 did not generate {sln_path}"
+        if not sln_path.is_file():
+            pytest.fail(f"Orochi: premake5 did not generate {sln_path}")
         _run_build_step(
             [str(msbuild), sln_path.name, "/p:Configuration=Release", "/p:Platform=x64"],
             cwd=repo_dir,
@@ -170,7 +167,8 @@ def orochi_scripts_dir(
         )
 
         bin_dir = repo_dir / "dist" / "bin" / "Release"
-        assert bin_dir.is_dir(), f"Orochi: expected build output directory missing: {bin_dir}"
+        if not bin_dir.is_dir():
+            pytest.fail(f"Orochi: expected build output directory missing: {bin_dir}")
         _stage_rocm_runtime_dlls(bin_dir, rock_dir)
 
         return str(repo_dir / "scripts")

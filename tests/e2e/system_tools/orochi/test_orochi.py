@@ -36,13 +36,16 @@ def test_orochi_unit_tests(target_executor, orochi_scripts_dir: str) -> None:
         f"stdout: {result.stdout[-2000:]}\nstderr: {result.stderr[-500:]}"
     )
 
-    match = _RESULT_PATTERN.search(result.stdout)
-    assert match, (
+    summary_matches = _RESULT_PATTERN.findall(result.stdout)
+    assert summary_matches, (
         "Orochi: could not find a '[ PASSED/FAILED ] N tests.' summary line in output:\n"
         f"stdout: {result.stdout[-2000:]}\nstderr: {result.stderr[-500:]}"
     )
 
-    status, count = match.group(1).upper(), int(match.group(2))
-    assert status == "PASSED", f"Orochi: {count} test(s) reported as {status}"
-    assert count > 0, "Orochi: the unit-test runner reported success but ran zero tests"
-    logger.info("Orochi: %s tests passed", count)
+    summaries = [(status.upper(), int(count)) for status, count in summary_matches]
+    non_passed = [(status, count) for status, count in summaries if status != "PASSED"]
+    assert not non_passed, f"Orochi: non-passing test summaries reported: {non_passed}"
+
+    passed_total = sum(count for status, count in summaries if status == "PASSED")
+    assert passed_total > 0, "Orochi: the unit-test runner reported success but ran zero tests"
+    logger.info("Orochi: %s tests passed", passed_total)
