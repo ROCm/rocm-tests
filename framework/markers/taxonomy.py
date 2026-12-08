@@ -348,6 +348,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # rocm-debug-agent self-test: the agent attaches through the KFD debug/trap
+    # interface, hence layer.driver rather than the system_tools default.
+    "tests/e2e/system_tools/rocm_debug_agent": [
+        "hw.gpu",
+        "layer.driver",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # ROCm Validation Suite modules: each test drives one RVS module against its
     # own conf and asserts on the verdicts RVS reports. Every module qualifies
     # the whole node, hence multi_gpu rather than the system_tools default.
