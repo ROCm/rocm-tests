@@ -301,7 +301,7 @@ jobs:
             "--tests" "--blas" "--fft" "--hipdnn" "--miopen" "--miopenprovider"
             "--rocdecode" "--rocjpeg" "--rocprofiler-compute" "--rocprofiler-sdk"
             "--rocprofiler-systems" "--prim" "--rand" "--rocwmma" "--hipblasltprovider"
-            "--libhipcxx" "--rccl" "--solver" "--sparse"
+            "--libhipcxx" "--rccl" "--solver" "--sparse" "--rpp" "--debug-tools"
             "--output-dir" "../therock_build"
           )
 
