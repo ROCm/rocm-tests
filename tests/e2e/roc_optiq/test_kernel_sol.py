@@ -38,8 +38,8 @@ import os
 import re
 import shlex
 
-import pytest
 from packaging.version import Version
+import pytest
 
 from tests.e2e.roc_optiq.test_tooltip_column import (
     _ensure_profile_app,
