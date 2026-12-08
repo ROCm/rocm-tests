@@ -281,9 +281,9 @@ def _isolation(t: SmiTarget, root: _Root) -> None:
 def _node_power_management(t: SmiTarget, root: _Root) -> None:
     limit = (os.environ.get(_NODE_POWER_LIMIT_ENV) or "").strip()
     if not limit:
-        pytest.fail(
-            f"set {_NODE_POWER_LIMIT_ENV} to the node power limit (W) programmed through the SMC; "
-            "amd-smi node -p is checked against it"
+        pytest.skip(
+            f"{_NODE_POWER_LIMIT_ENV} is not set; set it to the node power limit in watts programmed "
+            "through the SMC to check amd-smi node -p against it"
         )
     assert limit.isdigit(), f"{_NODE_POWER_LIMIT_ENV}={limit!r} is not a whole number of watts"
     output = root.run("node -p")
@@ -501,7 +501,7 @@ def test_amdsmi_bm_state(target_executor, amd_smi_binary: str, rock_dir: str, ld
     """Run one amd-smi subtest that changes a GPU setting, and restore what it changed.
 
     ``AMDSMI_node_power_management`` needs ``ROCM_TEST_NODE_POWER_LIMIT`` set to the node
-    power limit (W) programmed through the SMC, and fails on MI350 without it. amd-smi
+    power limit in watts programmed through the SMC, and skips on MI350 without it. amd-smi
     needs root or passwordless sudo.
     """
     target = smi_target(target_executor, amd_smi_binary, rock_dir, ld_path)

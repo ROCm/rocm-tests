@@ -4,7 +4,8 @@
 """conftest.py -- Fixtures for tests/e2e/system_tools/amd_smi/.
 
 Resolves the amd-smi binary, verifies metric/node subcommands are available,
-and builds the CoralGemm and gpu_load workload binaries.
+builds the CoralGemm and gpu_load workload binaries, and finds the amd-smi index
+of the GPU(s) reserved for a test.
 
 pytest only auto-loads ``conftest.py`` for its own directory tree, so the RVS
 build and config-lookup fixtures from the sibling ``tests/e2e/system_tools/rvs``
@@ -24,6 +25,7 @@ import subprocess
 
 import pytest
 
+from tests.e2e.system_tools.amd_smi._amdsmi_cli import visible_smi_gpus
 from tests.e2e.system_tools.rvs.conftest import (  # noqa: F401
     rvs_binary as _rvs_binary,
     rvs_env,
@@ -173,3 +175,13 @@ def amd_smi_binary(target_executor, rock_dir: str) -> str:
             "node without it is misconfigured rather than out of scope."
         )
     return candidate
+
+
+@pytest.fixture
+def reserved_gpus(target_executor, amd_smi_binary: str, rock_dir: str, ld_path: dict) -> list[int]:
+    """amd-smi indices of the GPU(s) reserved for the test, matched by PCI BDF.
+
+    ``target_executor`` exposes the reserved GPU through ``ROCR_VISIBLE_DEVICES``,
+    whose index need not match amd-smi's. A GPU that cannot be matched is a setup error.
+    """
+    return visible_smi_gpus(target_executor, amd_smi_binary, rock_dir, ld_path)

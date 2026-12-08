@@ -15,8 +15,9 @@ Validates:
    ``metric`` and ``static`` when amd-smi also prints CPU or NIC tables); ``--file``
    applies the same rule to the file amd-smi writes; the watch forms print more than
    one timestamp for ``--watch_time=3``, three per GPU for ``--iterations=3`` and at
-   least 10 for ``-W 11``; ``AMDSMI_process`` and its watch forms report no running
-   process on any GPU, so they need idle GPUs.
+   least 10 for ``-W 11``; ``AMDSMI_process`` and its watch forms run with ``-g`` for
+   the GPU(s) reserved for the test and report no running process on them, so those
+   GPUs must be idle while other GPUs on the host may run work.
 2. ``test_amdsmi_bm_monitor`` (weekly): the 24 ``AMDSMI_monitor_qt*`` subtests print the
    process table header and a row per GPU, two CSV column counts, JSON, at least 10
    timestamps for the watch runs and the watch-log format for watch runs written with
@@ -28,14 +29,19 @@ Validates:
    and socket affinity, the time ``amd-smi metric`` takes, the values of ``metric -c``
    and ``metric -P`` (weekly) and the passthrough platform hold on every GPU of the
    ASICs each subtest runs on.
-4. ``test_amdsmi_bm_process_workload``: while the ``gpu_load`` HIP program runs,
-   ``amd-smi process`` shows it with one PID and at least the VRAM it allocated on every
-   GPU it loads; after it exits every GPU is idle again.
+4. ``test_amdsmi_bm_process_workload``: while the ``gpu_load`` HIP program runs on the
+   GPU(s) reserved for the test, ``amd-smi process`` shows it with one PID and at least
+   the VRAM it allocated on each of them and on no other GPU; after it exits they are
+   idle again.
 5. ``test_amdsmi_bm_monitor_vs_metric``: without a workload, every GPU's
    ``monitor --json`` values match ``metric --json`` read before and after it.
 6. ``test_amdsmi_bm_monitor_workload`` and ``test_amdsmi_bm_workload_views`` (weekly):
    the 24 ``AMDSMI_monitor_qt*_workload`` subtests, the plain ``amd-smi`` process table
-   and ``monitor --json`` show ``gpu_load`` while it runs.
+   and ``monitor --json`` show ``gpu_load`` while it runs on the GPU(s) reserved for
+   the test.
+
+The subtests that need an idle GPU check only the GPU(s) reserved for the test, which
+the ``reserved_gpus`` fixture finds in amd-smi by PCI BDF.
 
 Bad pages are checked read-only (``AMDSMI_badpages_json`` and ``AMDSMI_badpages_csv``):
 no subtest injects RAS errors, because retired pages stay until an operator clears them.
@@ -141,8 +147,8 @@ _NO_PROCESS_RE = re.compile(r"PROCESS_INFO:\s*No running processes detected")
 _PROCESS_STAMP_RE = re.compile(r"TIMESTAMP:\s+\d+")
 
 
-def _busy_gpus(output: str, ngpus: int) -> list[int]:
-    """GPUs whose ``amd-smi process`` output never says no process is running."""
+def _busy_gpus(output: str, gpus: list[int]) -> list[int]:
+    """GPUs in ``gpus`` whose ``amd-smi process`` output never says no process is running."""
     idle: set[int] = set()
     gpu: int | None = None
     for line in output.splitlines():
@@ -152,7 +158,11 @@ def _busy_gpus(output: str, ngpus: int) -> list[int]:
                 gpu = int(match.group(1))
         if gpu is not None and _NO_PROCESS_RE.search(line):
             idle.add(gpu)
-    return [g for g in range(ngpus) if g not in idle]
+    return [g for g in gpus if g not in idle]
+
+
+def _gpu_option(gpus: list[int]) -> str:
+    return "-g " + " ".join(map(str, gpus))
 
 
 _STATIC_FIELDS = _fields(("ASIC", r"\s*ASIC:"), ("BUS", r"\s*BUS:"), ("IFWI", r"\s*IFWI:"))
@@ -303,17 +313,16 @@ def _check_watch(label: str, out: str, extra, ngpus: Callable[[], int]) -> None:
 
 
 def _idle_check(stamps: str | None) -> _Check:
-    """No GPU runs a process; ``watch_time`` / ``iterations`` also count the timestamps."""
+    """No process on the reserved GPUs in ``extra``; ``watch_time`` / ``iterations`` also count the timestamps."""
 
     def check(label: str, out: str, extra, ngpus: Callable[[], int]) -> None:
-        count = ngpus()
-        busy = _busy_gpus(out, count)
+        busy = _busy_gpus(out, extra)
         assert not busy, (
-            f"{label} does not report 'No running processes detected' for GPU(s) {busy}; "
-            f"the subtest needs idle GPUs:\n{out[-2500:]}"
+            f"{label} does not report 'No running processes detected' for the reserved GPU(s) {busy}; "
+            f"the subtest needs them idle:\n{out[-2500:]}"
         )
         if stamps is not None:
-            expected = 3 * count if stamps == "iterations" else None
+            expected = 3 * len(extra) if stamps == "iterations" else None
             _assert_stamps(label, out, len(_PROCESS_STAMP_RE.findall(out)), expected)
 
     return check
@@ -338,11 +347,25 @@ _CHECKS: dict[str, _Check] = {
 }
 
 
+@pytest.fixture
+def idle_gpus(request, subtest: str) -> list[int]:
+    """The reserved GPU(s) an idle ``AMDSMI_process`` subtest checks; ``[]`` for the other subtests."""
+    if not _SUBTESTS[subtest][1].startswith("idle"):
+        return []
+    return request.getfixturevalue("reserved_gpus")
+
+
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("subtest", sorted(_SUBTESTS))
-def test_amdsmi_bm_readonly(target_executor, amd_smi_binary: str, ld_path: dict, subtest: str):
-    """Run one read-only amd-smi subtest and apply its pass rule."""
+def test_amdsmi_bm_readonly(target_executor, amd_smi_binary: str, ld_path: dict, idle_gpus: list[int], subtest: str):
+    """Run one read-only amd-smi subtest and apply its pass rule.
+
+    ``AMDSMI_process`` and its watch forms run ``amd-smi process -g`` for the GPU(s)
+    reserved for the test.
+    """
     args, kind, extra = _SUBTESTS[subtest]
+    if kind.startswith("idle"):
+        args, extra = f"{args} {_gpu_option(idle_gpus)}", idle_gpus
     if kind.endswith("_file"):
         kind = kind.removesuffix("_file")
         out = _amd_smi_file(target_executor, amd_smi_binary, ld_path, args)
@@ -841,9 +864,15 @@ def _start_gpu_load(target_executor, gpu_load_binary: str, ld_path: dict, second
     )
 
 
-def _gpu_processes(target_executor, amd_smi: str, ld_path: dict) -> dict[int, list[dict]]:
-    """``{gpu: [process_info, ...]}`` from ``amd-smi process --json``; idle GPUs map to []."""
-    doc = json.loads(run_amd_smi(target_executor, amd_smi, ld_path, "process --json"))
+def _gpu_processes(
+    target_executor, amd_smi: str, ld_path: dict, gpus: list[int] | None = None
+) -> dict[int, list[dict]]:
+    """``{gpu: [process_info, ...]}`` from ``amd-smi process --json``; idle GPUs map to [].
+
+    A ``gpus`` list limits the query to those GPUs with ``-g``; None queries every GPU.
+    """
+    args = "process --json" + (f" {_gpu_option(gpus)}" if gpus else "")
+    doc = json.loads(run_amd_smi(target_executor, amd_smi, ld_path, args))
     return {
         int(entry.get("gpu", -1)): [
             item["process_info"]
@@ -865,30 +894,33 @@ def _busy(processes: dict[int, list[dict]]) -> dict[int, list[dict]]:
     return {gpu: infos for gpu, infos in processes.items() if infos}
 
 
-def _wait_for_load(target_executor, amd_smi: str, ld_path: dict, load) -> dict[int, list[dict]]:
-    """Poll ``amd-smi process --json`` until it shows ``gpu_load``; return the busy GPUs."""
+def _wait_for_load(target_executor, amd_smi: str, ld_path: dict, load, gpus: list[int]) -> dict[int, list[dict]]:
+    """Poll ``amd-smi process --json`` until each GPU in ``gpus`` shows ``gpu_load``; return the busy ones."""
     busy: dict[int, list[dict]] = {}
     deadline = time.monotonic() + _LOAD_SECONDS / 2
-    while time.monotonic() < deadline and load.poll() is None and not busy:
+    while time.monotonic() < deadline and load.poll() is None and len(busy) < len(gpus):
         time.sleep(1.0)
-        busy = _busy(_gpu_processes(target_executor, amd_smi, ld_path))
-    assert busy, "amd-smi process --json shows no process while gpu_load runs"
+        busy = _busy(_gpu_processes(target_executor, amd_smi, ld_path, gpus))
+    assert busy, f"amd-smi process --json shows no process on the reserved GPU(s) {gpus} while gpu_load runs"
     return busy
 
 
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("subtest", ["AMDSMI_process_with_workload"])
 def test_amdsmi_bm_process_workload(
-    target_executor, amd_smi_binary: str, ld_path: dict, gpu_load_binary: str, subtest: str
+    target_executor, amd_smi_binary: str, ld_path: dict, gpu_load_binary: str, reserved_gpus: list[int], subtest: str
 ):
     """AMDSMI_process_with_workload: amd-smi process follows a HIP process from start to exit.
 
-    In a container with its own PID namespace amd-smi reports the host PID and ``N/A``
-    for the name, so the name is checked only when amd-smi can read it.
+    ``gpu_load`` runs on the GPU(s) reserved for the test, which must be idle before it
+    starts and after it exits; processes on other GPUs are not checked. amd-smi must show
+    the ``gpu_load`` PID on the reserved GPU(s) and on no other GPU. In a container with
+    its own PID namespace amd-smi reports the host PID and ``N/A`` for the name, so the
+    name is checked only when amd-smi can read it.
     """
     ngpus = count_gpus(target_executor, amd_smi_binary, ld_path)
-    before = _busy(_gpu_processes(target_executor, amd_smi_binary, ld_path))
-    assert not before, f"GPU(s) {sorted(before)} already run a process, so {subtest} has no idle GPU: {before}"
+    before = _busy(_gpu_processes(target_executor, amd_smi_binary, ld_path, reserved_gpus))
+    assert not before, f"the reserved GPU(s) {sorted(before)} already run a process: {before}"
 
     vram_floor = 2 * _LOAD_MB * 1024**2
     load = _start_gpu_load(target_executor, gpu_load_binary, ld_path, _LOAD_SECONDS)
@@ -896,15 +928,26 @@ def test_amdsmi_bm_process_workload(
         busy: dict[int, list[dict]] = {}
         deadline = time.monotonic() + _LOAD_SECONDS / 2
         while time.monotonic() < deadline and load.poll() is None:
-            busy = _busy(_gpu_processes(target_executor, amd_smi_binary, ld_path))
-            if busy and all(max(_vram_bytes(info) for info in infos) >= vram_floor for infos in busy.values()):
+            busy = _busy(_gpu_processes(target_executor, amd_smi_binary, ld_path, reserved_gpus))
+            if len(busy) == len(reserved_gpus) and all(
+                max(_vram_bytes(info) for info in infos) >= vram_floor for infos in busy.values()
+            ):
                 break
             time.sleep(1.0)
         assert load.poll() is None, f"gpu_load exited before amd-smi showed it:\n{load.stop().stdout[-2000:]}"
-        assert busy, "amd-smi process --json shows no process while gpu_load runs"
+        assert busy, f"amd-smi process --json shows no process on the reserved GPU(s) {reserved_gpus} under load"
         pids = {info.get("pid") for infos in busy.values() for info in infos}
         assert len(pids) == 1, f"amd-smi shows more than the gpu_load process: {busy}"
-        assert isinstance(next(iter(pids)), int), f"amd-smi shows no PID for the gpu_load process: {busy}"
+        pid = next(iter(pids))
+        assert isinstance(pid, int), f"amd-smi shows no PID for the gpu_load process: {busy}"
+        shown = sorted(
+            gpu
+            for gpu, infos in _gpu_processes(target_executor, amd_smi_binary, ld_path).items()
+            if any(info.get("pid") == pid for info in infos)
+        )
+        assert (
+            shown == reserved_gpus
+        ), f"amd-smi shows the gpu_load PID {pid} on GPU(s) {shown}, not on the reserved GPU(s) {reserved_gpus}"
         low = {
             gpu: [_vram_bytes(info) for info in infos]
             for gpu, infos in busy.items()
@@ -948,11 +991,11 @@ def test_amdsmi_bm_process_workload(
     after: dict[int, list[dict]] = {}
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
-        after = _busy(_gpu_processes(target_executor, amd_smi_binary, ld_path))
+        after = _busy(_gpu_processes(target_executor, amd_smi_binary, ld_path, reserved_gpus))
         if not after:
             break
         time.sleep(1.0)
-    assert not after, f"amd-smi still lists a process after gpu_load exited: {after}"
+    assert not after, f"amd-smi still lists a process on the reserved GPU(s) after gpu_load exited: {after}"
 
 
 # --- Monitor against metric without a workload ------------------------------------
@@ -1092,24 +1135,26 @@ def test_amdsmi_bm_monitor_workload(
     ld_path: dict,
     gpu_arch: str | None,
     gpu_load_binary: str,
+    reserved_gpus: list[int],
     subtest: str,
 ):
-    """Run one ``amd-smi monitor -qt`` subtest with ``gpu_load`` running.
+    """Run one ``amd-smi monitor -qt`` subtest with ``gpu_load`` running on the reserved GPU(s).
 
-    The output must pass the format rule of the subtest without a workload and show the
-    PID that ``amd-smi process`` reports for ``gpu_load``; the ``--gpu`` forms must show
-    it only for the GPUs it runs on. amd-smi prints ``N/A`` for process names in a
-    container, so the PID identifies the workload.
+    The reserved GPU(s) must be idle before ``gpu_load`` starts; other GPUs may run
+    work. The output must pass the format rule of the subtest without a workload and
+    show the PID that ``amd-smi process`` reports for ``gpu_load`` on the reserved
+    GPU(s); the ``--gpu`` forms must show it only for the GPUs it runs on. amd-smi
+    prints ``N/A`` for process names in a container, so the PID identifies the workload.
     """
     args, per_gpu, to_file, rule = _MONITOR_WORKLOAD[subtest]
     ngpus = count_gpus(target_executor, amd_smi_binary, ld_path)
-    busy = _busy(_gpu_processes(target_executor, amd_smi_binary, ld_path))
-    assert not busy, f"GPU(s) {sorted(busy)} already run a process: {busy}"
+    busy = _busy(_gpu_processes(target_executor, amd_smi_binary, ld_path, reserved_gpus))
+    assert not busy, f"the reserved GPU(s) {sorted(busy)} already run a process: {busy}"
     rows = _mon_rows(gpu_arch)
     # Long enough for every run of the subtest.
     load = _start_gpu_load(target_executor, gpu_load_binary, ld_path, 30 + 12 * (ngpus if per_gpu else 1))
     try:
-        busy = _wait_for_load(target_executor, amd_smi_binary, ld_path, load)
+        busy = _wait_for_load(target_executor, amd_smi_binary, ld_path, load, reserved_gpus)
         pid = str(next(info.get("pid") for infos in busy.values() for info in infos))
         with _temp_dir(target_executor, "amdsmi_monitor_load") as tmp_dir:
             for gpu in range(ngpus) if per_gpu else [None]:
@@ -1174,10 +1219,11 @@ def _assert_flat_process_row(target_executor, amd_smi: str, ld_path: dict, subte
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("subtest", sorted(_WORKLOAD_VIEWS))
 def test_amdsmi_bm_workload_views(
-    target_executor, amd_smi_binary: str, ld_path: dict, gpu_load_binary: str, subtest: str
+    target_executor, amd_smi_binary: str, ld_path: dict, gpu_load_binary: str, reserved_gpus: list[int], subtest: str
 ):
-    """Run an amd-smi view subtest while ``gpu_load`` runs.
+    """Run an amd-smi view subtest while ``gpu_load`` runs on the reserved GPU(s).
 
+    The reserved GPU(s) must be idle before ``gpu_load`` starts; other GPUs may run work.
     ``amd_smi_Flat_Process``: plain ``amd-smi`` prints the process table with an active
     row for the ``gpu_load`` PID within three snapshots.
     ``AMDSMI_monitor_with_workload[_with_arguments]``: ``monitor --json`` taken under
@@ -1185,11 +1231,11 @@ def test_amdsmi_bm_workload_views(
     ran on, with GFX activity above 0 under load.
     """
     view = _WORKLOAD_VIEWS[subtest]
-    busy = _busy(_gpu_processes(target_executor, amd_smi_binary, ld_path))
-    assert not busy, f"GPU(s) {sorted(busy)} already run a process: {busy}"
+    busy = _busy(_gpu_processes(target_executor, amd_smi_binary, ld_path, reserved_gpus))
+    assert not busy, f"the reserved GPU(s) {sorted(busy)} already run a process: {busy}"
     load = _start_gpu_load(target_executor, gpu_load_binary, ld_path, _LOAD_SECONDS)
     try:
-        busy = _wait_for_load(target_executor, amd_smi_binary, ld_path, load)
+        busy = _wait_for_load(target_executor, amd_smi_binary, ld_path, load, reserved_gpus)
         if not view:
             pid = str(next(info.get("pid") for infos in busy.values() for info in infos))
             _assert_flat_process_row(target_executor, amd_smi_binary, ld_path, subtest, pid)
