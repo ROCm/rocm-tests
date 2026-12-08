@@ -312,6 +312,14 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # FBGEMM TBE UVM FP16 cache test (ML frameworks)
+    "tests/e2e/ml_frameworks/fbgemm": [
+        "hw.gpu",
+        "layer.math_lib",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # UCX HPC communication library: configure/make build + filtered *rocm* gtest suite.
     "tests/e2e/hpc/ucx": [
         "hw.gpu",
