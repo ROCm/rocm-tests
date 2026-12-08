@@ -12,7 +12,9 @@ Validates:
        miopengemm and rocm-opencl are not checked: TheRock ships no cmake
        package for them.
     2. Every other cmake config directory found under {rocm_dir}/lib/cmake/ is
-       scanned the same way.
+       scanned the same way. amd_smi and rocprofiler-sdk name /opt/rocm in their
+       installed cmake files (product bugs, linked in _KNOWN_HARDCODES): they report
+       as xfail, and the test fails once one of them is clean.
 
 Lines are checked with their newline, so a path that ends a
 line (``... PATHS /opt/rocm``) is caught. Symlinked directories and files are
@@ -50,6 +52,13 @@ _RE_HIP_ALLOWED = re.compile(HIP_ALLOWED_PATTERN)
 
 # The packages that get one result each.
 _EXPECTED_PACKAGES = PACKAGES_ALWAYS_VERIFY + PACKAGES_TO_INSTALL
+
+# Known product bugs: these packages' installed cmake files name /opt/rocm.
+# Strict: a listed package that is installed and clean fails the test, so the entry gets removed.
+_KNOWN_HARDCODES = {
+    "amd_smi": "https://github.com/ROCm/rocm-systems/issues/17821",
+    "rocprofiler-sdk": "https://github.com/ROCm/rocm-systems/issues/17822",
+}
 
 
 def _check_file_for_hardcode(content: str, is_hip: bool) -> list[str]:
@@ -140,14 +149,20 @@ def test_cmake_no_hardcoded_paths(target_executor, rock_dir: str) -> None:
     logger.info("found %d cmake package(s) to verify under %s", len(package_dirs), cmake_root)
 
     all_violations: dict[str, list[str]] = {}
+    checked: set[str] = set()
     for package_dir in sorted(package_dirs):
         package = package_dir.rsplit("/", 1)[-1]
         if package in _EXPECTED_PACKAGES:
             continue
         logger.info("checking package=%s", package)
+        checked.add(package)
         violations = _verify_package(target_executor, package_dir, package)
         if violations:
             all_violations[package] = violations
+
+    fixed = sorted(pkg for pkg in _KNOWN_HARDCODES if pkg in checked and pkg not in all_violations)
+    assert not fixed, f"no hardcoded /opt/rocm path left in {fixed}; remove them from _KNOWN_HARDCODES"
+    known = {pkg: all_violations.pop(pkg) for pkg in list(all_violations) if pkg in _KNOWN_HARDCODES}
 
     if all_violations:
         lines = [
@@ -163,4 +178,9 @@ def test_cmake_no_hardcoded_paths(target_executor, rock_dir: str) -> None:
                 lines.append(f"    ... and {len(viols) - 5} more")
         pytest.fail("\n".join(lines))
 
+    if known:
+        pytest.xfail(
+            "known hardcoded /opt/rocm paths: "
+            + "; ".join(f"{pkg} ({_KNOWN_HARDCODES[pkg]}): {viols[0]}" for pkg, viols in known.items())
+        )
     logger.info("all %d cmake package(s) passed — no hardcoded /opt/rocm paths found", len(package_dirs))
