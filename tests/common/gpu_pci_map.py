@@ -45,6 +45,9 @@ GPU_DEVICE_MAP: dict[str, str] = {
     # Keyed by power variant rather than device id; see POWER_VARIANT_LOOKUP_KEYS.
     "75a8_00_450w": "MI350P-450W",
     "75a8_00_600w": "MI350P-600W",
+    # RVS has no MI455X directory; both MI45x parts use the MI450X confs.
+    "75c1_00": "MI450X",
+    "75c7_00": "MI450X",
     "73a3_00": "nv21",
     "73ae_00": "nv21",
     "7448_00": "nv31",
