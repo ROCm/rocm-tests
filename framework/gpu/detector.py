@@ -33,6 +33,7 @@ import logging
 import ntpath
 import os
 import pathlib
+import re
 import subprocess
 import sys
 from typing import TYPE_CHECKING
@@ -752,6 +753,11 @@ exit 0
 """
 
 
+def _powershell_single_quote(value: str) -> str:
+    """Return *value* as a PowerShell single-quoted string literal."""
+    return "'" + value.replace("'", "''") + "'"
+
+
 def _parse_hipinfo(raw: str) -> list[GpuInfo]:
     """Parse per-device index, VRAM, and architecture from structured hipInfo JSON.
 
@@ -778,10 +784,45 @@ def _parse_hipinfo(raw: str) -> list[GpuInfo]:
             raise RuntimeError(f"hipInfo.exe returned invalid device payload: {device!r}")
         gpus.append(_hipinfo_device_to_gpu(device))
 
-    if not gpus:
-        raise RuntimeError("hipInfo.exe produced no parsable device blocks")
-
     return sorted(gpus, key=lambda g: g.index)
+
+
+def _hipinfo_mem_to_mb(mem_total: str, index: int) -> int:
+    """Parse hipInfo memory text into megabytes.
+
+    Supports values reported as bytes (with/without unit suffix) and explicit
+    KB/MB/GB/TB units.
+    """
+    match = re.match(r"^\s*([0-9]+(?:\.[0-9]+)?)\s*([A-Za-z]+)?\s*$", mem_total)
+    if not match:
+        raise RuntimeError(f"hipInfo.exe returned invalid totalGlobalMem for GPU {index}")
+
+    try:
+        value = float(match.group(1))
+    except ValueError as err:
+        raise RuntimeError(f"hipInfo.exe returned invalid totalGlobalMem for GPU {index}") from err
+    if value <= 0:
+        raise RuntimeError(f"hipInfo.exe returned non-positive totalGlobalMem for GPU {index}")
+
+    unit_raw = (match.group(2) or "").lower()
+    if unit_raw in ("", "b", "byte", "bytes"):
+        # Unitless values from hipInfo are typically bytes.
+        mb = value if unit_raw == "" and value < 1024 * 1024 else value / (1024 * 1024)
+    elif unit_raw in ("kb", "kib"):
+        mb = value / 1024
+    elif unit_raw in ("mb", "mib"):
+        mb = value
+    elif unit_raw in ("gb", "gib"):
+        mb = value * 1024
+    elif unit_raw in ("tb", "tib"):
+        mb = value * 1024 * 1024
+    else:
+        raise RuntimeError(f"hipInfo.exe returned unsupported totalGlobalMem unit for GPU {index}: {unit_raw}")
+
+    rounded_mb = round(mb)
+    if rounded_mb <= 0:
+        raise RuntimeError(f"hipInfo.exe returned non-positive totalGlobalMem after conversion for GPU {index}")
+    return rounded_mb
 
 
 def _hipinfo_device_to_gpu(device: dict[str, str]) -> GpuInfo:
@@ -797,20 +838,12 @@ def _hipinfo_device_to_gpu(device: dict[str, str]) -> GpuInfo:
     mem_total = device.get("memInfoTotal")
     if not isinstance(mem_total, str) or not mem_total:
         raise RuntimeError(f"hipInfo.exe returned invalid memInfo.total for GPU {index}")
-    mem_parts = mem_total.split()
-    if not mem_parts:
-        raise RuntimeError(f"hipInfo.exe returned empty memInfo.total for GPU {index}")
-    try:
-        mem_gb = float(mem_parts[0])
-    except ValueError as err:
-        raise RuntimeError(f"hipInfo.exe returned invalid totalGlobalMem for GPU {index}") from err
-    if mem_gb <= 0:
-        raise RuntimeError(f"hipInfo.exe returned non-positive totalGlobalMem for GPU {index}")
+    vram_mb = _hipinfo_mem_to_mb(mem_total, index)
 
     arch = device.get("gcnArchName")
     if not arch:
         logger.warning("hipInfo.exe returned no valid architecture for GPU %d", index)
-    return GpuInfo(index=index, arch=arch or "unknown", vram_mb=round(mem_gb * 1024))
+    return GpuInfo(index=index, arch=arch or "unknown", vram_mb=vram_mb)
 
 
 class WindowsGpuDetector(AbstractGpuDetector):
@@ -1006,7 +1039,7 @@ class WindowsGpuDetector(AbstractGpuDetector):
         errors: list[str] = []
         for hipinfo_path in hipinfo_candidates:
             try:
-                cmd = hipinfo_path if hipinfo_path == "hipInfo.exe" else f'& "{hipinfo_path}"'
+                cmd = f"& {_powershell_single_quote(hipinfo_path)}"
                 raw = self._run_command(_HIPINFO_JSON_FILTER % cmd)
                 return _parse_hipinfo(raw)
             except Exception as exc:  # pylint: disable=broad-exception-caught
