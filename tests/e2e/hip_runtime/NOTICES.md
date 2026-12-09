@@ -20,20 +20,21 @@ disclaimers.
 ### 1. hip-tests (HIP samples suite)
 
 The `hip_samples_repo` fixture performs a blob-filtered sparse clone of the
-`samples/` subtree from [ROCm/hip-tests](https://github.com/ROCm/hip-tests) at
-runtime. The `hip_sample_build` and `hip_sample_spirv_build` factories then
+`projects/hip-tests/samples/` subtree from [ROCm/rocm-systems](https://github.com/ROCm/rocm-systems)
+at runtime. The `hip_sample_build` and `hip_sample_spirv_build` factories then
 configure and build individual samples as self-contained CMake projects (the
 SPIR-V variant builds the same sources with `-DCMAKE_HIP_ARCHITECTURES=amdgcnspirv`).
-The clone ref defaults to `develop` and is overridable via
-`ROCM_TEST_HIP_TESTS_REF`.
+The clone ref is the rocm-systems commit the installed ROCm was built from (the
+TheRock manifest `pin_sha`), falls back to `develop` when the install has no
+manifest, and is overridable via `ROCM_TEST_ROCM_SYSTEMS_REF`.
 
 Only the `samples/` subtree is fetched; the upstream `catch/` unit-test suite and
 its own third-party dependencies are not downloaded by this module.
 
 - **Copyright:** Copyright (C) Advanced Micro Devices, Inc.
 - **License:** MIT License
-- **Upstream repository:** https://github.com/ROCm/hip-tests
-- **Upstream license file:** https://github.com/ROCm/hip-tests/blob/develop/LICENSE.md
+- **Upstream repository:** https://github.com/ROCm/rocm-systems (projects/hip-tests)
+- **Upstream license file:** https://github.com/ROCm/rocm-systems/blob/develop/projects/hip-tests/LICENSE.md
 
 ---
 
