@@ -17,8 +17,9 @@ It skips on WSL: the KFD debug/trap interface is not available there.
 3. Otherwise ``rock_dir/src/rocm-debug-agent-test/run-test.py`` with
    ``rock_dir/bin``. A missing script fails the run.
 
-``ROCM_TEST_ROCM_SYSTEMS_REF`` picks the rocm-systems branch for the wheel
-build (default ``develop``).
+The wheel build clones rocm-systems at ``ROCM_TEST_ROCM_SYSTEMS_REF`` (a
+branch or commit), else at the wheel's TheRock manifest ``pin_sha``, else at
+``develop``.
 """
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ OVERALL_PASS_MARKER = "OVERALL: PASS"
 SETUP_ERROR_MARKER = "SETUP_ERROR:"
 _RUN_TIMEOUT = 1800.0
 _ROCM_SYSTEMS_URL = "https://github.com/ROCm/rocm-systems"
-_ROCM_SYSTEMS_REF = os.environ.get("ROCM_TEST_ROCM_SYSTEMS_REF", "develop")
+_ROCM_SYSTEMS_REF = os.environ.get("ROCM_TEST_ROCM_SYSTEMS_REF", "")
 
 # Build steps are not checked one by one: a failed step leaves no pass marker.
 # An unresolved SDK path or GPU arch prints SETUP_ERROR_MARKER (a setup error).
@@ -56,11 +57,30 @@ if [ -z "$gpu" ]; then
   echo "SETUP_ERROR: Failed to detect GPU arch from rocm_agent_enumerator"
   exit 2
 fi
+if [ -z "$REF" ]; then
+  REF=$(python3 -c '
+import json, sys
+try:
+    data = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    sys.exit()
+for sm in data.get("submodules", []):
+    if "rocm-systems" in sm.get("submodule_name", "") + sm.get("submodule_url", "") and sm.get("pin_sha"):
+        print(sm["pin_sha"])
+        break
+' "$rocm_path/share/therock/therock_manifest.json")
+  REF=${REF:-develop}
+fi
+echo "rocm-systems ref: $REF"
 work=$(mktemp -d /tmp/rocm_debug_agent_whl.XXXXXX)
 trap 'rm -rf "$work"' EXIT
-git clone --depth 1 --filter=blob:none --sparse --branch "$REF" "$URL" "$work/rocm-systems"
-git -C "$work/rocm-systems" sparse-checkout set projects/rocr-debug-agent/test
-src="$work/rocm-systems/projects/rocr-debug-agent/test"
+repo="$work/rocm-systems"
+git init -q "$repo"
+git -C "$repo" remote add origin "$URL"
+git -C "$repo" sparse-checkout set projects/rocr-debug-agent/test
+git -C "$repo" fetch -q --depth 1 --filter=blob:none origin "$REF"
+git -C "$repo" checkout -q FETCH_HEAD
+src="$repo/projects/rocr-debug-agent/test"
 build="$work/build"
 cmake -S "$src" -B "$build" -DCMAKE_BUILD_TYPE=Release -DENABLE_TESTS=ON \
   -DCMAKE_HIP_COMPILER="$rocm_path/llvm/bin/clang++" -DCMAKE_HIP_ARCHITECTURES="$gpu" \
