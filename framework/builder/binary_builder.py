@@ -9,7 +9,7 @@ Design
 - **CPU/GPU env separation**: all GPU device-selection env vars are stripped from the
   compiler subprocess; GPU execution is handled by the caller's executor fixture.
 - **xdist parallel safety**: compilation is serialised via ``fcntl`` file lock; later
-  workers skip if the binary is already current (mtime and compile-command check).
+  workers skip if the binary is already current (mtime check).
 - **Live streaming + dual-log**: stdout/stderr stream to the console and to
   ``<output>.build.log`` simultaneously; the log path appears in ``AssertionError``.
 - **Two timeouts**: wall-clock ``timeout`` (default 7200 s) and ``inactivity_timeout``
@@ -197,8 +197,7 @@ class BinaryBuilder:
         - Compilation subprocess runs in a CPU-only environment (no GPU device
           vars).
         - Safe to call from concurrent pytest-xdist workers via file locking.
-        - Skips recompilation only if the binary is newer than the source and was
-          built with the same compile command (hipcc path, arch, flags, includes).
+        - Skips recompilation if the binary is already newer than the source.
         - Streams compiler output to the console and a ``.build.log`` file
           simultaneously so long compilations are visible in real time.
         - Applies wall-clock and inactivity timeouts; kills the compiler with
@@ -274,20 +273,13 @@ class BinaryBuilder:
             _acquire_exclusive_lock(lock_fh, timeout=lock_timeout)
 
             try:
-                cmd = self._build_cmd(hipcc, rocm_dir, src, output, std, opt, arch, include_dirs, extra_flags)
-                fingerprint = self._cmd_fingerprint(cmd)
-
-                if self._is_up_to_date(src, output, fingerprint):
+                if self._is_up_to_date(src, output):
                     logger.info("BinaryBuilder : binary up-to-date, skipping — %s", output)
                     if log_path:
                         _write_build_skip_log(log_path, src, output)
                     return output
 
-                # Drop the old fingerprint first so a failed or interrupted build
-                # can never leave a binary paired with a fingerprint it does not match.
-                with contextlib.suppress(FileNotFoundError):
-                    os.remove(self._fingerprint_path(output))
-
+                cmd = self._build_cmd(hipcc, rocm_dir, src, output, std, opt, arch, include_dirs, extra_flags)
                 compile_env = self._cpu_env()
 
                 logger.info("BinaryBuilder : compiling — %s", " ".join(cmd))
@@ -301,7 +293,6 @@ class BinaryBuilder:
                     log_path=log_path,
                 )
 
-                self._write_fingerprint(output, fingerprint)
                 logger.info("BinaryBuilder : compiled → %s", output)
                 return output
 
@@ -541,40 +532,11 @@ class BinaryBuilder:
         return env
 
     @staticmethod
-    def _cmd_fingerprint(cmd: list[str]) -> str:
-        """Return a digest of the full compile command (hipcc path, flags, arch, includes)."""
-        return hashlib.sha256(json.dumps(cmd).encode()).hexdigest()
-
-    @staticmethod
-    def _fingerprint_path(binary: str) -> str:
-        """Return the sidecar file that records how *binary* was built."""
-        return binary + ".fingerprint"
-
-    @classmethod
-    def _write_fingerprint(cls, binary: str, fingerprint: str) -> None:
-        """Atomically record *fingerprint* next to *binary*."""
-        path = cls._fingerprint_path(binary)
-        tmp_path = f"{path}.{os.getpid()}.tmp"
-        with open(tmp_path, "w", encoding="utf-8") as fh:
-            fh.write(fingerprint)
-        os.replace(tmp_path, path)
-
-    @classmethod
-    def _is_up_to_date(cls, src: str, binary: str, fingerprint: str) -> bool:
-        """Return True if *binary* is newer than *src* and was built with *fingerprint*.
-
-        A missing or unreadable fingerprint file counts as out of date, so binaries
-        built before fingerprints existed are rebuilt once.
-        """
+    def _is_up_to_date(src: str, binary: str) -> bool:
+        """Return True if *binary* exists and its mtime is newer than *src*."""
         if not os.path.isfile(binary):
             return False
-        if os.path.getmtime(binary) <= os.path.getmtime(src):
-            return False
-        try:
-            with open(cls._fingerprint_path(binary), encoding="utf-8") as fh:
-                return fh.read().strip() == fingerprint
-        except OSError:
-            return False
+        return os.path.getmtime(binary) > os.path.getmtime(src)
 
 
 # ---------------------------------------------------------------------------
