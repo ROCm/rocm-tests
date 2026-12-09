@@ -6,12 +6,19 @@ test_hipblaslt_heuristic_workspace.py -- hipBLASLt heuristic workspace constrain
 Verifies hipblasLtMatmulAlgoGetHeuristic respects a 4 MB workspace budget
 (M=2304, N=4096, K=768, 128 candidates).
 Binary: tests/e2e/hipblaslt/src/hipblaslt_heuristic_workspace/hipblaslt_heuristic_workspace.hip
-Checks: no "FAIL" in stdout, no fatal library errors in stderr.
+Checks: exit 0 and the binary's PASS line, which it prints only when every hipBLASLt
+call succeeded, at least one algorithm came back, and every returned algorithm has a
+success state and a workspace within the budget; no fatal library errors in stderr.
 """
 
 from __future__ import annotations
 
+import os
+import re
+
 import pytest
+
+_PASS_RE = re.compile(r"PASS: All (\d+) returned algorithms respect workspace limit 4194304 bytes\.")
 
 # Fatal error patterns the hipBLASLt / rocBLAS-lt runtime writes to stderr when
 # library files are missing or cannot be loaded.  Any of these in stderr indicates
@@ -24,6 +31,7 @@ _FATAL_STDERR_PATTERNS = [
 ]
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 def test_hipblaslt_heuristic_workspace_constraint(
     target_executor,
@@ -32,17 +40,28 @@ def test_hipblaslt_heuristic_workspace_constraint(
     hipblaslt_heuristic_workspace_binary: str,
 ):
     """Validate hipBLASLt heuristic workspace constraint is respected."""
-    ld = ld_path["LD_LIBRARY_PATH"]
-    result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld}"
-        f" HIPBLASLT_TENSILE_LIBPATH={tensile_lib_path}"
-        f" {hipblaslt_heuristic_workspace_binary}"
-    )
+    if os.name == "nt":
+        # cmd.exe: no ``env`` command and no LD_LIBRARY_PATH. The runtime DLLs are
+        # copied next to the binary by the build, and the SDK ``bin`` is on PATH.
+        command = f'set "HIPBLASLT_TENSILE_LIBPATH={tensile_lib_path}" && "{hipblaslt_heuristic_workspace_binary}"'
+    else:
+        ld = ld_path["LD_LIBRARY_PATH"]
+        command = (
+            f"env LD_LIBRARY_PATH={ld}"
+            f" HIPBLASLT_TENSILE_LIBPATH={tensile_lib_path}"
+            f" {hipblaslt_heuristic_workspace_binary}"
+        )
+    result = target_executor.run(command)
     assert result.ok, (
         f"hipblaslt_heuristic_workspace failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
+        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:2000]}"
     )
-    assert "FAIL" not in result.stdout, f"Workspace constraint violation detected:\n{result.stdout[:2000]}"
+    verdict = _PASS_RE.search(result.stdout)
+    assert verdict, (
+        f"hipblaslt_heuristic_workspace printed no PASS line:\n"
+        f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:2000]}"
+    )
+    assert int(verdict.group(1)) >= 1, f"PASS line reports no algorithms:\n{result.stdout[:2000]}"
     for pat in _FATAL_STDERR_PATTERNS:
         assert pat not in result.stderr, (
             f"Fatal library error detected in stderr (pattern: {pat!r}):\n" f"stderr: {result.stderr[:2000]}"
