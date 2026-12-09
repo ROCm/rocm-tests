@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 
 _CORE_SRC = "tests/e2e/rocm_libs/src"
 
+# Windows binaries carry an .exe suffix; the CMake target name does not.
+_EXE = ".exe" if os.name == "nt" else ""
+
 # ---------------------------------------------------------------------------
 # hipBLAS samples — sparse clone of ROCm/rocm-libraries
 # ---------------------------------------------------------------------------
@@ -58,6 +61,11 @@ def check_rocblas_library(rock_dir: str, remote: bool = False, cmake_executor=No
         f"rocBLAS library not found under {rock_dir}/lib — "
         "ensure the rocblas artifact was downloaded and extracted correctly."
     )
+    if os.name == "nt" and not remote:
+        # Windows installs ship the rocBLAS runtime as a DLL under bin/.
+        if not list((pathlib.Path(rock_dir) / "bin").glob("rocblas*.dll")):
+            pytest.fail(f"rocBLAS DLL not found under {rock_dir}/bin — ensure the rocblas artifact was installed.")
+        return
     if remote:
         if cmake_executor is not None:
             result = cmake_executor.run(f"ls {rock_dir}/lib/librocblas.so* 2>/dev/null")
@@ -95,10 +103,10 @@ def small_sliding_contact_binary(gpu_arch: str | None, cmake_build_dir, require_
         subdir="rocm_libs/small_sliding_contact",
         gpu_arch=gpu_arch,
         label="rocm_libs/small_sliding_contact",
-        artifact="small_sliding_contact",
+        artifact="small_sliding_contact" + _EXE,
         target="small_sliding_contact",
     )
-    return str(built_binary(os.path.join(build_dir, "small_sliding_contact"), "small_sliding_contact"))
+    return str(built_binary(os.path.join(build_dir, "small_sliding_contact" + _EXE), "small_sliding_contact"))
 
 
 @pytest.fixture(scope="session")
@@ -110,10 +118,10 @@ def jacobian_svd_multistream_binary(gpu_arch: str | None, cmake_build_dir, requi
         subdir="rocm_libs/jacobian_svd_multistream",
         gpu_arch=gpu_arch,
         label="rocm_libs/jacobian_svd_multistream",
-        artifact="jacobian_svd_multistream",
+        artifact="jacobian_svd_multistream" + _EXE,
         target="jacobian_svd_multistream",
     )
-    return str(built_binary(os.path.join(build_dir, "jacobian_svd_multistream"), "jacobian_svd_multistream"))
+    return str(built_binary(os.path.join(build_dir, "jacobian_svd_multistream" + _EXE), "jacobian_svd_multistream"))
 
 
 @pytest.fixture(scope="session")

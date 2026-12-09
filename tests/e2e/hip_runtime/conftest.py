@@ -12,6 +12,8 @@ only the required target rather than compiling unrelated HIP runtime binaries:
   (HIP kernel code; requires ``--gpu-arch`` so ``-DGPU_ARCH`` can be forwarded).
 - ``_split_barrier_stress_build_dir`` — builds ``split_barrier_stress``
   (standalone cooperative-groups stress sample; requires ``--gpu-arch``).
+- ``_multi_stream_queue_hang_build_dir`` — builds ``multi_stream_queue_hang``
+  (host HIP memset/stream soak binary; no ``--gpu-arch`` required).
 - ``_ipc_module_load_build_dir``  — builds ``ipc_alltoall_module_load``,
   ``ipc_dup_import_module_load``, and ``noop.hsaco`` (HIP IPC regression tests;
   requires ``--gpu-arch``).
@@ -26,6 +28,8 @@ only the required target rather than compiling unrelated HIP runtime binaries:
   binary for partition isolation; requires ``--gpu-arch``).
 - ``hip_device_count_binary`` — builds ``hip_device_count`` (driver-API only;
   prints ``hipGetDeviceCount()`` to stdout; does not require ``--gpu-arch``).
+- ``hip_info_binary`` — builds ``hipInfo`` from the ROCm/hip-tests
+  ``samples/1_Utils/hipInfo`` CMake project through ``hip_sample_build``.
 - ``mixbench_hip_binary`` — clones ekondis/mixbench and builds ``mixbench-hip``
   (mixed compute/memory throughput microbenchmark; the upstream CMake project
   selects the HIP compiler itself, so no ``--gpu-arch`` is forwarded).
@@ -35,6 +39,7 @@ Build output layout::
     output/test-binaries/hip_runtime/host_build/hip_invalid_codeobject_load_test
     output/test-binaries/hip_runtime/stream_build/multi_stream_serialization
     output/test-binaries/hip_runtime/split_barrier_stress/split_barrier_stress
+    output/test-binaries/hip_runtime/multi_stream_queue_hang/multi_stream_queue_hang
     output/test-binaries/hip_runtime/ipc_module_load/ipc_alltoall_module_load
     output/test-binaries/hip_runtime/ipc_module_load/ipc_dup_import_module_load
     output/test-binaries/hip_runtime/ipc_module_load/noop.hsaco
@@ -43,6 +48,7 @@ Build output layout::
     output/test-binaries/hip_runtime/partition_isolation/golden_workload
     output/test-binaries/hip_runtime/partition_isolation/buggy_workload
     output/test-binaries/hip_runtime/partition_isolation/hip_device_count
+    output/test-binaries/hip_runtime/hip_samples/1_Utils_hipInfo/build/hipInfo
     output/test-binaries/hip_runtime/mps/rock_mps_test
     output/test-binaries/hip_runtime/mixbench/build/mixbench-hip
 """
@@ -52,22 +58,26 @@ from __future__ import annotations
 import logging
 import os
 import pathlib
+import shlex
+import shutil
 
 import pytest
+
+from tests.e2e.hip_directed.conftest import _resolve_rocm_systems_ref
 
 logger = logging.getLogger(__name__)
 _SRC_DIR = "tests/e2e/hip_runtime/src"
 _SPLIT_BARRIER_SRC_DIR = "tests/e2e/hip_runtime/src/split_barrier_stress"
+_MULTI_STREAM_QUEUE_HANG_SRC_DIR = "tests/e2e/hip_runtime/src/multi_stream_queue_hang"
 _IPC_MODULE_LOAD_SRC_DIR = "tests/e2e/hip_runtime/src/ipc_module_load"
 _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
 _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
 
-# HIP samples upstream suite (ROCm/hip-tests "samples/" subtree).
-# Samples are the same sources published in ROCm/hip-tests.
-# Cloned at runtime (never vendored); pin via env override.
-_HIP_TESTS_URL = "https://github.com/ROCm/hip-tests.git"
-_HIP_TESTS_REF = os.environ.get("ROCM_TEST_HIP_TESTS_REF", "develop")
+# HIP samples: rocm-systems projects/hip-tests/samples, cloned at runtime (never
+# vendored) at the commit the installed ROCm was built from.
+_ROCM_SYSTEMS_URL = "https://github.com/ROCm/rocm-systems.git"
+_HIP_SAMPLES_SUBTREE = "projects/hip-tests/samples"
 
 # ekondis/mixbench mixed compute/memory throughput microbenchmark.
 # Cloned at runtime (never vendored); pin the ref via env override.
@@ -177,6 +187,33 @@ def split_barrier_stress_binary(_split_barrier_stress_build_dir: str, built_bina
 
 
 @pytest.fixture(scope="session")
+def _multi_stream_queue_hang_build_dir(cmake_build_dir) -> str:
+    """Build the vendored ``multi_stream_queue_hang`` host HIP soak binary.
+
+    Host driver-API only (no device kernels), so ``--gpu-arch`` is not required.
+    Self-contained CMake project under ``src/multi_stream_queue_hang``.
+    """
+    return cmake_build_dir(
+        src=_MULTI_STREAM_QUEUE_HANG_SRC_DIR,
+        subdir="hip_runtime/multi_stream_queue_hang",
+        compiler_mode="optional_auto",
+        label="hip_runtime/multi_stream_queue_hang",
+        sync_dirs=[_MULTI_STREAM_QUEUE_HANG_SRC_DIR],
+        artifact="multi_stream_queue_hang",
+        target="multi_stream_queue_hang",
+    )
+
+
+@pytest.fixture(scope="session")
+def multi_stream_queue_hang_binary(_multi_stream_queue_hang_build_dir: str, built_binary) -> str:
+    """Compiled ``multi_stream_queue_hang`` binary path."""
+    return built_binary(
+        os.path.join(_multi_stream_queue_hang_build_dir, "multi_stream_queue_hang"),
+        "multi_stream_queue_hang",
+    )
+
+
+@pytest.fixture(scope="session")
 def _ipc_module_load_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
     """Build IPC module-load regression binaries and noop.hsaco (requires ``--gpu-arch``)."""
     require_gpu_arch_for("hip_runtime/ipc_module_load")
@@ -263,19 +300,23 @@ def hip_multi_instance_app_binary(_multi_instance_build_dir: str, built_binary) 
     return built_binary(os.path.join(_multi_instance_build_dir, "hip_multi_instance_app"), "hip_multi_instance_app")
 
 
-# HIP samples are cloned from ROCm/hip-tests rather than vendored.
-# The legacy suite built each installed sample in its own CMake directory with
-# CMAKE_PREFIX_PATH pointing at ROCm. Inject the HIP compiler as well so CMake
-# does not fall back to probing fixed ROCm install paths such as /opt/rocm.
+# Each HIP sample is its own CMake project, built with CMAKE_PREFIX_PATH pointing at
+# ROCm. The HIP compiler is injected as well so CMake does not fall back to probing
+# fixed ROCm install paths such as /opt/rocm.
 
 
 @pytest.fixture(scope="session")
-def hip_samples_repo(external_build, compiler_build_dir: str) -> str:
-    """Clone the ROCm/hip-tests ``samples/`` subtree once per session; return its path."""
-    dest = pathlib.Path(compiler_build_dir) / "hip_runtime" / "hip-tests"
-    samples_dir = external_build.clone_repo(_HIP_TESTS_URL, dest, ref=_HIP_TESTS_REF, sparse_subtree="samples")
-    # Cone-mode sparse checkout materialises top-level files (LICENSE.md) at the
-    # repo root, one level above the samples subtree — verify provenance there.
+def hip_samples_repo(external_build, compiler_build_dir: str, rock_dir: str, cmake_executor) -> str:
+    """Clone the HIP ``samples/`` subtree at the ROCm's pinned commit once per session; return its path."""
+    dest = pathlib.Path(compiler_build_dir) / "hip_runtime" / "rocm-systems"
+    samples_dir = external_build.clone_repo(
+        _ROCM_SYSTEMS_URL,
+        dest,
+        ref=_resolve_rocm_systems_ref(rock_dir, cmake_executor),
+        sparse_subtree=_HIP_SAMPLES_SUBTREE,
+    )
+    # Cone-mode sparse checkout materialises the files of each parent directory,
+    # so hip-tests' LICENSE.md sits one level above the samples subtree.
     external_build.assert_license_present(samples_dir.parent)
     return str(samples_dir)
 
@@ -290,13 +331,22 @@ def hip_sample_build(cmake_build_dir, hip_samples_repo: str, built_binary):
     ensure each sample is configured/built at most once per session.
     """
 
-    def _build(sample_relpath: str, exec_name: str) -> str:
+    def _build(
+        sample_relpath: str,
+        exec_name: str,
+        *,
+        compiler_mode: str = "optional_cxx_hip",
+        extra_cmake_args: list[str] | None = None,
+        gpu_arch: str | None = None,
+    ) -> str:
         sample_src = os.path.join(hip_samples_repo, *sample_relpath.split("/"))
         subdir = "hip_runtime/hip_samples/" + sample_relpath.replace("/", "_")
         build_dir = cmake_build_dir(
             src=sample_src,
             subdir=subdir,
-            compiler_mode="optional_cxx_hip",
+            compiler_mode=compiler_mode,
+            extra_cmake_args=extra_cmake_args,
+            gpu_arch=gpu_arch,
             artifact=exec_name,
             label="hip_samples/" + sample_relpath,
         )
@@ -324,6 +374,83 @@ def hip_sample_spirv_build(cmake_build_dir, hip_samples_repo: str, built_binary)
         return built_binary(os.path.join(build_dir, exec_name), exec_name)
 
     return _build
+
+
+def _fortran_compiler(rock_dir: str, cmake_executor, label: str) -> str:
+    """Return the ROCm install's flang, else ``gfortran`` on the build node; fail when neither is there."""
+    for name in ("amdflang", "flang"):
+        flang = os.path.join(rock_dir, "lib", "llvm", "bin", name)
+        if cmake_executor is not None:
+            found = cmake_executor.run(f"test -x {shlex.quote(flang)}", timeout=15.0).ok
+        else:
+            found = os.access(flang, os.X_OK)
+        if found:
+            return flang
+    if cmake_executor is not None:
+        result = cmake_executor.run("command -v gfortran", timeout=15.0)
+        gfortran = result.stdout.strip() if result.ok else None
+    else:
+        gfortran = shutil.which("gfortran")
+    if not gfortran:
+        pytest.fail(
+            f"{label} needs a Fortran compiler: gfortran on the build node or flang in the ROCm install "
+            f"(looked for amdflang and flang under {rock_dir}/lib/llvm/bin)"
+        )
+    return gfortran
+
+
+# The sample fixtures below are session-scoped and parametrized indirectly, one
+# instance per sample. pytest sets up session fixtures before the function-scoped
+# autouse fixture that reserves the test's GPU, so each sample is built first and a
+# build failure is a setup error.
+
+
+@pytest.fixture(scope="session")
+def hip_sample(request, hip_sample_build) -> tuple[str, str]:
+    """Build the ``(sample_path, exec_name)`` sample; return ``(sample_path, binary)``."""
+    sample_path, exec_name = request.param
+    return sample_path, hip_sample_build(sample_path, exec_name)
+
+
+@pytest.fixture(scope="session")
+def hip_sample_spirv(request, hip_sample_spirv_build) -> tuple[str, str]:
+    """Build the ``(sample_path, exec_name)`` sample for SPIR-V; return ``(sample_path, binary)``."""
+    sample_path, exec_name = request.param
+    return sample_path, hip_sample_spirv_build(sample_path, exec_name)
+
+
+@pytest.fixture(scope="session")
+def hip_full_sample(request, hip_sample_build, built_binary, rock_dir: str, gpu_arch: str | None, cmake_executor):
+    """Build one ``_FullSample`` of ``test_hip_samples`` with its options; return ``(sample, build_dir)``.
+
+    A sample gated to another arch is skipped before it is built. A sample that picks
+    its own targets gets the session arch, without target features, as ``OFFLOAD_ARCH_STR``.
+    """
+    sample = request.param
+    if sample.only_arch and not (gpu_arch or "").startswith(sample.only_arch):
+        pytest.skip(f"{sample.path} runs only on {sample.only_arch}")
+    cmake_args = [arg.format(rock_dir=rock_dir) for arg in sample.cmake_args]
+    if sample.fortran:
+        cmake_args.append(f"-DCMAKE_Fortran_COMPILER={_fortran_compiler(rock_dir, cmake_executor, sample.path)}")
+    if sample.own_arch_detection and gpu_arch:
+        cmake_args.append(f"-DOFFLOAD_ARCH_STR=--offload-arch={gpu_arch.split(':')[0]}")
+    binary = hip_sample_build(
+        sample.path,
+        sample.executables[0][0],
+        compiler_mode=sample.compiler_mode,
+        extra_cmake_args=cmake_args or None,
+        gpu_arch="" if sample.own_arch_detection else None,
+    )
+    build_dir = os.path.dirname(binary)
+    for exe, _ in sample.executables[1:]:
+        built_binary(os.path.join(build_dir, exe), exe)
+    return sample, build_dir
+
+
+@pytest.fixture(scope="session")
+def hip_info_binary(hip_sample_build) -> str:
+    """Build the ``hipInfo`` utility from ROCm/hip-tests ``samples/1_Utils/hipInfo``."""
+    return hip_sample_build("1_Utils/hipInfo", "hipInfo")
 
 
 @pytest.fixture(scope="session")
