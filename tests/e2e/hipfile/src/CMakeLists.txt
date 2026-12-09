@@ -15,11 +15,16 @@
 # HIPFILE_PREFIX selects the hipFile install tree (include/, lib/ or lib64/);
 # it defaults to ROCM_PATH.
 
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.21)
 
-if(NOT DEFINED ROCM_PATH)
-    set(ROCM_PATH "/opt/rocm")
+# Shared ROCm path resolution and CMAKE_PREFIX_PATH setup.
+# ROCM_PATH comes from the builder fixture (-DROCM_PATH=<rock_dir>); the module
+# only falls back to $ENV{ROCM_PATH} and then /opt/rocm when it is unset.
+if(NOT ROCM_TEST_CMAKE_MODULE_DIR)
+    message(FATAL_ERROR "ROCM_TEST_CMAKE_MODULE_DIR is not set; build through the pytest builder fixture.")
 endif()
+list(APPEND CMAKE_MODULE_PATH "${ROCM_TEST_CMAKE_MODULE_DIR}")
+include(rocm_setup)
 
 if(NOT DEFINED HIPFILE_PREFIX)
     set(HIPFILE_PREFIX "${ROCM_PATH}")
@@ -34,7 +39,7 @@ project(HipFileSystemTest LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-list(APPEND CMAKE_PREFIX_PATH ${ROCM_PATH} ${ROCM_PATH}/llvm)
+list(APPEND CMAKE_PREFIX_PATH ${ROCM_PATH}/llvm)
 
 set(HIP_PLATFORM "amd" CACHE STRING "HIP Platform")
 
