@@ -249,7 +249,7 @@ def _hip_heuristic_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_
 
     In ``--remote-node`` mode, cmake runs on the remote host via ``cmake_executor``
     (an ``SshExecutor``).  In local mode, cmake must be present in ``PATH``; the
-    fixture skips when it is absent rather than raising ``FileNotFoundError``.
+    fixture fails setup when it is absent rather than raising ``FileNotFoundError``.
 
     Args:
         gpu_arch:            Target GPU architecture from the ``gpu_arch`` fixture (``--gpu-arch``).
@@ -260,7 +260,10 @@ def _hip_heuristic_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_
         Absolute path to the CMake build directory containing the binary.
     """
     if cmake_executor is None and not shutil.which("cmake"):
-        pytest.skip("cmake not found in PATH — install cmake to run this test locally")
+        pytest.fail(
+            f"cmake not found in PATH ({os.environ.get('PATH', '')}) — install cmake on the test host "
+            f"to build {_CMAKE_BINARY_NAME}"
+        )
 
     return cmake_build_dir(
         src=_CMAKE_SRC_DIR,
@@ -367,7 +370,10 @@ def hipblaslt_heuristic_workspace_binary(_hip_heuristic_cmake_build_dir: str, cm
 def _hip_zero_mat_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_executor) -> str:
     """Build hipblaslt_zero_mat via CMake (pins the ROCm HIP toolchain); return build dir."""
     if cmake_executor is None and not shutil.which("cmake"):
-        pytest.skip("cmake not found in PATH — install cmake to run this test locally")
+        pytest.fail(
+            f"cmake not found in PATH ({os.environ.get('PATH', '')}) — install cmake on the test host "
+            f"to build {_ZERO_MAT_BINARY}"
+        )
     return cmake_build_dir(
         src=_ZERO_MAT_SRC_DIR,
         subdir="hipblaslt_zero_mat",
@@ -396,7 +402,7 @@ def hipblaslt_zero_mat_binary(_hip_zero_mat_cmake_build_dir: str, cmake_executor
 
 @pytest.fixture(scope="session")
 def hipblaslt_test_binary(rock_dir: str, cmake_executor) -> str:
-    """Return the preinstalled ``hipblaslt-test`` gtest client, skipping when absent.
+    """Return the preinstalled ``hipblaslt-test`` gtest client, failing setup when absent.
 
     Unlike the other binaries here this one is not built: it ships in the hipBLASLt
     clients package alongside its ~450 MB ``hipblaslt_gtest.data``, which the binary
@@ -405,48 +411,72 @@ def hipblaslt_test_binary(rock_dir: str, cmake_executor) -> str:
     """
     binary = pathlib.Path(rock_dir) / "bin" / _HIPBLASLT_TEST_BINARY
     reason = (
-        f"{_HIPBLASLT_TEST_BINARY} not found at {binary} — install the hipBLASLt "
-        "clients package (pass --blas to install_rocm_from_artifacts.py)"
+        f"{_HIPBLASLT_TEST_BINARY} not found or not executable at {binary} — install the hipBLASLt "
+        "clients package (pass --blas --tests to install_rocm_from_artifacts.py)"
     )
     if cmake_executor is None:
         if not (binary.is_file() and os.access(binary, os.X_OK)):
-            pytest.skip(reason)
+            pytest.fail(reason)
     elif not cmake_executor.run(f"test -x {shlex.quote(str(binary))}").ok:
-        pytest.skip(reason)
+        pytest.fail(reason)
     return str(binary)
 
 
+#: Libraries that may carry the solution-selection knob. Since hipBLASLt builds
+#: tensilelite as a shared library, the name lives in libtensilelite-host.
+_TENSILE_SELECTION_LIBRARIES = ("libhipblaslt.so*", "libtensilelite-host.so*")
+
+
 @pytest.fixture(scope="session")
-def require_tensile_solution_selection(rock_dir: str, cmake_executor) -> None:
-    """Skip when the installed hipBLASLt does not read the solution-selection knob.
+def require_tensile_solution_selection(rock_dir: str, cmake_executor, gpu_arch: str | None) -> None:
+    """Fail setup when the installed hipBLASLt does not read the solution-selection knob.
 
     hipBLASLt accepts ``TENSILE_SOLUTION_SELECTION_METHOD`` silently, emitting no
     diagnostic even for a nonsense value, so a build that stopped honouring it would
     still run the unit tests to a clean pass while exercising nothing about StreamK.
-    Probing the shipped library for the name keeps that degradation visible.
+    Probing the shipped libraries for the name keeps that degradation visible as a
+    setup error rather than a skip.
 
-    Best effort: when the library cannot be inspected the test proceeds rather than
-    skipping on an inconclusive result.
+    gfx950 is not probed: on MI350, Origami with Stream-K is the only selection
+    strategy and the knob has no effect (hipBLASLt docs/how-to/how-to-use-streamk.rst).
+
+    Best effort: when no library can be inspected the test proceeds rather than
+    failing on an inconclusive result.
     """
+    if (gpu_arch or "").startswith("gfx950"):
+        return
     needle = _TENSILE_SELECTION_ENV
-    library = pathlib.Path(rock_dir) / "lib" / "libhipblaslt.so"
+    lib_dir = pathlib.Path(rock_dir) / "lib"
     reason = (
-        f"installed hipBLASLt ({library}) does not reference {needle}; "
-        "this build cannot exercise StreamK solution selection"
+        f"no hipBLASLt library under {lib_dir} ({', '.join(_TENSILE_SELECTION_LIBRARIES)}) "
+        f"references {needle}; this build cannot exercise StreamK solution selection"
     )
 
     if cmake_executor is not None:
-        probe = cmake_executor.run(f"grep -qa {needle} {shlex.quote(str(library))}", timeout=120.0)
+        quoted = shlex.quote(str(lib_dir))
+        globs = " ".join(f"{quoted}/{pattern}" for pattern in _TENSILE_SELECTION_LIBRARIES)
+        probe = cmake_executor.run(f"grep -qa {needle} {globs} 2>/dev/null", timeout=120.0)
         # A non-zero exit means either "absent" or "could not read"; only treat a
-        # readable-but-absent library as a skip.
-        if not probe.ok and cmake_executor.run(f"test -r {shlex.quote(str(library))}").ok:
-            pytest.skip(reason)
+        # readable-but-absent library as a failure.
+        readable = cmake_executor.run(f'for f in {globs}; do [ -r "$f" ] && exit 0; done; exit 1')
+        if not probe.ok and readable.ok:
+            pytest.fail(reason)
         return
 
-    try:
-        found = needle.encode() in library.read_bytes()
-    except OSError as exc:
-        logger.warning("Could not inspect %s for %s (%s); continuing", library, needle, exc)
-        return
-    if not found:
-        pytest.skip(reason)
+    # The .so, .so.N and .so.N.x.y names are links to one file; read each file once.
+    libraries = list(
+        dict.fromkeys(
+            path.resolve() for pattern in _TENSILE_SELECTION_LIBRARIES for path in sorted(lib_dir.glob(pattern))
+        )
+    )
+    inspected = False
+    for library in libraries:
+        try:
+            if needle.encode() in library.read_bytes():
+                return
+            inspected = True
+        except OSError as exc:
+            logger.warning("Could not inspect %s for %s (%s)", library, needle, exc)
+    if inspected:
+        pytest.fail(reason)
+    logger.warning("Could not inspect any of %s for %s; continuing", _TENSILE_SELECTION_LIBRARIES, needle)
