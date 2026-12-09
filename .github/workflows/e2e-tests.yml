@@ -87,6 +87,30 @@ on:
         required: false
         type: string
         default: 'nightly-artifacts'
+      pytest_session_timeout_mins:
+        description: >-
+          Total test-execution wall-clock budget in minutes (--session-timeout=<N*60>).
+          0 means no session cap (nightly/weekly). For PR runs set to ~15: tests run
+          to natural completion until the budget is exhausted, then pytest stops and
+          reports partial results.
+        required: false
+        type: number
+        default: 0
+      pytest_job_timeout_mins:
+        description: >-
+          Hard job-level timeout in minutes. Should be pytest_session_timeout_mins + ~20
+          (setup/teardown overhead). Defaults to 200 when not provided.
+        required: false
+        type: number
+        default: 0
+      pytest_timeout_mins:
+        description: >-
+          Per-test safety-net timeout in minutes (--timeout=<N*60>).
+          0 means no per-test limit. For PR runs set to ~10: only catches completely
+          hung/deadlocked tests. Never set below the longest expected test runtime.
+        required: false
+        type: number
+        default: 0
 
   workflow_call:
     inputs:
@@ -146,13 +170,28 @@ on:
         required: false
         type: string
         default: 'nightly-artifacts'
+      pytest_session_timeout_mins:
+        required: false
+        type: number
+        default: 0
+      pytest_job_timeout_mins:
+        required: false
+        type: number
+        default: 0
+      pytest_timeout_mins:
+        required: false
+        type: number
+        default: 0
 
 jobs:
   platform:
     name: "e2e tests"
     runs-on: ${{ inputs.runs_on }}
     if: ${{ inputs.target_available != 'false' }}
-    timeout-minutes: 230
+    # Job cap = session budget + 20 min overhead (setup, artifact upload, teardown).
+    # Falls back to 200 min when no session timeout is set (bare --no-gpu or legacy callers).
+    # callers to (pytest_session_timeout_mins + 20). Defaults to 200 when not provided.
+    timeout-minutes: ${{ inputs.pytest_job_timeout_mins || 200 }}
     container:
       image: ghcr.io/rocm/no_rocm_image_ubuntu24_04@sha256:4150afe4759d14822f0e3f8930e1124f26e11f68b5c7b91ec9a02b20b1ebbb98
       options: >-
@@ -185,9 +224,7 @@ jobs:
           # Secondary safety net: check_runners in e2e-nightly.yml already vetted
           # runner availability before this job was dispatched. This step catches the
           # rare edge case where a runner went offline between the pre-check and job
-          # pickup. Uses github.run_started_at (workflow trigger time) as the
-          # reference — the window here is intentionally generous (15 min) so that
-          # legitimate slow-start runners are not falsely skipped.
+          # pickup.
           WORKFLOW_QUEUED_AT: ${{ github.run_started_at }}
           RUNNER_NAME: ${{ inputs.runs_on }}
           MAX_QUEUE_WAIT_SECS: '900'   # 15 min safety-net window
@@ -264,7 +301,7 @@ jobs:
             "--tests" "--blas" "--fft" "--hipdnn" "--miopen" "--miopenprovider"
             "--rocdecode" "--rocjpeg" "--rocprofiler-compute" "--rocprofiler-sdk"
             "--rocprofiler-systems" "--prim" "--rand" "--rocwmma" "--hipblasltprovider"
-            "--libhipcxx" "--rccl" "--solver" "--sparse"
+            "--libhipcxx" "--rccl" "--solver" "--sparse" "--rpp" "--debug-tools"
             "--output-dir" "../therock_build"
           )
 
@@ -316,13 +353,19 @@ jobs:
         if: ${{ steps.queue_guard.outputs.proceed != 'false' }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends make pciutils
+          sudo apt-get install -y --no-install-recommends make pciutils \
+            autoconf automake libtool pkg-config g++ flex \
+            libdrm-dev libnuma-dev libpci-dev libyaml-cpp-dev
           python3 -m venv .venv
           source .venv/bin/activate
           uv pip install -r requirements.txt
 
       - name: Run e2e tests
         if: ${{ steps.queue_guard.outputs.proceed != 'false' }}
+        # pytest exits non-zero on any failure or timeout; the job continues to
+        # artifact upload and summary steps regardless (they all use if: always()).
+        # For PR runs the outer job timeout-minutes caps the total wall time too.
+        continue-on-error: false
         env:
           COMMIT_ID: ${{ github.sha }}
           CURRENT_BRANCH: ${{ github.ref_name }}
@@ -334,12 +377,49 @@ jobs:
           TESTS_FILTERS: ${{ inputs.tests_filters }}
           KEYWORD_FILTER: ${{ inputs.keyword_filter }}
           TEST_PATHS_OVERRIDE: ${{ inputs.test_paths_override }}
+          # Session budget in minutes: total wall time across ALL tests (PR runs only).
+          # 0 = no session cap (nightly/weekly). Tests run to natural completion
+          # until the budget runs out; pytest then stops and reports partial results.
+          # Converted to seconds in the run step (GHA expressions don't support multiplication).
+          PYTEST_SESSION_TIMEOUT_MINS: ${{ inputs.pytest_session_timeout_mins || 0 }}
+          PYTEST_JOB_TIMEOUT_MINS: ${{ inputs.pytest_job_timeout_mins || 200 }}
+          # Per-test safety-net in minutes: only kills completely hung/deadlocked tests.
+          # 0 = no per-test limit (nightly/weekly). Never set below the longest
+          # expected test runtime — legitimately long tests must not be killed here.
+          # Converted to seconds in the run step (GHA expressions don't support multiplication).
+          PYTEST_TIMEOUT_MINS: ${{ inputs.pytest_timeout_mins || 0 }}
         run: |
           source .venv/bin/activate
           export LD_LIBRARY_PATH="$(dirname ${PYTHON_LIB})/../lib:${GITHUB_WORKSPACE}/therock_build/lib:${LD_LIBRARY_PATH}"
           KEYWORD_ARGS=()
           if [ -n "${KEYWORD_FILTER}" ]; then
             KEYWORD_ARGS=(-k "${KEYWORD_FILTER}")
+          fi
+
+          # Timeout arguments — only active for PR runs (both values are 0 for nightly).
+          #
+          # --session-timeout: total test-execution budget. When this fires, pytest
+          #   stops scheduling new tests and reports partial results. Fast tests consume
+          #   less budget; slow ones consume more. Remaining tests are reported as not run.
+          #
+          # --timeout (per-test safety net): only kills completely hung tests (infinite
+          #   loop, deadlock). Set well above the longest expected test so legitimate
+          #   long-running tests are never interrupted by this limit.
+          #
+          # Both require pytest-timeout>=2.3 (--session-timeout added in 2.2.0).
+          #
+          # Convert minutes to seconds in shell (GHA expressions don't support multiplication).
+          SESSION_SECS=$(( PYTEST_SESSION_TIMEOUT_MINS * 60 ))
+          PER_TEST_SECS=$(( PYTEST_TIMEOUT_MINS * 60 ))
+          TIMEOUT_ARGS=()
+          if [ "${SESSION_SECS}" -gt 0 ]; then
+            TIMEOUT_ARGS+=(--session-timeout="${SESSION_SECS}")
+          fi
+          if [ "${PER_TEST_SECS}" -gt 0 ]; then
+            TIMEOUT_ARGS+=(--timeout="${PER_TEST_SECS}" --timeout-method=thread)
+          fi
+          if [ "${#TIMEOUT_ARGS[@]}" -gt 0 ]; then
+            echo "::notice::Timeout active — session budget ${SESSION_SECS}s, per-test safety net ${PER_TEST_SECS}s, job cap ${PYTEST_JOB_TIMEOUT_MINS}min"
           fi
 
           # Use caller-supplied paths when provided (PR selective runs),
@@ -351,15 +431,7 @@ jobs:
             IFS=' ' read -ra TEST_PATHS_ARRAY <<< "${TEST_PATHS_OVERRIDE}"
           else
             TEST_PATHS_ARRAY=(
-              "tests/e2e/compiler/"
-              "tests/e2e/hwq_heuristic/"
-              "tests/e2e/hip_runtime/"
-              "tests/e2e/hipblaslt/"
-              "tests/e2e/rccl/"
-              "tests/e2e/rocm_libs/"
-              "tests/e2e/rocprim/"
-              "tests/e2e/rocm_examples/"
-              "tests/e2e/hip_directed/"
+              "tests/e2e/"
             )
           fi
 
@@ -373,7 +445,8 @@ jobs:
             --json-report --json-report-file=test_report.json \
             -v \
             -m "${TESTS_FILTERS}" \
-            "${KEYWORD_ARGS[@]}"
+            "${KEYWORD_ARGS[@]}" \
+            "${TIMEOUT_ARGS[@]}"
 
       - name: Extract test counts
         if: always()
@@ -459,105 +532,19 @@ jobs:
               json.dump(counts, f)
           print(f"Counts: {counts}")
 
-      - name: Write per-platform step summary
-        if: always()
-        shell: python
-        run: |
-          import json, os, pathlib
-
-          counts_file = pathlib.Path("test-counts/counts.json")
-          if not counts_file.exists():
-              print("counts.json not found, skipping step summary")
-              import sys; sys.exit(0)
-
-          r = json.loads(counts_file.read_text())
-          platform = r["platform"]
-          ok = r["failed"] == 0 and r["error"] == 0 and r["total"] > 0
-          status = "✅ Passed" if ok else "❌ Failed"
-          has_skip = r.get("skipped", 0) > 0
-
-          lines = []
-          lines.append(f"## Test summary - {platform}")
-          lines.append("")
-
-          if has_skip:
-              lines.append("| Platform | Tests Run | Pass | Skip | Fail | Error | Status |")
-              lines.append("|---|--:|--:|--:|--:|--:|---|")
-              lines.append(
-                  f"| {platform} | {r['total']} | {r['passed']} | "
-                  f"{r.get('skipped', 0)} | {r['failed']} | {r['error']} | {status} |"
-              )
-          else:
-              lines.append("| Platform | Tests Run | Pass | Fail | Error | Status |")
-              lines.append("|---|--:|--:|--:|--:|---|")
-              lines.append(
-                  f"| {platform} | {r['total']} | {r['passed']} | "
-                  f"{r['failed']} | {r['error']} | {status} |"
-              )
-
-          lines.append("")
-          lines.append("---")
-          lines.append("")
-
-          md_path = pathlib.Path("md_summary.md")
-          if md_path.exists():
-              lines.append(f"<details open><summary>Full Test Report for {platform}</summary>")
-              lines.append("")
-              lines.append(md_path.read_text())
-              lines.append("")
-              lines.append("</details>")
-          else:
-              lines.append("_No summary file generated._")
-
-          lines.append("")
-
-          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
-              f.write("\n".join(lines) + "\n")
-
       - name: Upload test artifacts
         if: always()
         id: upload
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: ./.github/actions/upload-test-artifacts
         with:
-          name: ${{ inputs.artifact_prefix }}-${{ inputs.name }}-${{ github.run_id }}
-          path: |
-            nightly_report.html
-            md_summary.md
-            output/artifacts/
-            test-counts/
-          retention-days: 30
-          if-no-files-found: ignore
+          artifact_prefix: ${{ inputs.artifact_prefix }}
+          platform_name:   ${{ inputs.name }}
+          run_id:          ${{ github.run_id }}
 
-      - name: Upload test counts
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: test-counts-${{ inputs.name }}
-          path: test-counts/counts.json
-          retention-days: 1
-          if-no-files-found: ignore
-
-      - name: Upload json test report
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: test-report-${{ inputs.name }}
-          path: test_report.json
-          retention-days: 1
-          if-no-files-found: ignore
-
-      - name: Add report download link to summary
+      - name: Write per-platform step summary
         if: always()
         env:
+          MODE: platform
           PLATFORM_NAME: ${{ inputs.name }}
-          ARTIFACT_URL: ${{ steps.upload.outputs.artifact-url }}
-        run: |
-          url="${ARTIFACT_URL}"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "$url" ]; then
-            echo "### ⬇ [Download test report — ${PLATFORM_NAME}]($url)" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "### ⬇ Download test report — ${PLATFORM_NAME}" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "> Zip archive — extract \`nightly_report.html\` and open locally." >> "$GITHUB_STEP_SUMMARY"
+          ARTIFACT_URL:  ${{ steps.upload.outputs.artifact_url }}
+        run: python3 .github/scripts/write_step_summary.py
