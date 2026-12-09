@@ -89,6 +89,8 @@ int main(int argc, char* argv[]) {
     printf("info: allocate device mem (%6.2f MB)\n", 2 * Nbytes / 1024.0 / 1024.0);
     CHECK(hipMalloc(&A_d, Nbytes));
     CHECK(hipMalloc(&C_d, Nbytes));
+    // A kernel that cannot run on this target must not pass on stale results.
+    CHECK(hipMemset(C_d, 0, Nbytes));
 
     printf("info: copy Host2Device\n");
     CHECK(hipMemcpy(A_d, A_h, Nbytes, hipMemcpyHostToDevice));
