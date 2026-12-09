@@ -41,12 +41,12 @@ def miopen_gpu_id(target_executor, rock_dir: str) -> str:
 
 @pytest.fixture
 def miopen_driver_run(target_executor, rock_dir: str, ld_path: dict):
-    """Return run(args) -> combined stdout+stderr of one MIOpenDriver command."""
+    """Return run(args) -> (exit code, combined stdout+stderr) of one MIOpenDriver command."""
     driver = shlex.quote(f"{rock_dir}/bin/MIOpenDriver")
     ld = shlex.quote(ld_path["LD_LIBRARY_PATH"])
 
-    def run(args: str) -> str:
+    def run(args: str) -> tuple[int, str]:
         result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {driver} {args} 2>&1", timeout=_RUN_TIMEOUT)
-        return (result.stdout or "") + (result.stderr or "")
+        return result.exit_code, (result.stdout or "") + (result.stderr or "")
 
     return run

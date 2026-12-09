@@ -4,9 +4,9 @@
 """MIOpen driver convolution forward and backward pass validation.
 
 Runs the pre-installed MIOpenDriver on forward, backward-data and backward-weights
-conv shapes, one case per group. A command passes when its output shows the forward
-verify line or a backward kernel timing line; the exit code is not checked. Every
-command in a group runs, and the group fails if any command failed.
+conv shapes, one case per group. A command passes when it exits 0 and its output
+shows the forward verify line or a backward kernel timing line. Every command in a
+group runs, and the group fails if any command failed.
 """
 
 from __future__ import annotations
@@ -55,13 +55,13 @@ _PASS_PATTERNS = (
 @pytest.mark.runtime.fast  # type: ignore[attr-defined]
 @pytest.mark.parametrize("group", list(_CONV_GROUPS))
 def test_miopen_driver_conv(group: str, miopen_driver_run, miopen_gpu_id: str) -> None:
-    """Run every command in *group*; fail if any lacks a pass line."""
+    """Run every command in *group*; fail if any exits non-zero or lacks a pass line."""
     failed = []
     for args in _CONV_GROUPS[group]:
         # gfx906 needs verification off for backward passes.
         if group.startswith("Backward_Conv") and "gfx906" in miopen_gpu_id:
             args = f"{args} -V 0"
-        output = miopen_driver_run(args)
-        if not any(pattern in output for pattern in _PASS_PATTERNS):
-            failed.append(f"{args}\n{output[-2000:]}")
+        exit_code, output = miopen_driver_run(args)
+        if exit_code != 0 or not any(pattern in output for pattern in _PASS_PATTERNS):
+            failed.append(f"{args} (exit {exit_code})\n{output[-2000:]}")
     assert not failed, f"{group}: {len(failed)}/{len(_CONV_GROUPS[group])} commands failed:\n" + "\n\n".join(failed)
