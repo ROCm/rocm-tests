@@ -259,7 +259,11 @@ class _LinuxPM:
     # Probe commands — each exits 0 if the package is installed, 1 if not.
     # Embedded inside bash -c '...' so must not contain single quotes.
     PROBE_CMDS: dict[str, Callable[[str], str]] = {
-        "apt": lambda pkg: f"dpkg-query -W {shlex.quote(_parse_version(pkg)[0])} >/dev/null 2>&1",
+        # dpkg-query -W also succeeds for a package dpkg knows but has not installed.
+        "apt": lambda pkg: (
+            f"dpkg -s {shlex.quote(_parse_version(pkg)[0])} 2>/dev/null"
+            ' | grep -q "^Status: install ok installed"'
+        ),
         "dnf": lambda pkg: f"rpm -q {shlex.quote(_parse_version(pkg)[0])} >/dev/null 2>&1",
         "yum": lambda pkg: f"rpm -q {shlex.quote(_parse_version(pkg)[0])} >/dev/null 2>&1",
         "zypper": lambda pkg: f"rpm -q {shlex.quote(_parse_version(pkg)[0])} >/dev/null 2>&1",
