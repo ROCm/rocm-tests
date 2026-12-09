@@ -25,7 +25,7 @@ Explicit markers:
 
 import pytest
 
-# No per-run limit of its own; this is the job's limit.
+# No run limit in practice; the CI job timeout ends a hung run first.
 _RUN_TIMEOUT = 600 * 60.0
 
 
