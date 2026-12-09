@@ -20,6 +20,7 @@ import logging
 from pathlib import Path, PurePosixPath
 import re
 import shlex
+import uuid
 
 import pytest
 
@@ -249,23 +250,31 @@ def _run_scenario_2(target_executor, image_q: str, visible_devices: str) -> None
     )
 
     docker_common = _docker_common(visible_devices)
-    ipc_run_cmd = f"docker run --rm {docker_common} --entrypoint bash {image_q} -c {shlex.quote(ipc_shell_cmd)}"
-
-    ipc_result = target_executor.run(ipc_run_cmd, timeout=_IPC_TIMEOUT + 60)
-    assert ipc_result.ok, (
-        f"[Scenario 2] HIP IPC container failed (exit={ipc_result.exit_code}):\n"
-        f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
+    container_name = f"rocmtest_hip_ipc_{uuid.uuid4().hex[:12]}"
+    container_name_q = shlex.quote(container_name)
+    ipc_run_cmd = (
+        f"docker run --name {container_name_q} {docker_common} "
+        f"--entrypoint bash {image_q} -c {shlex.quote(ipc_shell_cmd)}"
     )
 
-    combined_output = ipc_result.stdout + ipc_result.stderr
-    assert "[producer] PASS:" in combined_output, (
-        f"[Scenario 2] Producer did not report PASS.\n"
-        f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
-    )
-    assert "[consumer] PASS:" in combined_output, (
-        f"[Scenario 2] Consumer did not report PASS.\n"
-        f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
-    )
+    try:
+        ipc_result = target_executor.run(ipc_run_cmd, timeout=_IPC_TIMEOUT + 60)
+        assert ipc_result.ok, (
+            f"[Scenario 2] HIP IPC container failed (exit={ipc_result.exit_code}):\n"
+            f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
+        )
+
+        combined_output = ipc_result.stdout + ipc_result.stderr
+        assert "[producer] PASS:" in combined_output, (
+            f"[Scenario 2] Producer did not report PASS.\n"
+            f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
+        )
+        assert "[consumer] PASS:" in combined_output, (
+            f"[Scenario 2] Consumer did not report PASS.\n"
+            f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
+        )
+    finally:
+        target_executor.run(f"docker rm -f {container_name_q}", timeout=30)
 
 
 @pytest.mark.hw.gpu
