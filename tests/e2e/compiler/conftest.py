@@ -66,6 +66,7 @@ logger = logging.getLogger(__name__)
 
 _SUBDIR = "compiler"
 _COMMON_INCLUDE = "tests/common/include"
+_HIPCC_CXX_SRC_DIR = "tests/e2e/compiler/src/hipcc_cxx_different_compiler"
 
 # HIP-Examples is cloned at runtime; keep the ref overridable for reproducibility.
 _HIP_EXAMPLES_URL = "https://github.com/ROCm/HIP-Examples.git"
@@ -256,3 +257,27 @@ def hip_basic_spirv_build(cmake_build_dir, rock_dir: str, rocm_examples_repo, bu
         return built_binary(os.path.join(build_dir, exec_name), exec_name)
 
     return _build
+
+
+@pytest.fixture(scope="session")
+def hipcc_cxx_binaries(cmake_build_dir, rock_dir: str, built_binary) -> dict[str, str]:
+    """Build ``src/hipcc_cxx_different_compiler`` with ``<rock_dir>/bin/hipcc`` as the CMake CXX compiler.
+
+    ``CMAKE_HIP_COMPILER`` is pinned to the build's clang++: FindHIP enables CMake's HIP language, which
+    otherwise looks the compiler up through ``hipconfig`` on ``PATH``. ``--gpu-arch`` sets the project's
+    ``TARGETS`` list. No ``artifact`` sentinel, so CMake configures and builds every session: the build
+    is part of what the test checks. Returns the ``hip_test`` and ``hip_test_cxx`` paths keyed by name.
+    """
+    build_dir = cmake_build_dir(
+        src=_HIPCC_CXX_SRC_DIR,
+        subdir=f"{_SUBDIR}/hipcc_cxx_different_compiler",
+        extra_cmake_args=[
+            f"-DCMAKE_CXX_COMPILER={rock_dir}/bin/hipcc",
+            f"-DCMAKE_HIP_COMPILER={rock_dir}/lib/llvm/bin/clang++",
+        ],
+        gpu_arch_var="TARGETS",
+        compiler_mode="none",
+        label="compiler/hipcc_cxx_different_compiler",
+        sync_dirs=[_HIPCC_CXX_SRC_DIR],
+    )
+    return {name: built_binary(os.path.join(build_dir, name), name) for name in ("hip_test", "hip_test_cxx")}

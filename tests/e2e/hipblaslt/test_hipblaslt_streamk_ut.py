@@ -5,9 +5,16 @@
 Sets ``TENSILE_SOLUTION_SELECTION_METHOD=2`` and runs the preinstalled
 ``hipblaslt-test`` gtest binary over ``*quick*`` or ``*nightly*``, re-running
 ordinary GEMM correctness while Tensile selects solutions through the StreamK path.
+``full`` runs the full gtest list with filter ``*`` (under which hipBLASLt skips its
+own stress and sdc_hunt fast-check cases), split into gtest shards that each take
+one GPU. On gfx950, hipBLASLt's ``HandwrittenAlgoReuse_smoke`` cases fail in some
+full shards until the fix in ROCm/rocm-libraries#17078 is in the installed hipBLASLt.
 Tests must have actually run and passed -- reporting no failures is not enough,
 since a filter that matches nothing also exits 0 and prints
 ``[  PASSED  ] 0 tests.``
+On gfx115x (Strix Halo) hipBLASLt skips its ``*fast_check_streamk*`` cases ("none of
+the N solutions for this case is a Stream-K kernel"); the rest of the list still runs
+with the StreamK selection method set.
 """
 
 from __future__ import annotations
@@ -31,13 +38,28 @@ _STREAMK_ENV_TEXT = " ".join(f"{key}={value}" for key, value in _STREAMK_ENV.ite
 _COVERAGE_FILTERS = {
     "quick": "*quick*",
     "nightly": "*nightly*",
+    "full": "*",
 }
+
+#: Shards of the ``full`` run; on a host run with ``-n`` they spread across its GPUs.
+_FULL_SHARDS = max(1, int(os.environ.get("ROCM_TEST_HIPBLASLT_STREAMK_FULL_SHARDS", "8")))
 
 #: Runtime weight is per parameter, not per function: on MI210 ``quick`` is ~8.1k
 #: tests in ~1.8 min while ``nightly`` is ~11.8k in ~9.3 min.
 _COVERAGE_PARAMS = (
-    pytest.param("quick", marks=pytest.mark.runtime.fast),
-    pytest.param("nightly", marks=pytest.mark.runtime.medium),
+    pytest.param("quick", None, id="quick", marks=pytest.mark.runtime.fast),
+    # The nightly gtest tier takes 12-44 min (Strix Halo to MI300X), so it runs weekly with the full shards.
+    pytest.param("nightly", None, id="nightly", marks=[pytest.mark.runtime.soak, pytest.mark.ci.weekly]),
+    # The full gtest list takes 36-65 min, so it runs weekly or on demand.
+    *(
+        pytest.param(
+            "full",
+            shard,
+            id=f"full-shard{shard}of{_FULL_SHARDS}",
+            marks=[pytest.mark.runtime.medium, pytest.mark.ci.weekly],
+        )
+        for shard in range(_FULL_SHARDS)
+    ),
 )
 
 #: Seconds allowed per coverage run, with headroom for slower parts or a busier host.
@@ -174,17 +196,20 @@ def _describe_problems(report: _GTestReport, output: str, exit_code: int) -> lis
 
 
 @pytest.mark.gpu_count(1)
-@pytest.mark.parametrize("coverage", _COVERAGE_PARAMS)
+@pytest.mark.parametrize(("coverage", "shard"), _COVERAGE_PARAMS)
 def test_hipblaslt_streamk_ut(  # pylint: disable=unused-argument
     target_executor,
     ld_path: dict,
     hipblaslt_test_binary: str,
-    require_tensile_solution_selection,  # requested for its skip side effect
+    require_tensile_solution_selection,  # requested to fail setup when hipBLASLt does not read the knob
     coverage: str,
+    shard: int | None,
 ) -> None:
     """Run the hipBLASLt gtest suite with StreamK solution selection forced."""
     gtest_filter = os.environ.get("ROCM_TEST_HIPBLASLT_STREAMK_FILTER") or _COVERAGE_FILTERS[coverage]
     ld = ld_path["LD_LIBRARY_PATH"]
+    if shard is not None:
+        coverage = f"{coverage} shard {shard}/{_FULL_SHARDS}"
 
     logger.info("hipBLASLt StreamK UT (%s): filter=%s", coverage, gtest_filter)
     # HIPBLASLT_TENSILE_LIBPATH is deliberately not exported: the preinstalled client
@@ -199,6 +224,8 @@ def test_hipblaslt_streamk_ut(  # pylint: disable=unused-argument
         target_executor,
         hipblaslt_test_binary,
         gtest_filter=gtest_filter,
+        shard_index=shard,
+        total_shards=_FULL_SHARDS if shard is not None else None,
         env={"LD_LIBRARY_PATH": ld, **_STREAMK_ENV},
         timeout=_TIMEOUT,
     )
