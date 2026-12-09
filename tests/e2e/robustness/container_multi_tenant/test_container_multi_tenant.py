@@ -42,9 +42,41 @@ _DOCKER_COMMON = (
 )
 
 
-def _docker_common(visible_devices: str) -> str:
-    """Return Docker GPU options using the device allocated to the test."""
-    return f"{_DOCKER_COMMON} -e ROCR_VISIBLE_DEVICES={shlex.quote(visible_devices)}"
+def _gpu_device_gids(target_executor) -> list[int]:
+    """Return numeric groups owning the target's AMD GPU device nodes."""
+    result = target_executor.run(
+        "groups=$(stat -c '%g' /dev/kfd /dev/dri/card* /dev/dri/renderD*) || exit $?; "
+        "printf '%s\\n' \"$groups\" | sort -nu",
+        timeout=15,
+    )
+    if not result.ok:
+        pytest.fail(
+            "Could not determine GPU device group IDs for nested containers: "
+            f"exit={result.exit_code}, stderr={result.stderr[:500]}"
+        )
+    try:
+        gids = sorted({int(line.strip()) for line in result.stdout.splitlines() if line.strip()})
+    except ValueError as exc:
+        pytest.fail(f"GPU device group probe returned an invalid GID: {exc}")
+    if not gids:
+        pytest.fail("GPU device group probe returned no GIDs")
+    logger.info("GPU device GIDs for nested containers: %s", gids)
+    return gids
+
+
+def _docker_common(
+    visible_devices: str,
+    device_gids: list[int],
+    *,
+    match_host_user: bool = False,
+) -> str:
+    """Return Docker GPU flags and, when needed, the target user's UID/GID."""
+    flags = [_DOCKER_COMMON]
+    flags.extend(f"--group-add={gid}" for gid in device_gids)
+    if match_host_user:
+        flags.append('--user="$(id -u):$(id -g)"')
+    flags.append(f"-e ROCR_VISIBLE_DEVICES={shlex.quote(visible_devices)}")
+    return " ".join(flags)
 
 
 def _get_host_gpu_info(target_executor) -> tuple[str, str, int]:
@@ -94,11 +126,12 @@ def _launch_tenant_containers(
     image_q: str,
     shared_dir: PurePosixPath,
     visible_devices: str,
+    device_gids: list[int],
 ) -> list[str]:
     """Launch all tenant containers detached; return list of container IDs."""
     container_ids: list[str] = []
     shared_dir_q = shlex.quote(str(shared_dir))
-    docker_common = _docker_common(visible_devices)
+    docker_common = _docker_common(visible_devices, device_gids, match_host_user=True)
     for i in range(1, _NUM_CONTAINERS + 1):
         seed = 1000 * i
         run_cmd = (
@@ -199,6 +232,7 @@ def _verify_results_files(target_executor, shared_dir: PurePosixPath, host_bdf: 
 def _run_scenario_1(target_executor, image_q: str) -> str:
     """Run Scenario 1: concurrent container integrity check."""
     visible_devices, host_bdf, baseline_vram = _get_host_gpu_info(target_executor)
+    device_gids = _gpu_device_gids(target_executor)
 
     mktemp_result = target_executor.run("mktemp -d", timeout=15)
     assert mktemp_result.ok, (
@@ -211,7 +245,7 @@ def _run_scenario_1(target_executor, image_q: str) -> str:
     container_ids: list[str] = []
 
     try:
-        container_ids = _launch_tenant_containers(target_executor, image_q, shared_dir, visible_devices)
+        container_ids = _launch_tenant_containers(target_executor, image_q, shared_dir, visible_devices, device_gids)
         _wait_containers_and_check(target_executor, container_ids)
         _verify_results_files(target_executor, shared_dir, host_bdf)
 
@@ -235,13 +269,15 @@ def _run_scenario_1(target_executor, image_q: str) -> str:
 
 def _run_scenario_2(target_executor, image_q: str, visible_devices: str) -> None:
     """Run Scenario 2: HIP IPC memory sharing inside a single container."""
+    device_gids = _gpu_device_gids(target_executor)
+    shared_dir = "/tmp/hip-ipc-shared"
     ipc_shell_cmd = (
-        "mkdir -p /shared || exit 1; "
-        "/usr/local/bin/hip_ipc_test --role producer --shared-dir /shared "
+        f"mkdir -p {shared_dir} || exit 1; "
+        f"/usr/local/bin/hip_ipc_test --role producer --shared-dir {shared_dir} "
         f"--buf-mb {_IPC_BUF_MB} --timeout {_IPC_TIMEOUT} & "
         "PID_A=$!; "
         "sleep 2; "
-        "/usr/local/bin/hip_ipc_test --role consumer --shared-dir /shared "
+        f"/usr/local/bin/hip_ipc_test --role consumer --shared-dir {shared_dir} "
         f"--buf-mb {_IPC_BUF_MB} --timeout {_IPC_TIMEOUT}; "
         "EXIT_B=$?; "
         "wait $PID_A; "
@@ -249,7 +285,7 @@ def _run_scenario_2(target_executor, image_q: str, visible_devices: str) -> None
         "if [ $EXIT_A -eq 0 ] && [ $EXIT_B -eq 0 ]; then exit 0; else exit 1; fi"
     )
 
-    docker_common = _docker_common(visible_devices)
+    docker_common = _docker_common(visible_devices, device_gids)
     container_name = f"rocmtest_hip_ipc_{uuid.uuid4().hex[:12]}"
     container_name_q = shlex.quote(container_name)
     ipc_run_cmd = (
