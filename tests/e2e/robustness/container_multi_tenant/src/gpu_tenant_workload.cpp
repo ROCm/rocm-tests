@@ -206,7 +206,7 @@ static void usage(const char* argv0) {
         argv0);
 }
 
-// Minimal long-option parser (same as rt::Args).
+// Minimal long-option parser.
 static const char* find_arg(int argc, char** argv, const char* name) {
     std::string flag = std::string("--") + name;
     for (int i = 1; i < argc; ++i) {
