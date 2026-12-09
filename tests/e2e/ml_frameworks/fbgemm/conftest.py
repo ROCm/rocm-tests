@@ -15,22 +15,18 @@ import pathlib
 
 import pytest
 
-from framework.common.workspace_layout import REMOTE_WORKSPACE_DIR
-from tests.e2e.ml_frameworks.fbgemm._constants import FBGEMM_REF, FBGEMM_REPO
+from tests.e2e.ml_frameworks.fbgemm._constants import _CONTAINER_WORKSPACE, FBGEMM_REF, FBGEMM_REPO
 
 logger = logging.getLogger(__name__)
-
-# Container workspace root: bind-mounted output/ tree.
-_CONTAINER_WORKSPACE = f"/mnt/{REMOTE_WORKSPACE_DIR}"
 
 
 @pytest.fixture(scope="session")
 def fbgemm_repo(external_build, compiler_build_dir: str) -> pathlib.Path:
     """Clone FBGEMM once per session; return the checkout path.
 
-    Clones FBGEMM at ref ``FBGEMM_REF`` (v1.8.0 by default) into the external
-    build cache under the compiler output directory. Verifies the LICENSE file
-    is present (Apache-2.0) to gate on OSS compliance before proceeding.
+    Clones FBGEMM at ref ``FBGEMM_REF`` (v1.8.0 by default) into the managed
+    ``output/external`` cache, which is bind-mounted into the test container.
+    Verifies the LICENSE file is present (Apache-2.0) before proceeding.
 
     Args:
         external_build: Framework's external_build fixture (clone_repo, assert_license_present).

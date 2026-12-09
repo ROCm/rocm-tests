@@ -29,6 +29,7 @@ from tests.e2e.ml_frameworks.fbgemm._constants import (
     BENCH_ITERS,
     BENCH_REPS,
     BENCH_WARMUP,
+    CONTAINER_MOUNT_FLAGS,
     DEV_BWD_MAX_RATIO,
     EARLY_STOP_RATIO,
     RUN_TIMEOUT,
@@ -101,7 +102,7 @@ def _parse_cache_test_summary(output: str) -> _CacheTestResult:
     for n, kind in re.findall(r"(\d+) (passed|failed|skipped|errors?)", summary[-1] if summary else ""):
         counts[kind.rstrip("s") if kind.startswith("error") else kind] += int(n)
     rocm_skipped = sum(int(n) for n in re.findall(r"^SKIPPED \[(\d+)\] .*doesn't work on the ROCm stack", output, re.M))
-    # Return code 1 = failures, 5 = all skipped (OK), 0 = all passed.
+    # Pytest returns 1 for test failures and 5 when no tests are collected.
     rc = 0  # Will be set by caller from actual subprocess exit code.
     return _CacheTestResult(
         passed=counts["passed"],
@@ -241,7 +242,29 @@ def _half4_store_check(fbgemm_repo_path: str) -> tuple[bool | None, str]:
     return None, "not recognized"
 
 
-@pytest.mark.container(ipc="host", extra_run_flags="-e HSA_XNACK=1 -e HIP_VISIBLE_DEVICES=0")
+def _ensure_click(target_executor) -> None:
+    """Install the benchmark CLI dependency when it is absent from the container."""
+    check = target_executor.run("python3 -c 'import click'")
+    if check.ok:
+        return
+
+    logger.info("Python package 'click' is missing; installing it in the test container")
+    install = target_executor.run(
+        "python3 -m pip install --disable-pip-version-check click",
+        timeout=120.0,
+    )
+    if not install.ok:
+        detail = (install.stderr or install.stdout).strip()[-1000:]
+        pytest.fail(
+            "FBGEMM benchmark requires Python package 'click'; installation in the test container "
+            f"failed (exit {install.exit_code}): {detail}"
+        )
+
+
+@pytest.mark.container(
+    ipc="host",
+    extra_run_flags=f"-e HSA_XNACK=1 -e HIP_VISIBLE_DEVICES=0 {CONTAINER_MOUNT_FLAGS}",
+)
 @pytest.mark.runtime.soak  # type: ignore[attr-defined]
 def test_fbgemm_tbe_uvm_fp16_cache(target_executor, fbgemm_repo, fbgemm_container_path: str):  # noqa: C901
     """Validate FBGEMM TBE UVM FP16 cache performance and correctness.
@@ -267,6 +290,7 @@ def test_fbgemm_tbe_uvm_fp16_cache(target_executor, fbgemm_repo, fbgemm_containe
     invalids = []
 
     logger.info("FBGEMM TBE UVM FP16 cache test starting")
+    _ensure_click(target_executor)
 
     # --- Fix check: FP32 override and Half4::store ---
     logger.info("Checking FP16 cache fix...")
@@ -278,14 +302,14 @@ def test_fbgemm_tbe_uvm_fp16_cache(target_executor, fbgemm_repo, fbgemm_containe
 
     logger.info("Half4::store state: %s", store_state)
 
-    # --- Query GPU arch and XNACK status ---
-    env_check = target_executor.run(
-        "python3 -c "
-        '"import torch; '
+    # --- Query GPU arch ---
+    gpu_info_script = (
+        "import torch; "
         'print("GPU:", torch.cuda.get_device_name(0)); '
-        'print("ARCH:", torch.cuda.get_device_properties(0).gcnArchName)"'
+        'print("ARCH:", torch.cuda.get_device_properties(0).gcnArchName)'
     )
-    gpu_arch = ''
+    env_check = target_executor.run(f"python3 -c {shlex.quote(gpu_info_script)}")
+    gpu_arch = ""
     if env_check.ok:
         for line in env_check.stdout.splitlines():
             if "ARCH:" in line:
@@ -394,9 +418,7 @@ def test_fbgemm_tbe_uvm_fp16_cache(target_executor, fbgemm_repo, fbgemm_containe
                 DEV_BWD_MAX_RATIO,
             )
             if dev_bwd_ratio > DEV_BWD_MAX_RATIO:
-                failures.append(
-                    f"device-memory control ratio {dev_bwd_ratio:.2f} > {DEV_BWD_MAX_RATIO} (regression)"
-                )
+                failures.append(f"device-memory control ratio {dev_bwd_ratio:.2f} > {DEV_BWD_MAX_RATIO} (regression)")
 
     # --- Cache test result validation ---
     if cache_results:

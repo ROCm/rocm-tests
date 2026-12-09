@@ -9,6 +9,15 @@ Benchmark tuning parameters and timeout configuration.
 from __future__ import annotations
 
 import os
+import pathlib
+import shlex
+
+from framework.common.workspace_layout import REMOTE_WORKSPACE_DIR
+
+# Host output/ tree bind-mounted into the container at a fixed absolute target.
+_OUTPUT_HOST = pathlib.Path("output").resolve()
+_CONTAINER_WORKSPACE = f"/mnt/{REMOTE_WORKSPACE_DIR}"
+CONTAINER_MOUNT_FLAGS = f"-v {shlex.quote(str(_OUTPUT_HOST))}:{_CONTAINER_WORKSPACE}"
 
 # FBGEMM repository and reference pin.
 FBGEMM_REPO = os.environ.get("FBGEMM_REPO", "https://github.com/pytorch/FBGEMM.git")
