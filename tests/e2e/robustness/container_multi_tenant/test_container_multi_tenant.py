@@ -20,11 +20,8 @@ import logging
 from pathlib import Path, PurePosixPath
 import re
 import shlex
-import uuid
 
 import pytest
-
-from framework.executors import ContainerExecutor
 
 logger = logging.getLogger(__name__)
 
@@ -39,18 +36,14 @@ _LEAK_THRESHOLD_MIB = 64
 _IPC_BUF_MB = 16
 _IPC_TIMEOUT = 60
 
-_EXTRA_CONTAINER_FLAGS = "--security-opt seccomp=unconfined"
+_DOCKER_COMMON = (
+    "--device=/dev/kfd " "--device=/dev/dri " "--group-add video " "--security-opt seccomp=unconfined " "--ipc=host"
+)
 
 
-def _container_flags(image: str) -> tuple[str, str]:
-    """Return the runtime and standard GPU flags for nested tenant containers."""
-    executor: ContainerExecutor = ContainerExecutor(
-        image=image,
-        gpu_indices=[0],
-        ipc="host",
-        extra_run_flags=_EXTRA_CONTAINER_FLAGS,
-    )
-    return executor.runtime, " ".join(executor._common_run_flags())
+def _docker_common(visible_devices: str) -> str:
+    """Return Docker GPU options using the device allocated to the test."""
+    return f"{_DOCKER_COMMON} -e ROCR_VISIBLE_DEVICES={shlex.quote(visible_devices)}"
 
 
 def _get_host_gpu_info(target_executor) -> tuple[str, str, int]:
@@ -97,21 +90,18 @@ def _get_host_gpu_info(target_executor) -> tuple[str, str, int]:
 
 def _launch_tenant_containers(
     target_executor,
-    runtime: str,
-    container_flags: str,
     image_q: str,
     shared_dir: PurePosixPath,
-    container_prefix: str,
-    container_names: list[str],
-) -> None:
-    """Launch all tenant containers detached under unique names."""
+    visible_devices: str,
+) -> list[str]:
+    """Launch all tenant containers detached; return list of container IDs."""
+    container_ids: list[str] = []
     shared_dir_q = shlex.quote(str(shared_dir))
+    docker_common = _docker_common(visible_devices)
     for i in range(1, _NUM_CONTAINERS + 1):
         seed = 1000 * i
-        container_name = f"{container_prefix}_tenant_{i}"
-        container_names.append(container_name)
         run_cmd = (
-            f"{runtime} run -d --name {shlex.quote(container_name)} {container_flags} "
+            f"docker run -d {docker_common} "
             f"-v {shared_dir_q}:/results "
             f"{image_q} "
             f"--id tenant_{i} "
@@ -123,31 +113,34 @@ def _launch_tenant_containers(
             f"--results-dir /results"
         )
         launch = target_executor.run(run_cmd, timeout=30)
-        logger.info("Launching %s", container_name)
+        logger.info("Launching tenant_%d with ROCR_VISIBLE_DEVICES=%s", i, visible_devices)
         assert launch.ok, (
-            f"[Scenario 1] {runtime} run -d for {container_name} failed "
-            f"(exit={launch.exit_code}):\n{launch.stderr[:500]}"
+            f"[Scenario 1] docker run -d for tenant_{i} failed " f"(exit={launch.exit_code}):\n{launch.stderr[:500]}"
         )
+        cid = launch.stdout.strip()
+        assert cid, f"[Scenario 1] docker run -d returned empty container ID for tenant_{i}"
+        container_ids.append(cid)
+    return container_ids
 
 
-def _wait_containers_and_check(target_executor, runtime: str, container_prefix: str) -> None:
+def _wait_containers_and_check(target_executor, container_ids: list[str]) -> None:
     """Wait for all containers and assert they all exited 0."""
     exit_failures: list[str] = []
-    for i in range(1, _NUM_CONTAINERS + 1):
-        container_name = f"{container_prefix}_tenant_{i}"
-        name_q = shlex.quote(container_name)
-        wait_result = target_executor.run(f"{runtime} wait {name_q}", timeout=600)
+    for i, cid in enumerate(container_ids, start=1):
+        cid_q = shlex.quote(cid)
+        wait_result = target_executor.run(f"docker wait {cid_q}", timeout=600)
         exit_code_str = wait_result.stdout.strip() if wait_result.ok else "999"
-        logs_result = target_executor.run(f"{runtime} logs {name_q} 2>&1", timeout=30)
+        logs_result = target_executor.run(f"docker logs {cid_q} 2>&1", timeout=30)
         logs_snippet = (logs_result.stdout or "")[:1000]
         logger.info(
-            "%s exit=%s logs=%s",
-            container_name,
+            "tenant_%d container=%s exit=%s logs=%s",
+            i,
+            cid[:12],
             exit_code_str,
             (logs_result.stdout or logs_result.stderr or "")[:4000].strip(),
         )
         if exit_code_str != "0":
-            exit_failures.append(f"{container_name}: exit={exit_code_str}\nlogs: {logs_snippet}")
+            exit_failures.append(f"tenant_{i} ({cid[:12]}): exit={exit_code_str}\nlogs: {logs_snippet}")
     assert not exit_failures, "[Scenario 1] One or more containers failed:\n" + "\n".join(exit_failures)
 
 
@@ -202,10 +195,9 @@ def _verify_results_files(target_executor, shared_dir: PurePosixPath, host_bdf: 
         assert dc == 1, f"[Scenario 1] {tenant_id} saw {dc} GPUs (expected 1 via ROCR_VISIBLE_DEVICES)"
 
 
-def _run_scenario_1(target_executor, image: str, container_prefix: str) -> None:
+def _run_scenario_1(target_executor, image_q: str) -> str:
     """Run Scenario 1: concurrent container integrity check."""
     visible_devices, host_bdf, baseline_vram = _get_host_gpu_info(target_executor)
-    runtime, container_flags = _container_flags(image)
 
     mktemp_result = target_executor.run("mktemp -d", timeout=15)
     assert mktemp_result.ok, (
@@ -215,19 +207,11 @@ def _run_scenario_1(target_executor, image: str, container_prefix: str) -> None:
     assert shared_dir_value, "[Scenario 1] mktemp -d returned an empty path"
     shared_dir = PurePosixPath(shared_dir_value)
     shared_dir_q = shlex.quote(str(shared_dir))
-    container_names: list[str] = []
+    container_ids: list[str] = []
 
     try:
-        _launch_tenant_containers(
-            target_executor,
-            runtime,
-            container_flags,
-            shlex.quote(image),
-            shared_dir,
-            container_prefix,
-            container_names,
-        )
-        _wait_containers_and_check(target_executor, runtime, container_prefix)
+        container_ids = _launch_tenant_containers(target_executor, image_q, shared_dir, visible_devices)
+        _wait_containers_and_check(target_executor, container_ids)
         _verify_results_files(target_executor, shared_dir, host_bdf)
 
         final_visible_devices, final_bdf, final_vram = _get_host_gpu_info(target_executor)
@@ -242,17 +226,14 @@ def _run_scenario_1(target_executor, image: str, container_prefix: str) -> None:
             f"baseline={baseline_vram} MiB, final={final_vram} MiB)"
         )
     finally:
-        for container_name in container_names:
-            cleanup = target_executor.run(f"{runtime} rm -f {shlex.quote(container_name)}", timeout=30)
-            if not cleanup.ok:
-                logger.warning("Failed to remove tenant container %s: %s", container_name, cleanup.stderr[:500])
+        for cid in container_ids:
+            target_executor.run(f"docker rm -f {shlex.quote(cid)}", timeout=30)
         target_executor.run(f"rm -rf {shared_dir_q}", timeout=30)
+    return visible_devices
 
 
-def _run_scenario_2(target_executor, image: str, container_prefix: str) -> None:
+def _run_scenario_2(target_executor, image_q: str, visible_devices: str) -> None:
     """Run Scenario 2: HIP IPC memory sharing inside a single container."""
-    runtime, container_flags = _container_flags(image)
-    container_name = f"{container_prefix}_ipc"
     ipc_shell_cmd = (
         "mkdir -p /shared || exit 1; "
         "/usr/local/bin/hip_ipc_test --role producer --shared-dir /shared "
@@ -267,30 +248,24 @@ def _run_scenario_2(target_executor, image: str, container_prefix: str) -> None:
         "if [ $EXIT_A -eq 0 ] && [ $EXIT_B -eq 0 ]; then exit 0; else exit 1; fi"
     )
 
-    ipc_run_cmd = (
-        f"{runtime} run --name {shlex.quote(container_name)} {container_flags} "
-        f"--entrypoint bash {shlex.quote(image)} -c {shlex.quote(ipc_shell_cmd)}"
-    )
-    try:
-        ipc_result = target_executor.run(ipc_run_cmd, timeout=_IPC_TIMEOUT + 60)
-        assert ipc_result.ok, (
-            f"[Scenario 2] HIP IPC container failed (exit={ipc_result.exit_code}):\n"
-            f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
-        )
+    docker_common = _docker_common(visible_devices)
+    ipc_run_cmd = f"docker run --rm {docker_common} --entrypoint bash {image_q} -c {shlex.quote(ipc_shell_cmd)}"
 
-        combined_output = ipc_result.stdout + ipc_result.stderr
-        assert "[producer] PASS:" in combined_output, (
-            f"[Scenario 2] Producer did not report PASS.\n"
-            f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
-        )
-        assert "[consumer] PASS:" in combined_output, (
-            f"[Scenario 2] Consumer did not report PASS.\n"
-            f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
-        )
-    finally:
-        cleanup = target_executor.run(f"{runtime} rm -f {shlex.quote(container_name)}", timeout=30)
-        if not cleanup.ok:
-            logger.warning("Failed to remove IPC container %s: %s", container_name, cleanup.stderr[:500])
+    ipc_result = target_executor.run(ipc_run_cmd, timeout=_IPC_TIMEOUT + 60)
+    assert ipc_result.ok, (
+        f"[Scenario 2] HIP IPC container failed (exit={ipc_result.exit_code}):\n"
+        f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
+    )
+
+    combined_output = ipc_result.stdout + ipc_result.stderr
+    assert "[producer] PASS:" in combined_output, (
+        f"[Scenario 2] Producer did not report PASS.\n"
+        f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
+    )
+    assert "[consumer] PASS:" in combined_output, (
+        f"[Scenario 2] Consumer did not report PASS.\n"
+        f"stdout: {ipc_result.stdout[:2000]}\nstderr: {ipc_result.stderr[:500]}"
+    )
 
 
 @pytest.mark.runtime.soak  # type: ignore[attr-defined]
@@ -304,6 +279,6 @@ def test_container_multi_tenant(
     GPU identity, and VRAM cleanup. Scenario 2 validates HIP IPC memory sharing inside
     one container. Both scenarios must pass for the test to succeed.
     """
-    container_prefix = f"rocmtest_{uuid.uuid4().hex[:12]}"
-    _run_scenario_1(target_executor, docker_image, container_prefix)
-    _run_scenario_2(target_executor, docker_image, container_prefix)
+    image_q = shlex.quote(docker_image)
+    visible_devices = _run_scenario_1(target_executor, image_q)
+    _run_scenario_2(target_executor, image_q, visible_devices)
