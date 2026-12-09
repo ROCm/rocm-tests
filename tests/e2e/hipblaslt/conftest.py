@@ -419,6 +419,7 @@ def hipblaslt_bf16_algo_sweep_binary(
         gpu_arch=arch,
         gpu_arch_var="CMAKE_HIP_ARCHITECTURES",
         compiler_mode="none",
+        extra_cmake_args=["-DCMAKE_BUILD_TYPE=Release"],
         label="hipblaslt_bf16_algo_sweep",
         sync_dirs=[_BF16_SWEEP_SRC_DIR],
         artifact=_BF16_SWEEP_BINARY,
