@@ -6,7 +6,7 @@ primary MIT license. During execution, some of these scripts clone, build, and r
 external projects that carry their own licensing and copyright terms.
 
 The purpose of this notice is attribution and provenance clarity. The repository
-does not vendor or redistribute the `HIP-Examples` or `rocm-examples` source trees
+does not vendor or redistribute the `HIP-Examples`, `rocm-examples` or `llvm-test-suite` source trees
 or any built binaries; the test fixtures obtain them from upstream at runtime into
 the gitignored `output/` build tree. If any downstream packaging flow redistributes
 the cloned source or built binaries, that redistribution must retain the upstream
@@ -88,7 +88,21 @@ self-contained CMake projects targeting SPIR-V
 
 ---
 
-### 3. ROCm toolchain and runtime
+### 3. llvm-test-suite
+
+The `llvm_test_suite_hip_dir` fixture makes a sparse clone of
+[llvm/llvm-test-suite](https://github.com/llvm/llvm-test-suite) at runtime
+(`External/HIP` only, refreshed to the latest default branch each session).
+`test_hipcc_std_array.py` compiles `External/HIP/array.hip` from that checkout with `hipcc`.
+
+- **Copyright:** The LLVM Project contributors
+- **License:** Apache License v2.0 with LLVM Exceptions (`Apache-2.0 WITH LLVM-exception`)
+- **Upstream repository:** https://github.com/llvm/llvm-test-suite
+- **Upstream license file:** https://github.com/llvm/llvm-test-suite/blob/main/LICENSE.TXT
+
+---
+
+### 4. ROCm toolchain and runtime
 
 Binaries in this directory are compiled by `hipcc` from the ROCm installation on
 the target host and link against that install's HIP runtime. The ROCm stack is not
@@ -100,12 +114,13 @@ installation.
 ## Redistribution Guidance
 
 The `rocm-tests` files in this directory are MIT-licensed first-party test code.
-The `HIP-Examples` and `rocm-examples` checkouts and everything built from them are
-runtime artifacts under `output/`, not vendored source in this repository. If a
+The `HIP-Examples`, `rocm-examples` and `llvm-test-suite` checkouts and everything built
+from them are runtime artifacts under `output/`, not vendored source in this repository. If a
 release, container image, build cache, or test artifact bundle includes that cloned
 source or the binaries built from it, include the corresponding upstream license
 terms with the distributed material — the per-file headers for `HIP-Examples`
-(which has no repository-level license file) and `LICENSE.md` for `rocm-examples`.
+(which has no repository-level license file), `LICENSE.md` for `rocm-examples`
+and `LICENSE.TXT` for `llvm-test-suite`.
 
 ---
 

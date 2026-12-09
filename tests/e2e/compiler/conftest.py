@@ -47,8 +47,10 @@ Layout
 ------
 tests/e2e/compiler/
 ├── src/
+│   ├── array_kernels.hip              ← unique: test_hipcc_std_array.py
 │   └── llvm_memIntrinsic_stress.cpp   ← unique: test_llvm.py
 ├── conftest.py  (this file)
+├── test_hipcc_std_array.py
 └── test_llvm.py
 """
 
@@ -59,6 +61,7 @@ import logging
 import os
 import pathlib
 import shlex
+import subprocess
 
 import pytest
 
@@ -73,6 +76,12 @@ _HIP_EXAMPLES_URL = "https://github.com/ROCm/HIP-Examples.git"
 _HIP_EXAMPLES_REF = os.environ.get("ROCM_TEST_HIP_EXAMPLES_REF", "master")
 _ROCM_EXAMPLES_URL = "https://github.com/ROCm/rocm-examples.git"
 _ROCM_EXAMPLES_REF = os.environ.get("ROCM_TEST_ROCM_EXAMPLES_REF", "amd-mainline")
+
+_STD_ARRAY_SRC_DIR = "tests/e2e/compiler/src"
+_STD_ARRAY_BUILD_FAILURES = (Exception, pytest.fail.Exception)
+_LLVM_TEST_SUITE_URL = "https://github.com/llvm/llvm-test-suite"
+_LLVM_HIP_SUBTREE = "External/HIP"
+_GIT_TIMEOUT = 1800.0
 
 
 # ---------------------------------------------------------------------------
@@ -267,3 +276,76 @@ def hipcc_cxx_binaries(cmake_build_dir, rock_dir: str, built_binary) -> dict[str
         sync_dirs=[_HIPCC_CXX_SRC_DIR],
     )
     return {name: built_binary(os.path.join(build_dir, name), name) for name in ("hip_test", "hip_test_cxx")}
+
+
+def _git(cmake_executor, repo: pathlib.Path, *args: str) -> None:
+    """Run git in *repo* on the build node; raise on failure."""
+    cmd = ["git", "-C", str(repo), *args]
+    if cmake_executor is not None:
+        result = cmake_executor.run(shlex.join(cmd), timeout=_GIT_TIMEOUT)
+        ok, err = result.ok, result.stderr
+    else:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=_GIT_TIMEOUT, check=False)
+        ok, err = proc.returncode == 0, proc.stderr
+    if not ok:
+        raise RuntimeError(f"{shlex.join(cmd)} failed:\n{(err or '')[-2000:]}")
+
+
+@pytest.fixture(scope="session")
+def llvm_test_suite_hip_dir(external_build, compiler_build_dir: str, cmake_executor) -> tuple[pathlib.Path | None, str]:
+    """llvm-test-suite External/HIP at the latest default branch; (dir, "") or (None, error)."""
+    dest = pathlib.Path(compiler_build_dir) / _SUBDIR / "llvm-test-suite"
+    try:
+        # Own key: external_build_lock is not re-entrant and clone_repo locks dest.
+        with external_build.build_lock(f"{dest}-refresh"):
+            # A sparse clone checks out nothing without a ref; main is the default branch.
+            hip_dir = external_build.clone_repo(
+                _LLVM_TEST_SUITE_URL, dest, ref="main", sparse_subtree=_LLVM_HIP_SUBTREE
+            )
+            # clone_repo reuses an existing checkout; move it to today's upstream HEAD.
+            repo = hip_dir.parent.parent
+            _git(cmake_executor, repo, "fetch", "origin", "HEAD")
+            _git(cmake_executor, repo, "reset", "--hard", "FETCH_HEAD")
+    except _STD_ARRAY_BUILD_FAILURES as err:
+        return None, f"llvm-test-suite clone failed: {err}"
+    return hip_dir, ""
+
+
+@pytest.fixture
+def hipcc_std_array_binary(request, compile_binary) -> tuple[str | None, str]:
+    """Compile one sample at the selected C++ standard; return (path, "") or (None, error)."""
+    source = request.node.callspec.params["source"]
+    std = request.node.callspec.params["std"]
+    if source == "array":
+        src_dir, error = request.getfixturevalue("llvm_test_suite_hip_dir")
+        if src_dir is None:
+            return None, error
+    else:
+        src_dir = _STD_ARRAY_SRC_DIR
+    output_name = f"hipcc_std_array_{source}_{std.replace('+', 'x')}"
+    try:
+        path = compile_binary(
+            src=f"{src_dir}/{source}.hip",
+            output_name=output_name,
+            std=std,
+            # -O3 is hipcc's default optimization level.
+            opt="-O3",
+            # Empty arch: no --offload-arch, hipcc picks the local GPU.
+            arch="",
+            subdir=_SUBDIR,
+        )
+    except _STD_ARRAY_BUILD_FAILURES as err:
+        return None, str(err)
+    return path, ""
+
+
+@pytest.fixture
+def hipcc_std_array_run(target_executor, ld_path):
+    """Return run(binary) -> combined stdout+stderr."""
+
+    def run(binary: str) -> str:
+        env = shlex.join(["env", f"LD_LIBRARY_PATH={ld_path['LD_LIBRARY_PATH']}", binary])
+        result = target_executor.run(f"{env} 2>&1")
+        return (result.stdout or "") + (result.stderr or "")
+
+    return run
