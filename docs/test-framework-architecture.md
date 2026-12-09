@@ -535,7 +535,7 @@ pytest tests/e2e/ -m "ci.nightly" --collect-runtimes build/runtimes.json
 `BinaryBuilder` (`framework/builder/binary_builder.py`) wraps `hipcc` for building HIP/C++ test binaries:
 
 - **xdist-safe:** uses `fcntl` file locking so parallel workers don't double-build the same binary
-- **Incremental:** skips rebuild only if the binary is newer than its source file and was built with the same compile command (hipcc path, arch, flags); otherwise it rebuilds
+- **Incremental:** skips rebuild if the binary is newer than its source file
 - **Arch-aware:** `arch` parameter passes `-offload-arch=<arch>` to `hipcc`; `None` = hipcc auto-detects
 
 #### Binary Fixture Pattern
