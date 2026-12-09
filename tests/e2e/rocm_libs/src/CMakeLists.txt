@@ -15,6 +15,79 @@ if(NOT GPU_ARCH)
   message(FATAL_ERROR "GPU_ARCH is not set. Pass -DGPU_ARCH=<arch> (e.g. gfx942) to cmake.")
 endif()
 
+# Windows: the HIP SDK has no CMake HIP language support, so the binaries below
+# are built with hipcc directly. Only the binaries ported to Windows are defined
+# here (small_sliding_contact and jacobian_svd_multistream); the rest of this file
+# is the unchanged Linux build.
+if(CMAKE_HOST_WIN32)
+  project(rocm_libs_tests LANGUAGES NONE)
+
+  find_program(HIPCC hipcc HINTS "${ROCM_PATH}/bin" REQUIRED)
+
+  # Some installs keep the device bitcode where clang does not look by default.
+  foreach(_cand IN ITEMS
+          "${ROCM_PATH}/lib/llvm/amdgcn/bitcode"
+          "${ROCM_PATH}/llvm/amdgcn/bitcode"
+          "${ROCM_PATH}/amdgcn/bitcode"
+          "${ROCM_PATH}/lib/amdgcn/bitcode")
+    if(EXISTS "${_cand}")
+      set(_bitcode "${_cand}")
+      break()
+    endif()
+  endforeach()
+  if(NOT _bitcode)
+    message(FATAL_ERROR "Could not find ROCm device bitcode (amdgcn/bitcode) under ${ROCM_PATH}.")
+  endif()
+
+  # Runtime DLLs go next to each exe. Windows loads the exe folder and System32
+  # before PATH, and a different HIP runtime in System32 can crash.
+  file(GLOB _rt_dlls "${ROCM_PATH}/bin/amdhip64*.dll" "${ROCM_PATH}/bin/amd_comgr*.dll")
+  if(NOT _rt_dlls)
+    message(WARNING "No amdhip64*.dll or amd_comgr*.dll found in ${ROCM_PATH}/bin.")
+  endif()
+
+  # rocm_libs_win_exe(<name> <source> <library>...)
+  # Builds <name>.exe from <source> with hipcc and links the named libraries
+  # through their import library (<lib>.lib or lib<lib>.dll.a) by full path.
+  function(rocm_libs_win_exe name source)
+    set(_import_libs "")
+    foreach(_name IN LISTS ARGN)
+      unset(_lib CACHE)
+      find_file(_lib NAMES ${_name}.lib lib${_name}.dll.a
+                HINTS "${ROCM_PATH}/lib" NO_DEFAULT_PATH)
+      if(NOT _lib)
+        message(FATAL_ERROR "${_name} import library not found in ${ROCM_PATH}/lib.")
+      endif()
+      list(APPEND _import_libs "${_lib}")
+    endforeach()
+
+    set(_exe "${CMAKE_CURRENT_BINARY_DIR}/${name}.exe")
+    set(_src "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
+    # "-x hip" applies to every file after it, so the libraries go after "-x none".
+    add_custom_command(
+      OUTPUT "${_exe}"
+      COMMAND "${HIPCC}" --std=c++17 -O2 --offload-arch=${GPU_ARCH}
+              "--rocm-path=${ROCM_PATH}" "--rocm-device-lib-path=${_bitcode}"
+              "-I${ROCM_PATH}/include"
+              -x hip "${_src}"
+              -x none ${_import_libs}
+              -o "${_exe}"
+      DEPENDS "${_src}"
+      COMMENT "Building ${name} with hipcc for ${GPU_ARCH}"
+      VERBATIM)
+    add_custom_target(${name} ALL DEPENDS "${_exe}")
+    foreach(_dll ${_rt_dlls})
+      add_custom_command(TARGET ${name} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "${CMAKE_CURRENT_BINARY_DIR}"
+        VERBATIM)
+    endforeach()
+  endfunction()
+
+  rocm_libs_win_exe(small_sliding_contact small_sliding_contact.cpp rocblas)
+  rocm_libs_win_exe(jacobian_svd_multistream jacobian_svd_multistream.cpp hipsolver)
+  return()
+endif()
+
 # CMAKE_HIP_ARCHITECTURES must be set before project() for the CMake HIP language
 # module to initialize correctly (sets CMAKE_HIP_LINK_EXECUTABLE and related vars).
 set(CMAKE_HIP_ARCHITECTURES "${GPU_ARCH}")
