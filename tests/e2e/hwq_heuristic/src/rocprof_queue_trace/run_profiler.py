@@ -1,6 +1,6 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
-"""Trace ``hwq_multistream_throughput_bench`` under rocprofv3, or rocprof, then analyze the trace.
+"""Trace ``hwq_multistream_throughput_bench`` under rocprofv3, then analyze the trace.
 
 Usage: ``python3 run_profiler.py <hwq_multistream_throughput_bench> <output_dir>``. The bench runs with
 ``DEBUG_HIP_DYNAMIC_QUEUES`` (default 2), the trace lands under ``<output_dir>``, and the exit status is
@@ -22,13 +22,11 @@ ITERS = 64
 
 
 def _profiler_cmd(binary: str, out: str) -> list[str] | None:
-    """Return the profiler command line, or None when neither profiler is on ``PATH``."""
+    """Return the rocprofv3 command line, or None when rocprofv3 is not on ``PATH``."""
+    if not shutil.which("rocprofv3"):
+        return None
     bench = [binary, f"--streams={STREAMS}", f"--kernels={KERNELS}", f"--iters={ITERS}"]
-    if shutil.which("rocprofv3"):
-        return ["rocprofv3", "--kernel-trace", "--output-format", "csv", "-d", out, "--", *bench]
-    if shutil.which("rocprof"):
-        return ["rocprof", "--stats", "-o", os.path.join(out, "rocprof.csv"), *bench]
-    return None
+    return ["rocprofv3", "--kernel-trace", "--output-format", "csv", "-d", out, "--", *bench]
 
 
 def main() -> int:
@@ -40,7 +38,7 @@ def main() -> int:
     os.environ["DEBUG_HIP_DYNAMIC_QUEUES"] = os.environ.get("DEBUG_HIP_DYNAMIC_QUEUES") or "2"
     cmd = _profiler_cmd(binary, out)
     if cmd is None:
-        print("No rocprofv3/rocprof in PATH; the queue trace did not run.", flush=True)
+        print("No rocprofv3 in PATH; the queue trace did not run.", flush=True)
         return 1
     status = subprocess.call(cmd)
     if status < 0:

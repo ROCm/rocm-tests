@@ -5,7 +5,7 @@
 test_hwq_rocprof_queue_trace.py -- HIP dynamic queue spread observed in a rocprof kernel trace.
 
 Profiles ``hwq_multistream_throughput_bench`` with ``DEBUG_HIP_DYNAMIC_QUEUES=2`` under rocprofv3
-(``--kernel-trace``, CSV output), or rocprof when rocprofv3 is absent. The bench launches ``fma_kernel``
+(``--kernel-trace``, CSV output). The bench launches ``fma_kernel``
 on 8 streams x 16 kernels per stream. ``analyze_traces.py`` counts the dispatches and the distinct queue
 ids in the trace, so a pass needs evidence that the streams were spread over several queues, not only a
 clean exit from the bench.
@@ -18,7 +18,7 @@ Helper scripts, staged on the execution node:
     tests/e2e/hwq_heuristic/src/rocprof_queue_trace/analyze_traces.py
 
 Pass criteria:
-    - rocprofv3 or rocprof is on the node; a missing profiler fails, it never skips.
+    - rocprofv3 is on the node; a missing profiler fails, it never skips.
     - The profiler wrote a CSV or JSON trace.
     - The bench reports ``DEBUG_HIP_DYNAMIC_QUEUES=2`` in its environment header.
     - ``fma_kernel`` occurs at least 8 x 16 times in the trace.
@@ -72,9 +72,7 @@ def test_hwq_rocprof_queue_trace(
     text = f"{result.stdout or ''}\n{result.stderr or ''}"
     tail = text[-4000:]
 
-    assert (
-        "No rocprofv3/rocprof in PATH" not in text
-    ), f"rocprofv3 and rocprof were missing; the queue trace did not run:\n{tail}"
+    assert "No rocprofv3 in PATH" not in text, f"rocprofv3 was missing; the queue trace did not run:\n{tail}"
     assert "No analyzable trace files found." not in text, f"profiler did not write a .csv or .json trace:\n{tail}"
     assert _ENV_MODE_RE.search(text), f"bench log did not show DEBUG_HIP_DYNAMIC_QUEUES=2:\n{tail}"
     kernel_count = _reported_count(_KERNEL_COUNT_RE, text)

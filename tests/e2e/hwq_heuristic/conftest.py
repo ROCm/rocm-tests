@@ -179,15 +179,15 @@ def hwq_multistream_throughput_binary(gpu_arch: str | None, cmake_build_dir, req
 def hwq_rocprof_scripts_dir(target_executor, rock_dir: str) -> str:
     """Return the rocprof queue-trace helper directory on the execution node.
 
-    Fails setup when neither ``rocprofv3`` nor ``rocprof`` is in ``<rock_dir>/bin`` or on ``PATH``.
+    Fails setup when ``rocprofv3`` is not in ``<rock_dir>/bin`` or on ``PATH``.
     With ``--remote-node`` the scripts are uploaded first.
     """
     rock_bin = f"{rock_dir.rstrip('/')}/bin"
-    probe = f"PATH={shlex.quote(rock_bin)}:$PATH; command -v rocprofv3 || command -v rocprof"
+    probe = f"PATH={shlex.quote(rock_bin)}:$PATH; command -v rocprofv3"
     if not target_executor.run(f"bash -lc {shlex.quote(probe)}", timeout=_PROBE_TIMEOUT).ok:
         pytest.fail(
-            f"Neither rocprofv3 nor rocprof found in {rock_bin} or on PATH of the execution node; "
-            "the ROCm install under test must provide a profiler."
+            f"rocprofv3 not found in {rock_bin} or on PATH of the execution node; "
+            "the ROCm install under test must provide it."
         )
     executor = next(iter(target_executor))
     if hasattr(executor, "upload_tree"):
