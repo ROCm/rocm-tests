@@ -105,6 +105,11 @@ int main(int argc, char **argv) {
     return now_sec() - t0;
   };
 
+  // Untimed first runs: the first launch and copy pay one-time setup that the mixed phase never pays.
+  run_compute_only();
+  run_copy_only();
+  HIP_CHECK(hipMemcpy(d_comp_a, h.data(), buf_bytes, hipMemcpyHostToDevice));
+
   const double t_comp = run_compute_only();
   HIP_CHECK(hipMemcpy(d_comp_a, h.data(), buf_bytes, hipMemcpyHostToDevice));
   const double t_copy = run_copy_only();
