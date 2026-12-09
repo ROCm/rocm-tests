@@ -261,10 +261,7 @@ def _ensure_click(target_executor) -> None:
         )
 
 
-@pytest.mark.container(
-    ipc="host",
-    extra_run_flags=f"-e HSA_XNACK=1 -e HIP_VISIBLE_DEVICES=0 {CONTAINER_MOUNT_FLAGS}",
-)
+@pytest.mark.container(ipc="host", extra_run_flags=f"-e HSA_XNACK=1 -e HIP_VISIBLE_DEVICES=0 {CONTAINER_MOUNT_FLAGS}")
 @pytest.mark.runtime.soak  # type: ignore[attr-defined]
 def test_fbgemm_tbe_uvm_fp16_cache(target_executor, fbgemm_repo, fbgemm_container_path: str):  # noqa: C901
     """Validate FBGEMM TBE UVM FP16 cache performance and correctness.
