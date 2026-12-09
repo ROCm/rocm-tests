@@ -248,6 +248,10 @@ def _versioned(name: str, version: str | None, pm_key: str) -> str:
     return f"{name}=={version}"  # pip, snap, conda, generic
 
 
+# Matches "install", "hold" and "deinstall" packages that are still installed;
+# "config-files", "not-installed" and half-installed states do not match.
+_DPKG_INSTALLED = 'grep -q "^Status: [a-z]* ok installed$"'
+
 # ---------------------------------------------------------------------------
 # _LinuxPM — all Linux package manager logic
 # ---------------------------------------------------------------------------
@@ -260,10 +264,7 @@ class _LinuxPM:
     # Embedded inside bash -c '...' so must not contain single quotes.
     PROBE_CMDS: dict[str, Callable[[str], str]] = {
         # dpkg-query -W also succeeds for a package dpkg knows but has not installed.
-        "apt": lambda pkg: (
-            f"dpkg -s {shlex.quote(_parse_version(pkg)[0])} 2>/dev/null"
-            ' | grep -q "^Status: install ok installed"'
-        ),
+        "apt": lambda pkg: f"dpkg -s {shlex.quote(_parse_version(pkg)[0])} 2>/dev/null | {_DPKG_INSTALLED}",
         "dnf": lambda pkg: f"rpm -q {shlex.quote(_parse_version(pkg)[0])} >/dev/null 2>&1",
         "yum": lambda pkg: f"rpm -q {shlex.quote(_parse_version(pkg)[0])} >/dev/null 2>&1",
         "zypper": lambda pkg: f"rpm -q {shlex.quote(_parse_version(pkg)[0])} >/dev/null 2>&1",
