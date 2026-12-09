@@ -3,11 +3,6 @@
 """
 test_hipstdpar_zero_size_alloc.py -- zero-size allocation under hipstdpar interposition.
 
-Ported from:   private source withheld
-Upstream ref:  private source withheld; approval recorded
-Ported on:     2026-12-09
-OSS license:   not applicable
-
 Validates:
     1. The v1 interposer header ships, and __hipstdpar_aligned_alloc returns
        before hipMemAdvise when the requested size is zero.
@@ -18,7 +13,7 @@ Validates:
     4. Every zero-size C allocation form returns what libc returns without
        interposition and never fails with ENOMEM (v1 and v0).
 
-Markers auto-injected by CATEGORY_PROFILES for tests/e2e/compiler/:
+Markers auto-injected by CATEGORY_PROFILES for tests/e2e/compiler/hipstdpar/:
     hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
 
 Explicit markers:
@@ -58,7 +53,8 @@ def _read_v1_header(target_executor, rock_dir: str) -> tuple[str, str]:
 @pytest.mark.runtime.fast
 def test_v1_interposer_header_is_installed(target_executor, rock_dir):
     """The headers under test ship the default (v1) allocation interposer."""
-    _read_v1_header(target_executor, rock_dir)
+    header, text = _read_v1_header(target_executor, rock_dir)
+    assert header_audit.audit(text).defined, f"{header} exists but does not define __hipstdpar_aligned_alloc."
 
 
 @pytest.mark.runtime.fast
@@ -95,7 +91,7 @@ def test_probe_calls_the_interposer(target_executor, rock_dir, probe_binaries, v
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize("variant", VARIANTS)
 @pytest.mark.parametrize("case", CXX_CASES)
-def test_cxx_zero_size_request_returns_a_pointer(target_executor, ld_path, probe_binaries, variant, case):
+def test_cxx_zero_size_request_returns_a_pointer(target_executor, ld_path: dict, probe_binaries, variant, case):
     """A zero-size C++ allocation neither throws nor crashes and returns a non-null pointer."""
     run = run_probe(target_executor, ld_path, probe_binaries[variant], case)
     problem = judge(run)
@@ -105,7 +101,7 @@ def test_cxx_zero_size_request_returns_a_pointer(target_executor, ld_path, probe
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize("variant", VARIANTS)
 @pytest.mark.parametrize("case", C_CASES)
-def test_c_zero_size_request_matches_libc(target_executor, ld_path, probe_binaries, variant, case):
+def test_c_zero_size_request_matches_libc(target_executor, ld_path: dict, probe_binaries, variant, case):
     """A zero-size C allocation matches libc without interposition and never reports ENOMEM."""
     reference = run_probe(target_executor, ld_path, probe_binaries[REFERENCE_VARIANT], case)
     if not reference.passed:

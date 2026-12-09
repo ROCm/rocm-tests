@@ -117,6 +117,17 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # hipstdpar zero-size allocation. Same dimensions as the compiler profile;
+    # registered on this directory so the suite does not depend on the parent
+    # prefix. runtime.* stays on each test: the header checks are fast and the
+    # probe runs are medium.
+    "tests/e2e/compiler/hipstdpar": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     "tests/e2e/hwq_heuristic": [
         "hw.gpu",
         "layer.runtime",
