@@ -337,7 +337,7 @@ jobs:
             "--tests" "--blas" "--fft" "--hipdnn" "--miopen" "--miopenprovider"
             "--rocdecode" "--rocjpeg" "--rocprofiler-compute" "--rocprofiler-sdk"
             "--rocprofiler-systems" "--prim" "--rand" "--rocwmma" "--hipblasltprovider"
-            "--libhipcxx" "--rccl" "--solver" "--sparse"
+            "--libhipcxx" "--rccl" "--solver" "--sparse" "--rpp" "--debug-tools"
             "--output-dir" "../therock_build"
           )
 
@@ -391,7 +391,7 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends make pciutils \
             autoconf automake libtool pkg-config g++ flex \
-            libdrm-dev libnuma-dev
+            libdrm-dev libnuma-dev libpci-dev libyaml-cpp-dev
           python3 -m venv .venv
           source .venv/bin/activate
           uv pip install -r requirements.txt
