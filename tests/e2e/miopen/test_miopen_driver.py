@@ -20,7 +20,7 @@ import pytest
 
 # MIOpenDriver binary path relative to the ROCm install root — referenced by
 # every test below. Combined with rock_dir at call time.
-_MIOPEN_DRIVER_REL = "bin/MIOpenDriver" + (".exe" if os.name == "nt" else "")
+_MIOPEN_DRIVER_REL = os.path.join("bin", "MIOpenDriver" + (".exe" if os.name == "nt" else ""))
 
 # ---------------------------------------------------------------------------
 # Conv command groups
