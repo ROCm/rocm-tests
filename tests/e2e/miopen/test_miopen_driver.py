@@ -14,11 +14,13 @@ Note:
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 # MIOpenDriver binary path relative to the ROCm install root — referenced by
 # every test below. Combined with rock_dir at call time.
-_MIOPEN_DRIVER_REL = "bin/MIOpenDriver"
+_MIOPEN_DRIVER_REL = "bin/MIOpenDriver" + (".exe" if os.name == "nt" else "")
 
 # ---------------------------------------------------------------------------
 # Conv command groups
@@ -61,7 +63,7 @@ _BWD_TIMING_SENTINEL = "Elapsed:"
 
 def _run_conv_group(
     target_executor,
-    ld: str,
+    binary_cmd,
     driver: str,
     cmds: list[str],
     group_name: str,
@@ -70,9 +72,8 @@ def _run_conv_group(
     """Run every conv command in *cmds* and assert each verifies on GPU."""
     is_backward = "bwd" in group_name.lower() or "backward" in group_name.lower()
     for args in cmds:
-        cmd = f"env LD_LIBRARY_PATH={ld} " f"MIOPEN_FIND_MODE=3 " f"MIOPEN_DISABLE_CACHE=1 " f"{driver} {args}"
-        if extra_flags:
-            cmd = f"{cmd} {extra_flags}"
+        full_args = f"{args} {extra_flags}" if extra_flags else args
+        cmd = binary_cmd(driver, full_args, env={"MIOPEN_FIND_MODE": "3", "MIOPEN_DISABLE_CACHE": "1"})
         result = target_executor.run(cmd, timeout=300.0)
         assert result.ok, (
             f"{group_name} failed (exit={result.exit_code}) for: {args}\n"
@@ -94,37 +95,37 @@ def _run_conv_group(
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
-def test_miopen_forward_conv_1(target_executor, ld_path: dict, rock_dir: str) -> None:
+def test_miopen_forward_conv_1(target_executor, binary_cmd, rock_dir: str) -> None:
     """Validate MIOpenDriver forward conv group 1 (6 shapes, -F 1)."""
-    driver = f"{rock_dir}/{_MIOPEN_DRIVER_REL}"
-    ld = ld_path["LD_LIBRARY_PATH"]
-    _run_conv_group(target_executor, ld, driver, _FORWARD_CONV_1, "Forward_Conv_1")
+    driver = os.path.join(rock_dir, _MIOPEN_DRIVER_REL)
+    _run_conv_group(target_executor, binary_cmd, driver, _FORWARD_CONV_1, "Forward_Conv_1")
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
-def test_miopen_forward_conv_2(target_executor, ld_path: dict, rock_dir: str) -> None:
+def test_miopen_forward_conv_2(target_executor, binary_cmd, rock_dir: str) -> None:
     """Validate MIOpenDriver forward conv group 2 (3 shapes, -F 1)."""
-    driver = f"{rock_dir}/{_MIOPEN_DRIVER_REL}"
-    ld = ld_path["LD_LIBRARY_PATH"]
-    _run_conv_group(target_executor, ld, driver, _FORWARD_CONV_2, "Forward_Conv_2")
+    driver = os.path.join(rock_dir, _MIOPEN_DRIVER_REL)
+    _run_conv_group(target_executor, binary_cmd, driver, _FORWARD_CONV_2, "Forward_Conv_2")
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
-def test_miopen_backward_data_conv(target_executor, ld_path: dict, rock_dir: str, gpu_arch: str | None) -> None:
+def test_miopen_backward_data_conv(target_executor, binary_cmd, rock_dir: str, gpu_arch: str | None) -> None:
     """Validate MIOpenDriver backward-data conv group (5 shapes, -F 2)."""
-    driver = f"{rock_dir}/{_MIOPEN_DRIVER_REL}"
-    ld = ld_path["LD_LIBRARY_PATH"]
+    driver = os.path.join(rock_dir, _MIOPEN_DRIVER_REL)
     # gfx906 requires verification disabled for backward passes
     extra = "-V 0" if gpu_arch and "gfx906" in gpu_arch else ""
-    _run_conv_group(target_executor, ld, driver, _BACKWARD_DATA_CONV_1, "Backward_Conv_1", extra_flags=extra)
+    _run_conv_group(target_executor, binary_cmd, driver, _BACKWARD_DATA_CONV_1, "Backward_Conv_1", extra_flags=extra)
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
-def test_miopen_backward_wrw_conv(target_executor, ld_path: dict, rock_dir: str, gpu_arch: str | None) -> None:
+def test_miopen_backward_wrw_conv(target_executor, binary_cmd, rock_dir: str, gpu_arch: str | None) -> None:
     """Validate MIOpenDriver backward weight-gradient conv group (4 shapes, -F 4)."""
-    driver = f"{rock_dir}/{_MIOPEN_DRIVER_REL}"
-    ld = ld_path["LD_LIBRARY_PATH"]
+    driver = os.path.join(rock_dir, _MIOPEN_DRIVER_REL)
     # gfx906 requires verification disabled for backward passes
     extra = "-V 0" if gpu_arch and "gfx906" in gpu_arch else ""
-    _run_conv_group(target_executor, ld, driver, _BACKWARD_WRW_CONV_2, "Backward_Conv_2", extra_flags=extra)
+    _run_conv_group(target_executor, binary_cmd, driver, _BACKWARD_WRW_CONV_2, "Backward_Conv_2", extra_flags=extra)
