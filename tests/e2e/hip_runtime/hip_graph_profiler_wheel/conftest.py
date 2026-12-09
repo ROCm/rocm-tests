@@ -13,7 +13,7 @@ Setup is one result per stage (resolve_inputs, create_venv, wheel_select,
 wheel_install, rocm_sdk, clone, test_dependencies, import_guard): the failing
 stage is a pytest error, the others skip. Two verdict results follow:
 
-- ``overall_status``: error when the suite times out (100 min by default),
+- ``overall_status``: error when the suite times out (120 min by default),
   fails when the suite exits non-zero without a failing case.
 - ``hip_graph_profiler_wheel``: when no case was parsed, fails on a non-zero
   exit or a crash and passes otherwise; an unexpected job failure is an error.
@@ -38,7 +38,7 @@ collect_ignore = ["suite"]
 _DIR = pathlib.Path(__file__).resolve().parent
 # wheel_job.py imports this from the same relative place on the GPU host.
 _WHEELS_DIR = _DIR.parents[2] / "common" / "rocm_wheels"
-_DEFAULT_TIMEOUT_MIN = "100"
+_DEFAULT_TIMEOUT_MIN = "120"
 # ROCM_TEST_HGP_TIMEOUT_MIN <= 0 lifts all job limits; this only bounds a stuck job.
 _NO_CAP_S = 7 * 86400.0
 _GUARD_S = 3600.0

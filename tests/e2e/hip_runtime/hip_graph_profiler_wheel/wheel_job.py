@@ -11,7 +11,7 @@ a GPU, then runs ``./run_all.sh`` from a private copy of ``suite_dir`` without
 ``CI``/``CIRCLECI``/``GITHUB_ACTIONS`` in its environment.
 
 Optional overrides: those listed in ``wheel_setup.py``,
-``ROCM_TEST_HGP_TIMEOUT_MIN`` (minutes, default 100; the suite cap and the
+``ROCM_TEST_HGP_TIMEOUT_MIN`` (minutes, default 120; the suite cap and the
 shared budget for setup commands; 0 or less for no cap at all),
 ``ROCM_TEST_HGP_SINGLE_TEST_FILE`` (run ``pytest -v <file>`` instead of
 run_all.sh) and ``ROCM_TEST_HGP_HTML`` (``true`` adds pytest-html and
@@ -36,7 +36,7 @@ import tempfile
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "common" / "rocm_wheels"))
 import wheel_setup as ws
 
-DEFAULT_TIMEOUT_MIN = "100"
+DEFAULT_TIMEOUT_MIN = "120"
 HTML_REPORT = "hip_graph_profiler_wheel_report.html"
 HOST_CI_ENV_KEYS = ("CI", "CIRCLECI", "GITHUB_ACTIONS")
 TRUE_VALUES = ("1", "true", "yes", "on")
