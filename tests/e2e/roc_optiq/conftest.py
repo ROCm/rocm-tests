@@ -14,12 +14,8 @@ shell script dispatched through ``cmake_executor.run()`` when remote or
 ``_blocking_stream_run()`` locally — no ``pathlib`` or ``subprocess`` calls
 are made against remote paths on the coordinator.
 
-Prerequisites:
-    Install the required system packages before running (once per node):
-
-        pytest ... --pre-install pkg=cmake,build-essential,xvfb,ninja-build,\
-            libgl1-mesa-dev,libvulkan-dev,libglfw3-dev,\
-            libwayland-dev,wayland-protocols,libxkbcommon-dev,libdbus-1-dev
+OS package dependencies are declared via ``OS_DEPS`` and installed
+automatically on the build node before the build runs.
 """
 
 from __future__ import annotations
@@ -33,6 +29,7 @@ import textwrap
 import pytest
 
 from framework.executors.background_process import _blocking_stream_run
+from framework.plugins.os_deps_plugin import OS_DEPS
 
 logger = logging.getLogger(__name__)
 
@@ -458,10 +455,8 @@ def roc_optiq_build(
     against remote paths.  Stub file contents are read from _TESTSTUB_DIR
     on the coordinator (always local) and embedded as heredocs in the script.
 
-    Prerequisites — install once per node with ``--pre-install``:
-
-        pytest ... --pre-install pkg=cmake,build-essential,xvfb,\\
-            libgl1-mesa-dev,libvulkan-dev,libglfw3-dev,ninja-build
+    OS build dependencies are installed automatically via OS_DEPS before the
+    build runs — no manual ``--pre-install`` flag is needed.
 
     Returns a dict with keys:
         ``build_dir`` (str): directory containing the roc-optiq-tests binary.
@@ -471,6 +466,40 @@ def roc_optiq_build(
     from framework.builder.binary_builder import resolve_parallel_jobs
 
     build_timeout = float(framework_config.therock.build_timeout_secs)
+
+    # Install all OS packages required to build roc-optiq-tests.
+    # OS_DEPS auto-detects the package manager (apt/dnf/yum/…) and installs
+    # only what is missing — idempotent on repeated runs.
+    OS_DEPS(
+        "cmake",
+        "build-essential",
+        "xvfb",
+        "ninja-build",
+        "libvulkan-dev",
+        "libgl1-mesa-dev",
+        "libglfw3-dev",
+        "libwayland-dev",
+        "wayland-protocols",
+        "libxkbcommon-dev",
+        "libxrandr-dev",
+        "libxinerama-dev",
+        "libxcursor-dev",
+        "libxi-dev",
+        "libdbus-1-dev",
+    ).install(executor=cmake_executor)
+
+    # Install rocprof-compute analyze Python dependencies into the active venv.
+    # These are required by rocprof-compute analyze --output-format db.
+    OS_DEPS(
+        "numpy>=1.26.4,<2.6",
+        "pandas==2.2.3",
+        "plotly==6.9.0",
+        "pyyaml==6.0.3",
+        "rich==15.0.0",
+        "sqlalchemy==2.0.46",
+        "tabulate==0.9.0",
+        command="pip",
+    ).install(executor=cmake_executor)
 
     # Read stub file contents on the coordinator (always local).
     if not _TESTSTUB_DIR.is_dir():
