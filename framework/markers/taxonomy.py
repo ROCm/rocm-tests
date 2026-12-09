@@ -22,13 +22,15 @@ MARKER_SCHEMA: dict[str, set[str]] = {
     # CI gate membership (REQUIRED)
     "ci": {"pr", "nightly", "weekly"},
     # ROCm stack layer under test (REQUIRED)
-    "layer": {"driver", "runtime", "math_lib"},
+    "layer": {"driver", "runtime", "math_lib", "debug_stack"},
     # Expected duration (optional but strongly recommended)
     "runtime": {"fast", "medium", "soak"},
     # Target platform (optional)
     "os": {"linux", "windows"},
     # Scenario type (optional)
     "e2e": {"stack", "multinode"},
+    # Persistent GPU configuration or host driver changes (optional)
+    "gpu_state": {"mutating"},
     # Compute partition (spx/dpx/tpx/qpx/cpx) and memory partition (nps1/nps2/nps4).
     # Optional. A test runs only when the host mode matches.
     "partition": {"spx", "dpx", "tpx", "qpx", "cpx", "nps1", "nps2", "nps4"},
@@ -78,6 +80,7 @@ ALLURE_DIMENSION_MAP: dict[str, str] = {
     "e2e": "epic",  # allure.dynamic.epic(...)
     "os": "tag",  # allure.dynamic.tag(...)
     "runtime": "tag",
+    "gpu_state": "tag",
     "partition": "tag",
 }
 
@@ -129,6 +132,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "os.linux",
     ],
     "tests/e2e/hip_runtime": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # Media pipelines (rocDecode and later video paths). The rocDecode test
+    # overrides hw.gpu with hw.multi_gpu + gpu_count("all") so every partition
+    # on the node is visible.
+    "tests/e2e/media": [
         "hw.gpu",
         "layer.runtime",
         "ci.nightly",
@@ -364,6 +377,25 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.multi_gpu",
         "layer.runtime",
         "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # roc-optiq GUI profiling tool validation: headless Dear ImGui binary under Xvfb,
+    # exercises tooltip descriptions and column-label correctness in the Table View UI.
+    # Requires a real GPU for rocprof-compute profile + analyze; nightly cadence.
+    "tests/e2e/roc_optiq": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # Profiler impact and fidelity (rocprofv3, rocprofiler-sdk, torch.profiler, Triton Proton): records
+    # complete, application unharmed. Weekly by default; single-GPU unprivileged cases opt in to ci.nightly.
+    "tests/e2e/profiler": [
+        "hw.gpu",
+        "layer.debug_stack",
+        "ci.weekly",
         "e2e.stack",
         "os.linux",
     ],
