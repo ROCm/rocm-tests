@@ -4,7 +4,6 @@
 """
 test_hipfile_system_tests.py -- hipFile (AMD Infinity Storage) system tests.
 
-License:       MIT (test source); hipFile built from ROCm/rocm-systems (MIT)
 
 Validates:
     1. Full suite (read, write, perf, size sweep, alignment, concurrent) passes 6/6

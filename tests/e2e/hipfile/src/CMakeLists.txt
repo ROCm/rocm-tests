@@ -1,3 +1,6 @@
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
 # hipFile (AIS) System Test
 #
 # Test suite (CLI: read, write, perf, sizes, align, concurrent, core, all):
