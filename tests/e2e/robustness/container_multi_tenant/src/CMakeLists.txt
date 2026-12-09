@@ -32,10 +32,11 @@ set(CMAKE_HIP_ARCHITECTURES "${GPU_ARCH}")
 # Scenario 1: concurrent container workload
 set_source_files_properties(gpu_tenant_workload.cpp PROPERTIES LANGUAGE HIP)
 add_executable(gpu_tenant_workload gpu_tenant_workload.cpp)
+target_link_libraries(gpu_tenant_workload PRIVATE hip::host)
 target_compile_options(gpu_tenant_workload PRIVATE --offload-arch=${GPU_ARCH})
 
 # Scenario 2: HIP IPC memory sharing
 set_source_files_properties(hip_ipc_test.cpp PROPERTIES LANGUAGE HIP)
 add_executable(hip_ipc_test hip_ipc_test.cpp)
 target_compile_options(hip_ipc_test PRIVATE --offload-arch=${GPU_ARCH})
-target_link_libraries(hip_ipc_test PRIVATE pthread)
+target_link_libraries(hip_ipc_test PRIVATE hip::host pthread)

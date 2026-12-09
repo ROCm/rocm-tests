@@ -24,6 +24,8 @@ import uuid
 
 import pytest
 
+from framework.executors import SshExecutor
+
 logger = logging.getLogger(__name__)
 
 _PCI_BUS_ID_RE = re.compile(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]", re.IGNORECASE)
@@ -37,9 +39,7 @@ _LEAK_THRESHOLD_MIB = 64
 _IPC_BUF_MB = 16
 _IPC_TIMEOUT = 60
 
-_DOCKER_COMMON = (
-    "--device=/dev/kfd " "--device=/dev/dri " "--group-add video " "--security-opt seccomp=unconfined " "--ipc=host"
-)
+_DOCKER_COMMON = "--device=/dev/kfd " "--device=/dev/dri " "--group-add video " "--security-opt seccomp=unconfined"
 
 
 def _gpu_device_gids(target_executor) -> list[int]:
@@ -79,7 +79,16 @@ def _docker_common(
     return " ".join(flags)
 
 
-def _get_host_gpu_info(target_executor) -> tuple[str, str, int]:
+def _stage_gpu_info_script(target_executor) -> str:
+    """Make the HIP probe script available on the executor host."""
+    executor = next(iter(target_executor))
+    if isinstance(executor, SshExecutor):
+        remote_src = executor.upload_tree(str(_HIP_GPU_INFO_SCRIPT.parent))
+        return str(PurePosixPath(remote_src) / _HIP_GPU_INFO_SCRIPT.name)
+    return str(_HIP_GPU_INFO_SCRIPT)
+
+
+def _get_host_gpu_info(target_executor, gpu_info_script: str) -> tuple[str, str, int]:
     """Return target GPU visibility, its HIP-visible BDF, and free VRAM in MiB."""
     visibility_result = target_executor.run('printf "%s" "${ROCR_VISIBLE_DEVICES-unset}"', timeout=15)
     visible_devices = (visibility_result.stdout or "").strip()
@@ -90,7 +99,7 @@ def _get_host_gpu_info(target_executor) -> tuple[str, str, int]:
         )
     logger.info("Executor GPU visibility: ROCR_VISIBLE_DEVICES=%s", visible_devices)
 
-    result = target_executor.run(f"python3 {shlex.quote(str(_HIP_GPU_INFO_SCRIPT))}", timeout=30)
+    result = target_executor.run(f"python3 {shlex.quote(gpu_info_script)}", timeout=30)
     if not result.ok:
         logger.warning(
             "HIP host-GPU probe failed: exit=%s stdout=%s stderr=%s",
@@ -98,24 +107,27 @@ def _get_host_gpu_info(target_executor) -> tuple[str, str, int]:
             (result.stdout or "")[:1000].strip(),
             (result.stderr or "")[:1000].strip(),
         )
-        pytest.skip("Cannot verify the allocated GPU BDF and VRAM through HIP")
+        pytest.fail(
+            "HIP GPU probe failed; a hw.gpu test requires a working HIP runtime: "
+            f"exit={result.exit_code}, stderr={(result.stderr or '')[:1000]}"
+        )
 
     try:
         info = json.loads(result.stdout)
     except json.JSONDecodeError as exc:
-        pytest.skip(f"Cannot verify the allocated GPU: invalid HIP probe output: {exc}")
+        pytest.fail(f"HIP GPU probe returned invalid JSON: {exc}")
 
     if not isinstance(info, dict):
-        pytest.skip(f"Cannot verify the allocated GPU: unexpected HIP probe output {info!r}")
+        pytest.fail(f"HIP GPU probe returned unexpected output: {info!r}")
 
     bdf = info.get("bdf")
     if not isinstance(bdf, str) or not _PCI_BUS_ID_RE.fullmatch(bdf):
-        pytest.skip(f"Cannot verify the allocated GPU: HIP probe returned invalid BDF {bdf!r}")
+        pytest.fail(f"HIP GPU probe returned invalid BDF {bdf!r}")
 
     try:
         free_vram_mib = int(info["free_bytes"]) // (1024 * 1024)
-    except (TypeError, ValueError):
-        pytest.skip(f"Cannot verify VRAM usage: HIP probe returned invalid free_bytes {info.get('free_bytes')!r}")
+    except (KeyError, TypeError, ValueError):
+        pytest.fail(f"HIP GPU probe returned invalid free_bytes {info.get('free_bytes')!r}")
 
     logger.info("HIP-visible host GPU: bdf=%s free_vram_mib=%s", bdf, free_vram_mib)
     return visible_devices, bdf, free_vram_mib
@@ -178,6 +190,18 @@ def _wait_containers_and_check(target_executor, container_ids: list[str]) -> Non
     assert not exit_failures, "[Scenario 1] One or more containers failed:\n" + "\n".join(exit_failures)
 
 
+def _remove_tenant_containers(target_executor, container_ids: list[str]) -> list[str]:
+    """Remove tenant containers and retain IDs whose cleanup failed for a final retry."""
+    remaining: list[str] = []
+    for cid in container_ids:
+        result = target_executor.run(f"docker rm -f {shlex.quote(cid)}", timeout=30)
+        if not result.ok:
+            logger.warning("Could not remove tenant container %s: %s", cid, result.stderr[:500])
+            remaining.append(cid)
+    container_ids[:] = remaining
+    return remaining
+
+
 def _verify_results_files(target_executor, shared_dir: PurePosixPath, host_bdf: str) -> None:
     """Read results files from shared dir and assert GPU identity constraints."""
     pci_bus_ids: list[str] = []
@@ -231,7 +255,8 @@ def _verify_results_files(target_executor, shared_dir: PurePosixPath, host_bdf: 
 
 def _run_scenario_1(target_executor, image_q: str) -> str:
     """Run Scenario 1: concurrent container integrity check."""
-    visible_devices, host_bdf, baseline_vram = _get_host_gpu_info(target_executor)
+    gpu_info_script = _stage_gpu_info_script(target_executor)
+    visible_devices, host_bdf, baseline_vram = _get_host_gpu_info(target_executor, gpu_info_script)
     device_gids = _gpu_device_gids(target_executor)
 
     mktemp_result = target_executor.run("mktemp -d", timeout=15)
@@ -249,7 +274,14 @@ def _run_scenario_1(target_executor, image_q: str) -> str:
         _wait_containers_and_check(target_executor, container_ids)
         _verify_results_files(target_executor, shared_dir, host_bdf)
 
-        final_visible_devices, final_bdf, final_vram = _get_host_gpu_info(target_executor)
+        remaining_containers = _remove_tenant_containers(target_executor, container_ids)
+        assert (
+            not remaining_containers
+        ), "[Scenario 1] Could not remove stopped containers before the VRAM leak check: " + ", ".join(
+            remaining_containers
+        )
+
+        final_visible_devices, final_bdf, final_vram = _get_host_gpu_info(target_executor, gpu_info_script)
         assert (
             final_visible_devices == visible_devices
         ), f"Target GPU visibility changed during the test: {visible_devices} -> {final_visible_devices}"
@@ -261,8 +293,7 @@ def _run_scenario_1(target_executor, image_q: str) -> str:
             f"baseline={baseline_vram} MiB, final={final_vram} MiB)"
         )
     finally:
-        for cid in container_ids:
-            target_executor.run(f"docker rm -f {shlex.quote(cid)}", timeout=30)
+        _remove_tenant_containers(target_executor, container_ids)
         target_executor.run(f"rm -rf {shared_dir_q}", timeout=30)
     return visible_devices
 
@@ -285,7 +316,7 @@ def _run_scenario_2(target_executor, image_q: str, visible_devices: str) -> None
         "if [ $EXIT_A -eq 0 ] && [ $EXIT_B -eq 0 ]; then exit 0; else exit 1; fi"
     )
 
-    docker_common = _docker_common(visible_devices, device_gids)
+    docker_common = f"{_docker_common(visible_devices, device_gids)} --ipc=host"
     container_name = f"rocmtest_hip_ipc_{uuid.uuid4().hex[:12]}"
     container_name_q = shlex.quote(container_name)
     ipc_run_cmd = (
@@ -313,11 +344,7 @@ def _run_scenario_2(target_executor, image_q: str, visible_devices: str) -> None
         target_executor.run(f"docker rm -f {container_name_q}", timeout=30)
 
 
-@pytest.mark.hw.gpu
-@pytest.mark.ci.nightly
-@pytest.mark.layer.runtime
-@pytest.mark.runtime.soak
-@pytest.mark.os.linux
+@pytest.mark.runtime.soak  # type: ignore[attr-defined]
 def test_container_multi_tenant(
     target_executor,
     docker_image: str,
