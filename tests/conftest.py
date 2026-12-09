@@ -213,10 +213,13 @@ _NODE_BUILD_DEPS = {
 
 
 @pytest.fixture(autouse=True)
-def _node_build_deps(target_executor) -> None:
+def _node_build_deps(request: pytest.FixtureRequest, target_executor) -> None:
     """Install node-level build/tool prerequisites on the test node.
 
-    Replaces the apt-get install step in e2e-tests.yml workflow.
+    Skipped for hw.cpu_only tests — those use dry_run_executor or cpu_executor
+    and must not acquire a GPU slot just to install packages.
     Probe-before-install makes this instant when packages are already present.
     """
+    if request.node.get_closest_marker("hw.cpu_only") is not None:
+        return
     OS_DEPS(_NODE_BUILD_DEPS).install()

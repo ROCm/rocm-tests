@@ -328,20 +328,20 @@ class _LinuxPM:
                     f"{sudo}dpkg -i {deb_tmp} && {sudo}apt-get install -f -y 2>&1'"
                 )
             repo_hash = hashlib.md5(src.encode(), usedforsecurity=False).hexdigest()[:8]
-            # Write to /tmp (no sudo, no permanent /etc/ change).
-            # Pass explicitly to apt-get update; remove after install.
-            src_sq = src.replace("'", "'\"'\"'")
             repo_file = f"/tmp/os_deps_{repo_hash}.list"
-            return (
-                f"bash -c '"
-                f"echo '{src_sq}' > {repo_file} && "
+            # Build the inner script as a plain string then shlex.quote() it as a
+            # whole so that apt source lines (which contain spaces) are not
+            # word-split inside the outer bash -c '...' wrapper.
+            inner = (
+                f"printf '%s\\n' {shlex.quote(src)} > {repo_file} && "
                 f"{sudo}apt-get update -q -y "
                 f"-o Dir::Etc::sourcelist={repo_file} "
                 f"-o Dir::Etc::sourceparts=- "
                 f"-o APT::Get::List-Cleanup=0 && "
                 f"{sudo}apt-get install -y --no-install-recommends {pkg_str}{extra}; "
-                f"rm -f {repo_file} 2>&1'"
+                f"rm -f {repo_file}"
             )
+            return f"bash -c {shlex.quote(inner)}"
         return f"bash -c '{sudo}apt-get install -y --no-install-recommends {pkg_str}{extra} 2>&1'"
 
     @staticmethod
@@ -545,7 +545,10 @@ class _WindowsPM:
             f"powershell -NoProfile -ExecutionPolicy Bypass -Command \"Add-AppxPackage -Path '{url}'\""
         )
         if not result.ok:
-            _exec = _SubprocessExecutor()
+            raise RuntimeError(
+                f"os_deps: failed to bootstrap winget.\n"
+                f"exit_code: {result.exit_code}\nstderr: {result.stderr[-500:]}"
+            )
 
     @staticmethod
     def bootstrap_choco(executor) -> None:
@@ -559,14 +562,20 @@ class _WindowsPM:
             "'https://community.chocolatey.org/install.ps1'))\""
         )
         if not result.ok:
-            _exec = _SubprocessExecutor()
+            raise RuntimeError(
+                f"os_deps: failed to bootstrap Chocolatey.\n"
+                f"exit_code: {result.exit_code}\nstderr: {result.stderr[-500:]}"
+            )
 
     @staticmethod
     def bootstrap_scoop(executor) -> None:
         logger.info("os_deps: Scoop not found — bootstrapping")
         result = executor.run('powershell -NoProfile -ExecutionPolicy RemoteSigned -Command "irm get.scoop.sh | iex"')
         if not result.ok:
-            _exec = _SubprocessExecutor()
+            raise RuntimeError(
+                f"os_deps: failed to bootstrap Scoop.\n"
+                f"exit_code: {result.exit_code}\nstderr: {result.stderr[-500:]}"
+            )
 
     # ── Probe orchestration ───────────────────────────────────────────────────
 
