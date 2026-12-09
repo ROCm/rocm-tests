@@ -3,18 +3,16 @@
 
 cmake_minimum_required(VERSION 3.21)
 
+# ROCM_PATH must be passed explicitly; the pytest builder fixture and run.sh both do.
+if(NOT ROCM_PATH)
+  message(FATAL_ERROR "ROCM_PATH is not set. Pass -DROCM_PATH=<ROCm install root> to cmake.")
+endif()
+
 # Pytest builds pass ROCM_TEST_CMAKE_MODULE_DIR; standalone builds (run.sh) pass ROCM_PATH and GPU_TARGETS.
 if(ROCM_TEST_CMAKE_MODULE_DIR)
   list(APPEND CMAKE_MODULE_PATH "${ROCM_TEST_CMAKE_MODULE_DIR}")
   include(rocm_setup)
 else()
-  if(NOT ROCM_PATH)
-    if(DEFINED ENV{ROCM_PATH} AND NOT "$ENV{ROCM_PATH}" STREQUAL "")
-      set(ROCM_PATH "$ENV{ROCM_PATH}")
-    else()
-      set(ROCM_PATH "/opt/rocm")
-    endif()
-  endif()
   list(APPEND CMAKE_PREFIX_PATH "${ROCM_PATH}")
   list(APPEND CMAKE_MODULE_PATH "${ROCM_PATH}/lib/cmake/hip")
   set(HIP_PLATFORM "amd")

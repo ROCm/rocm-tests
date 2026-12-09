@@ -43,6 +43,7 @@ _IN_TIME_RE = re.compile(r"^\s*Assert < 10 s\s*:\s*met\s*$", re.MULTILINE)
 # file is mandatory, later ones (swap accounting) are skipped when the kernel lacks them.
 _RUN_SCRIPT = r"""
 set -u
+[ -d "$ROCM_PATH" ] || { echo "ROCM_PATH does not exist on the target host: $ROCM_PATH"; exit 2; }
 read -ra FILES <<<"$LIMIT_FILES"
 read -ra VALUES <<<"$LIMIT_VALUES"
 read -ra UNLIMITED <<<"$UNLIMITED_VALUES"
