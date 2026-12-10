@@ -26,7 +26,7 @@ Explicit markers:
     runtime.medium
 
 Run command:
-    pytest tests/e2e/roc_optiq/test_summary_sol.py -v --gpu-arch gfx942 \\
+    pytest tests/e2e/roc_optiq/test_summary_sol.py -v --gpu-arch <gfxid> \\
         -m "hw.gpu and ci.nightly"
 """
 
