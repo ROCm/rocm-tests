@@ -227,7 +227,10 @@ def _hipblaslt_windows_cpp_build_dir(gpu_arch: str | None, cmake_build_dir) -> s
     used on Windows, so they are built through the shared hipcc CMake helper instead.
     """
     if not shutil.which("cmake"):
-        pytest.skip("cmake not found in PATH — install cmake to run this test locally")
+        pytest.fail(
+            f"cmake not found in PATH ({os.environ.get('PATH', '')}) — install cmake on the test host "
+            "(winget install Kitware.CMake) and make sure it is on PATH."
+        )
     return cmake_build_dir(
         src=_WIN_CPP_SRC_DIR,
         subdir="hipblaslt_windows_cpp",
@@ -235,6 +238,9 @@ def _hipblaslt_windows_cpp_build_dir(gpu_arch: str | None, cmake_build_dir) -> s
         compiler_mode="none",
         label="hipblaslt_windows_cpp",
         sync_dirs=[_WIN_CPP_SRC_DIR],
+        # Sentinel for the fingerprint check: rebuilds when the compile command or
+        # the hipcc under --rock-dir changes, instead of reusing an old build dir.
+        artifact="mini_residual_app.exe",
     )
 
 
@@ -268,12 +274,12 @@ def gemm_heuristic_workspace_budget_binary(compile_binary, rock_dir: str, cmake_
 
 
 @pytest.fixture
-def hipblaslt_cmd(request, rock_dir: str, ld_path: dict):
+def hipblaslt_cmd(request, binary_cmd):
     """Return a factory that builds the shell command to run a hipBLASLt test binary.
 
-    ``hipblaslt_cmd(binary, args="", tensile=True)`` sets the library search path
-    for the platform and, when *tensile* is true, ``HIPBLASLT_TENSILE_LIBPATH``
-    (resolving and validating ``tensile_lib_path`` only then). Tests do not repeat it:
+    ``hipblaslt_cmd(binary, args="", tensile=True)`` wraps the shared ``binary_cmd``
+    and, when *tensile* is true, adds ``HIPBLASLT_TENSILE_LIBPATH`` (resolving and
+    validating ``tensile_lib_path`` only then). Tests do not repeat it:
 
     - Linux: ``env LD_LIBRARY_PATH=... [HIPBLASLT_TENSILE_LIBPATH=...] <binary> <args>``
     - Windows (cmd.exe): ``set "PATH=<rock_dir>\\bin;%PATH%" && [set "HIPBLASLT_TENSILE_LIBPATH=..." &&]``
@@ -281,18 +287,8 @@ def hipblaslt_cmd(request, rock_dir: str, ld_path: dict):
     """
 
     def _make(binary: str, args: str = "", *, tensile: bool = True) -> str:
-        suffix = f" {args}" if args else ""
-        tensile_dir = request.getfixturevalue("tensile_lib_path") if tensile else None
-        if os.name == "nt":
-            parts = [f'set "PATH={rock_dir}\\bin;%PATH%"']
-            if tensile_dir:
-                parts.append(f'set "HIPBLASLT_TENSILE_LIBPATH={tensile_dir}"')
-            parts.append(f'"{binary}"{suffix}')
-            return " && ".join(parts)
-        env = f"env LD_LIBRARY_PATH={ld_path['LD_LIBRARY_PATH']}"
-        if tensile_dir:
-            env += f" HIPBLASLT_TENSILE_LIBPATH={tensile_dir}"
-        return f"{env} {binary}{suffix}"
+        env = {"HIPBLASLT_TENSILE_LIBPATH": request.getfixturevalue("tensile_lib_path")} if tensile else None
+        return binary_cmd(binary, args, env=env)
 
     return _make
 

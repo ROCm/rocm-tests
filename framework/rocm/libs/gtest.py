@@ -13,6 +13,8 @@ import re
 import shlex
 from typing import TYPE_CHECKING
 
+from framework.common.helpers import windows_shell_command
+
 if TYPE_CHECKING:
     from framework.executors.abstract_executor import AbstractExecutor
 
@@ -145,10 +147,7 @@ def _build_gtest_command_windows(
         core += f' --gtest_filter="{gtest_filter}"'
     if extra_args:
         core += f" {extra_args}"
-    steps = [f'set "{key}={value}"' for key, value in sorted(env.items())]
-    if cwd:
-        steps.insert(0, f'cd /d "{cwd}"')
-    return " && ".join([*steps, core])
+    return windows_shell_command(core, dict(sorted(env.items())), cwd)
 
 
 def run_gtest(

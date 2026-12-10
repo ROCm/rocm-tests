@@ -30,6 +30,9 @@ if(NOT GPU_ARCH)
   message(FATAL_ERROR "GPU_ARCH is not set. Pass -DGPU_ARCH=<arch> (e.g. gfx1201) to cmake.")
 endif()
 
+# Drop a cached hipcc so a build dir reused with another --rock-dir does not keep
+# compiling with the first install's hipcc.
+unset(ROCM_WIN_HIPCC CACHE)
 find_program(ROCM_WIN_HIPCC hipcc PATHS "${ROCM_PATH}/bin" NO_DEFAULT_PATH REQUIRED)
 
 # Some installs keep the device bitcode where clang does not look by default.
