@@ -431,21 +431,6 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
         LC_ALL=C
         export LC_ALL
 
-        # ── build dependencies ────────────────────────────────────────────────
-        # Install OS packages required by roc-optiq cmake on this build node.
-        # OS_DEPS.install() is called in the session fixture before this script
-        # but apt-get install without a prior update can fail on fresh containers.
-        # We run a targeted update + install here so cmake always finds Vulkan,
-        # GLFW, Wayland and other required headers regardless of the container state.
-        if command -v apt-get > /dev/null 2>&1; then
-            apt-get update -qq
-            apt-get install -y --no-install-recommends {" ".join(_BUILD_DEPS_APT)}
-        elif command -v dnf > /dev/null 2>&1; then
-            dnf install -y {" ".join(_BUILD_DEPS_SPEC["dnf"])}
-        elif command -v zypper > /dev/null 2>&1; then
-            zypper install -y --no-recommends {" ".join(_BUILD_DEPS_SPEC["zypper"])}
-        fi
-
         # ── submodules ────────────────────────────────────────────────────────
         echo "roc_optiq: git submodule update --init --recursive"
         git -C {shlex.quote(repo_dir_str)} submodule update --init --recursive
