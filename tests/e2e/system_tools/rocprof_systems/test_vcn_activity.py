@@ -24,12 +24,13 @@ _CLIP_REL = "share/rocdecode/video/AMD_driving_virtual_20-H264.264"
 _SMI_METRICS = "busy,temp,power,mem_usage,vcn_activity"
 _INSTRUMENT_TIMEOUT_SECS = 600.0
 _RUN_TIMEOUT_SECS = 900.0
+_SHORT_CMD_TIMEOUT_SECS = 60.0
 
 
 @pytest.mark.runtime.medium
 def test_vcn_activity(target_executor, rock_dir: str, ld_path: dict, videodecode_binary: str):
     """Instrument and run videoDecode under rocprof-sys with VCN activity sampling."""
-    workdir = target_executor.run("mktemp -d")
+    workdir = target_executor.run("mktemp -d", timeout=_SHORT_CMD_TIMEOUT_SECS)
     assert workdir.ok, f"mktemp failed: {workdir.stderr[:500]}"
     assert workdir.stdout.strip(), "mktemp returned no directory"
     out = workdir.stdout.strip().splitlines()[-1]
@@ -64,11 +65,12 @@ def test_vcn_activity(target_executor, rock_dir: str, ld_path: dict, videodecode
         )
 
         traces = target_executor.run(
-            rf"find {out_q}/profile -type f \( -name '*.proto' -o -name '*.pftrace' \) -size +0"
+            rf"find {out_q}/profile -type f \( -name '*.proto' -o -name '*.pftrace' \) -size +0",
+            timeout=_SHORT_CMD_TIMEOUT_SECS,
         )
         assert traces.ok, f"Trace search failed (exit={traces.exit_code}): {traces.stderr[:500]}"
         assert (
             traces.stdout.strip()
         ), f"No non-empty Perfetto trace under {out}/profile; run output tail: {run.stdout[-1000:]}"
     finally:
-        target_executor.run(f"rm -rf {out_q}", timeout=60.0)
+        target_executor.run(f"rm -rf {out_q}", timeout=_SHORT_CMD_TIMEOUT_SECS)

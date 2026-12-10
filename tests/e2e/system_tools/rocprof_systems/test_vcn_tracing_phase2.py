@@ -7,7 +7,7 @@ Validates:
     1. ``rocprof-sys-sample`` runs the rocDecode ``videoDecodeBatch`` sample over the installed video
        directory with the ``rocdecode_api`` domain enabled and exits 0.
     2. A non-empty Perfetto trace is written to the profiler output directory.
-    3. The trace contains ``rocDec`` or ``rocdecode``, and ``vaInitialize`` or ``va``.
+    3. The trace contains ``rocDec`` or ``rocdecode``, and ``vaInitialize``.
 
 Prerequisites:
     GPU, cmake, ``rocprof-sys-sample`` under ``<rock_dir>/bin``, and the rocDecode ``videoDecodeBatch``
@@ -22,9 +22,10 @@ import pytest
 
 _VIDEO_DIR_REL = "share/rocdecode/video"
 _ROCM_DOMAINS = "hip_runtime_api,marker_api,kernel_dispatch,memory_copy,scratch_memory,rocdecode_api"
-_TRACE_GROUPS = (("rocDec", "rocdecode"), ("vaInitialize", "va"))
+_TRACE_GROUPS = (("rocDec", "rocdecode"), ("vaInitialize",))
 _SAMPLE_TIMEOUT_SECS = 900.0
 _CLEANUP_TIMEOUT_SECS = 60.0
+_SHORT_CMD_TIMEOUT_SECS = 60.0
 _GREP_TIMEOUT_SECS = 300.0
 
 
@@ -45,7 +46,7 @@ def _trace_contains(target_executor, profile_dir: str, names: tuple[str, ...]) -
 @pytest.mark.runtime.medium
 def test_vcn_tracing_phase2(target_executor, rock_dir: str, ld_path: dict, videodecodebatch_binary: str):
     """Sample videoDecodeBatch under rocprof-sys with rocdecode_api tracing and check the trace content."""
-    workdir = target_executor.run("mktemp -d")
+    workdir = target_executor.run("mktemp -d", timeout=_SHORT_CMD_TIMEOUT_SECS)
     assert workdir.ok, f"mktemp failed: {workdir.stderr[:500]}"
     assert workdir.stdout.strip(), "mktemp returned no directory"
     out = workdir.stdout.strip().splitlines()[-1]
@@ -68,7 +69,10 @@ def test_vcn_tracing_phase2(target_executor, rock_dir: str, ld_path: dict, video
             f"stdout: {run.stdout[-2000:]}\nstderr: {run.stderr[:1000]}"
         )
 
-        traces = target_executor.run(rf"find {profile_dir} -type f \( -name '*.proto' -o -name '*.pftrace' \) -size +0")
+        traces = target_executor.run(
+            rf"find {profile_dir} -type f \( -name '*.proto' -o -name '*.pftrace' \) -size +0",
+            timeout=_SHORT_CMD_TIMEOUT_SECS,
+        )
         assert traces.ok, f"Trace search failed (exit={traces.exit_code}): {traces.stderr[:500]}"
         assert (
             traces.stdout.strip()

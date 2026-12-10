@@ -5,7 +5,8 @@
 
 The rocDecode ``videoDecode`` and ``videoDecodeBatch`` samples ship as source under
 ``<rock_dir>/share/rocdecode/samples`` and are built out of tree with CMake.
-Missing prerequisites skip the dependent tests.
+Missing ``rocprof-sys-*`` tools fail the dependent tests; a missing cmake, sample source or
+video content skips them.
 """
 
 from __future__ import annotations
@@ -23,13 +24,14 @@ _CLIP_REL = "share/rocdecode/video/AMD_driving_virtual_20-H264.264"
 _VIDEO_DIR_REL = "share/rocdecode/video"
 _TOOLS = ("rocprof-sys-instrument", "rocprof-sys-run")
 _SAMPLE_TOOLS = ("rocprof-sys-sample",)
+_PROBE_TIMEOUT_SECS = 30.0
 
 
 def _probe(cmd: str, cmake_executor) -> bool:
     """Run a shell probe on the build node (remote when configured, else local)."""
     if cmake_executor is not None:
-        return cmake_executor.run(cmd).ok
-    exit_code, _, _ = run_cmd_get_stdout_stderr("bash", "-c", cmd, quiet=True, timeout=60.0)
+        return cmake_executor.run(cmd, timeout=_PROBE_TIMEOUT_SECS).ok
+    exit_code, _, _ = run_cmd_get_stdout_stderr("bash", "-c", cmd, quiet=True, timeout=_PROBE_TIMEOUT_SECS)
     return exit_code == 0
 
 
@@ -45,13 +47,19 @@ def _build_sample(
     tools: tuple[str, ...],
     extra_checks: tuple[tuple[str, str], ...],
 ) -> str:
-    """Skip when a prerequisite is absent; otherwise build the installed sample and return its binary path.
+    """Fail when a rocprofiler-systems tool is absent, skip when other prerequisites are; then build the sample.
 
+    The ``rocprof-sys-*`` tools are ROCm-installed infrastructure, so their absence is a broken
+    environment and fails. The rocDecode sample source, video content and cmake stay soft prerequisites.
     ``extra_checks`` holds ``(label, test-expression)`` pairs where ``{root}`` is the quoted ROCm root.
     """
     root = shlex.quote(rock_dir)
+
+    missing_tools = [tool for tool in tools if not _probe(f"test -x {root}/bin/{tool}", cmake_executor)]
+    if missing_tools:
+        pytest.fail(f"Required ROCm tools not found under {rock_dir}/bin: {', '.join(missing_tools)}")
+
     checks = [("cmake", "command -v cmake >/dev/null 2>&1")]
-    checks += [(tool, f"test -x {root}/bin/{tool}") for tool in tools]
     checks.append((sample_rel, f"test -f {root}/{sample_rel}/CMakeLists.txt"))
     checks += [(label, expr.format(root=root)) for label, expr in extra_checks]
     missing = [label for label, cmd in checks if not _probe(cmd, cmake_executor)]
@@ -71,7 +79,7 @@ def _build_sample(
 
 @pytest.fixture(scope="session")
 def videodecode_binary(rock_dir: str, gpu_arch: str | None, cmake_build_dir, built_binary, cmake_executor) -> str:
-    """Skip when a prerequisite is absent; otherwise build the sample and return the binary path."""
+    """Fail on missing rocprof-sys tools, skip on other missing prerequisites; build the sample."""
     return _build_sample(
         rock_dir,
         gpu_arch,
@@ -87,7 +95,7 @@ def videodecode_binary(rock_dir: str, gpu_arch: str | None, cmake_build_dir, bui
 
 @pytest.fixture(scope="session")
 def videodecodebatch_binary(rock_dir: str, gpu_arch: str | None, cmake_build_dir, built_binary, cmake_executor) -> str:
-    """Skip when a prerequisite is absent; otherwise build the batch sample and return the binary path."""
+    """Fail on missing rocprof-sys tools, skip on other missing prerequisites; build the batch sample."""
     return _build_sample(
         rock_dir,
         gpu_arch,
