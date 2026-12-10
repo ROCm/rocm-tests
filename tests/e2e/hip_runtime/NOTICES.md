@@ -62,11 +62,18 @@ material.
 ## First-Party Test Code
 
 All sources under `tests/e2e/hip_runtime/src/` — including the self-contained
-`split_barrier_stress`, `mps`, `ipc_module_load`, and `partition_isolation`
-projects — are original AMD-authored code, copyright Advanced Micro Devices, Inc.,
+`split_barrier_stress`, `mps`, `ipc_module_load`, `partition_isolation`, and `xnack`
+projects — are AMD-authored code, copyright Advanced Micro Devices, Inc.,
 licensed under the MIT License (the same license as the parent repository). They
-are committed to this repository rather than fetched at runtime, and they do not
-derive from `hip-tests` source code.
+are committed to this repository rather than fetched at runtime. Apart from
+`src/xnack/bit_extract.cpp`, they do not derive from `hip-tests` source code.
+
+`src/xnack/bit_extract.cpp` is adapted from the AMD `bit_extract` HIP sample, now
+`samples/0_Intro/bit_extract/bit_extract.cpp` in
+[ROCm/hip-tests](https://github.com/ROCm/hip-tests) (MIT License), at revision
+[`ef2751c`](https://github.com/ROCm/hip-tests/blob/ef2751c120cbb57127a2c8ead96a5edf991e8915/samples/0_Intro/bit_extract/bit_extract.cpp).
+It keeps the upstream copyright and permission notice. The local changes add an
+SPDX line, check for kernel launch errors, and free the buffers before returning.
 
 ---
 
