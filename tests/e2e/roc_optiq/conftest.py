@@ -431,6 +431,17 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
         LC_ALL=C
         export LC_ALL
 
+        # ── apt package list refresh ──────────────────────────────────────────
+        # Runs before cmake so FindVulkan/FindGLFW succeed on fresh containers.
+        # Uses sudo when non-root (dev machines); runs directly when root (CI).
+        if command -v apt-get > /dev/null 2>&1; then
+            if [ "$(id -u)" = "0" ]; then
+                apt-get update -qq || true
+            else
+                sudo apt-get update -qq || true
+            fi
+        fi
+
         # ── submodules ────────────────────────────────────────────────────────
         echo "roc_optiq: git submodule update --init --recursive"
         git -C {shlex.quote(repo_dir_str)} submodule update --init --recursive
