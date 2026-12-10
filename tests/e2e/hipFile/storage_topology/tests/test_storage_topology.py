@@ -58,6 +58,15 @@ Upstream ref:  private source withheld; approval recorded
 Ported on:     2026-12-04
 OSS license:   not applicable (no third-party code is included or fetched)
 
+Validates:
+    1. ais-check reports each stack's hipFile capability correctly, as root and as the user.
+    2. Strict mode fails on stacks that are not capable; default mode does not pick a fastpath
+       much slower than hipFile's own POSIX path.
+    3. Data copied and read back through hipFile, aiscp and roundtrip-verify is intact, the
+       filesystem checks clean, and RAID scrubs find no new mismatches.
+    4. The I/O path agrees with the verdict, by hipFile statistics, an LD_PRELOAD call counter and
+       the member devices' sector counters.
+
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/hipFile/:
     hw.gpu, layer.runtime, ci.weekly, e2e.stack, os.linux
 

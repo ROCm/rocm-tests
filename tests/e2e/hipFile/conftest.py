@@ -8,7 +8,8 @@ as the pytest plugin ``hftest.plugin``. A suite's ``run.sh`` loads that plugin w
 the suite's own ``run.ini``, and this file is then outside the run. Under the repo-root
 configuration this file provides the same options, fixtures and hooks, scoped to the hipFile tests,
 and writes the hipFile report under ``output/hipfile/``. On a host where the harness cannot load
-(no ROCm, no libhipfile), nothing is wired here and the suites skip with the import error.
+(no ROCm, no libhipfile), only its markers are declared here and the suites skip with the import
+error.
 """
 
 from __future__ import annotations
@@ -52,3 +53,22 @@ if _hf is not None:
                 str(config.rootpath), "output", "hipfile", time.strftime("%Y%m%d-%H%M%S")
             )
         _hf.pytest_configure(config)
+
+else:
+
+    def pytest_configure(config: pytest.Config) -> None:
+        """Declare the harness markers, which the test modules use even when the harness is absent."""
+        for marker in (
+            "scenario(id)",
+            "p1",
+            "p2",
+            "p3",
+            "needs_fastpath",
+            "needs_root",
+            "destructive",
+            "multi_gpu(n)",
+            "external",
+            "emulated",
+            "slow",
+        ):
+            config.addinivalue_line("markers", f"{marker}: hipFile harness marker (harness not loaded)")

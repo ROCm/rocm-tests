@@ -73,7 +73,8 @@ def pytest_collection_modifyitems(config, items):
 
     Skipping every NVMe scenario would end in exit code 0, a pass for a run that tested nothing.
     Listing or collecting tests (--collect-only, --help) is not affected. Under the repo-root
-    configuration the scenarios skip instead, so a run of other areas is never stopped.
+    configuration this check is off, so a run of other areas is never stopped: the scenarios are
+    skipped unless GPU state mutations are allowed, and then fail at setup naming what is missing.
     """
     if not _standalone(config) or config.getoption("collectonly"):
         return
