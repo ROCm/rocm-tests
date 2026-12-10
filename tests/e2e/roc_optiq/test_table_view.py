@@ -53,7 +53,6 @@ _TEST_FILTER = "compute_table_view_full_coverage"
 _WORKLOAD_NAME = "roc_optiq_workload"
 _EXPECTED_STEP_COUNT = 5  # STEP 1-5 (numeric labels)
 
-
 # ---------------------------------------------------------------------------
 # Test function
 # ---------------------------------------------------------------------------
