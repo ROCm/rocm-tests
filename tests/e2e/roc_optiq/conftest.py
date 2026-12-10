@@ -431,14 +431,20 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
         LC_ALL=C
         export LC_ALL
 
-        # ── apt package list refresh ──────────────────────────────────────────
-        # Runs before cmake so FindVulkan/FindGLFW succeed on fresh containers.
-        # Uses sudo when non-root (dev machines); runs directly when root (CI).
+        # ── apt build-deps (Vulkan, GLFW, Wayland, X11) ──────────────────────
+        # Installs build deps so cmake FindVulkan/FindGLFW succeed on fresh
+        # containers.  Runs apt-get update first; uses sudo only when non-root
+        # (dev machines).  On CI containers the runner is root — no sudo needed.
         if command -v apt-get > /dev/null 2>&1; then
+            _APT_PKGS="libvulkan-dev libgl1-mesa-dev libglfw3-dev libwayland-dev \
+                wayland-protocols libxkbcommon-dev libxrandr-dev libxinerama-dev \
+                libxcursor-dev libxi-dev libdbus-1-dev ninja-build xvfb"
             if [ "$(id -u)" = "0" ]; then
-                apt-get update -qq || true
+                apt-get update -qq
+                apt-get install -y --no-install-recommends $_APT_PKGS 2>&1 || true
             else
-                sudo apt-get update -qq || true
+                sudo apt-get update -qq 2>/dev/null || true
+                sudo apt-get install -y --no-install-recommends $_APT_PKGS 2>&1 || true
             fi
         fi
 
