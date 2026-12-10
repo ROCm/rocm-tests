@@ -58,6 +58,18 @@ _WORKLOAD_NAME = "roc_optiq_workload"
 _EXPECTED_STEP_COUNT = 5  # STEP A, B, C, D, E
 _MIN_ROCM_VERSION = "7.14.0"
 
+# Summary SoL requires HBM bandwidth metrics; RDNA (gfx1xxx) has no HBM.
+_SUPPORTED_ARCH_PREFIXES = ("gfx94", "gfx95")
+
+
+def _check_arch(gpu_arch: str | None) -> None:
+    """Skip when gpu_arch is set and not in the supported (datacenter) set."""
+    if gpu_arch and not gpu_arch.startswith(_SUPPORTED_ARCH_PREFIXES):
+        pytest.skip(
+            f"roc_optiq summary_sol test requires HBM-equipped GPU "
+            f"(gfx94x/gfx95x); {gpu_arch} has no HBM column. Skipping."
+        )
+
 
 # ---------------------------------------------------------------------------
 # Test function
@@ -69,6 +81,7 @@ def test_summary_sol_table_validation(
     target_executor,
     roc_optiq_build: dict,
     framework_config,
+    gpu_arch,
     request,
     tmp_path,
 ):
@@ -108,6 +121,9 @@ def test_summary_sol_table_validation(
                 f"roc_optiq summary_sol test requires ROCm >= {_MIN_ROCM_VERSION}; "
                 f"detected {detected_version} from path '{rocm_dir}'. Skipping."
             )
+
+    # --- GPU architecture gate ---
+    _check_arch(gpu_arch)
 
     work_dir_q = shlex.quote(work_dir)
     mkdir_result = target_executor.run(f"mkdir -p {work_dir_q}", timeout=15.0)
