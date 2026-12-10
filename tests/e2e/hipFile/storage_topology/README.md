@@ -336,8 +336,8 @@ PATH` (a newer `ais-check` to compare with; off by default), `--hf-nvmeof-traddr
 
 ### With the rocm-tests framework
 
-From the repository root, in the rocm-tests virtual environment (the suite also needs `numpy`:
-`pip install numpy`). Every test is marked `gpu_state.mutating`, so the framework skips it unless
+From the repository root, in the rocm-tests virtual environment (`requirements.txt` includes
+`numpy`). Every test is marked `gpu_state.mutating`, so the framework skips it unless
 `--gpu-state-mutations=allow` is given; that option cannot be combined with `-n`.
 
 ```bash

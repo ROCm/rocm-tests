@@ -136,7 +136,9 @@ def _md5(path):
 
 
 def _lsblk(dev):
-    r = subprocess.run(["lsblk", "-s", "-n", "-o", "NAME,TYPE,SIZE,FSTYPE", dev], capture_output=True, text=True)
+    r = subprocess.run(
+        ["lsblk", "-s", "-n", "-o", "NAME,TYPE,SIZE,FSTYPE", dev], capture_output=True, text=True, timeout=60
+    )
     return r.stdout.rstrip().splitlines()
 
 
@@ -934,6 +936,7 @@ def _next_ais_identity(request, next_ais, env_info):
             ["git", "-C", os.path.dirname(next_ais), "log", "-1", "--format=%H %cs"],
             capture_output=True,
             text=True,
+            timeout=60,
         )
         info["commit"] = r.stdout.strip() or None
     asked = request.config.getoption("--hf-next-ais-check")
@@ -1039,7 +1042,7 @@ def test_raw_nvme_block_device(pool, cfg, scratch, rec):
     fio = shutil.which("fio")
     engines = ""
     if fio:
-        engines = subprocess.run([fio, "--enghelp"], capture_output=True, text=True).stdout
+        engines = subprocess.run([fio, "--enghelp"], capture_output=True, text=True, timeout=60).stdout
     rec.info("fio", {"path": fio, "libhipfile_engine": "libhipfile" in engines})
     size = cfg.scale(64 * MiB, 1 * GiB)
     ops = _rw_ops(dev, size, 3401, create=False) + _rw_ops(dev, size, 3402, create=False, file_offset=1 * GiB)
@@ -1289,7 +1292,7 @@ def _rdma_target(cfg):
     """
     links = None
     if shutil.which("rdma"):
-        out = subprocess.run(["rdma", "link", "show"], capture_output=True, text=True).stdout
+        out = subprocess.run(["rdma", "link", "show"], capture_output=True, text=True, timeout=60).stdout
         links = out.strip().splitlines()
     given = cfg.opt("--hf-nvmeof-traddr")
     if given:
@@ -1305,7 +1308,7 @@ def _rdma_target(cfg):
         if not m:
             continue
         addr = subprocess.run(
-            ["ip", "-4", "-o", "addr", "show", "dev", m.group(1)], capture_output=True, text=True
+            ["ip", "-4", "-o", "addr", "show", "dev", m.group(1)], capture_output=True, text=True, timeout=60
         ).stdout
         a = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", addr)
         if a:
