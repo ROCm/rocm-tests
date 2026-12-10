@@ -353,21 +353,10 @@ jobs:
         if: ${{ steps.queue_guard.outputs.proceed != 'false' }}
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends make pciutils \
-            autoconf automake libtool pkg-config g++ flex \
-            libdrm-dev libnuma-dev libpci-dev libyaml-cpp-dev
+          sudo apt-get install -y --no-install-recommends make pciutils             autoconf automake libtool pkg-config g++ flex             libdrm-dev libnuma-dev libpci-dev libyaml-cpp-dev
           python3 -m venv .venv
           source .venv/bin/activate
           uv pip install -r requirements.txt
-          # rocprof-compute analyze dependencies (required by roc-optiq tests)
-          uv pip install \
-            "numpy>=1.26.4,<2.6" \
-            "pandas==2.2.3" \
-            "plotly==6.9.0" \
-            "pyyaml==6.0.3" \
-            "rich==15.0.0" \
-            "sqlalchemy==2.0.46" \
-            "tabulate==0.9.0"
 
       - name: Run e2e tests
         if: ${{ steps.queue_guard.outputs.proceed != 'false' }}
