@@ -530,7 +530,12 @@ def roc_optiq_build(
     # Install all OS packages required to build roc-optiq-tests.
     # _BUILD_DEPS_SPEC maps apt/dnf/zypper → correct package names per distro so
     # OS_DEPS auto-selects the right names on Ubuntu, Fedora, and openSUSE.
-    OS_DEPS(_BUILD_DEPS_SPEC).install(executor=cmake_executor)
+    _os_deps_result = OS_DEPS(_BUILD_DEPS_SPEC).install(executor=cmake_executor)
+    if not _os_deps_result.ok:
+        pytest.fail(
+            "roc_optiq: OS build-deps install failed — cmake will not find Vulkan/GLFW/etc.\n"
+            f"{_os_deps_result.stderr[-2000:]}"
+        )
 
     # Install rocprof-compute analyze Python dependencies into the SAME Python
     # interpreter that runs the analyze step (sys.executable = the active venv).
