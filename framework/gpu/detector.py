@@ -317,6 +317,8 @@ class GpuDetector(AbstractGpuDetector):
             result = self._ssh.run(cmd, timeout=30)
             if result.exit_code != 0:
                 raise RuntimeError(f"Remote command failed (rc={result.exit_code}): {result.stderr}")
+            if not isinstance(result.stdout, str):
+                raise RuntimeError("Remote command returned non-text stdout")
             return result.stdout
         # Local subprocess execution
         proc = subprocess.run(  # nosec B602 — shell=True required; detection commands are framework-controlled system calls, not user input
@@ -329,6 +331,8 @@ class GpuDetector(AbstractGpuDetector):
         )
         if proc.returncode != 0:
             raise RuntimeError(f"Local command failed: {proc.stderr}")
+        if not isinstance(proc.stdout, str):
+            raise RuntimeError("Local command returned non-text stdout")
         return proc.stdout
 
     def _detect_via_lspci(self) -> list[GpuInfo]:
@@ -807,7 +811,7 @@ def _hipinfo_mem_to_mb(mem_total: str, index: int) -> int:
     unit_raw = (match.group(2) or "").lower()
     if unit_raw in ("", "b", "byte", "bytes"):
         # Unitless values from hipInfo are typically bytes.
-        mb = value if unit_raw == "" and value < 1024 * 1024 else value / (1024 * 1024)
+        mb = value / (1024 * 1024)
     elif unit_raw in ("kb", "kib"):
         mb = value / 1024
     elif unit_raw in ("mb", "mib"):
@@ -975,6 +979,8 @@ class WindowsGpuDetector(AbstractGpuDetector):
             result = self._ssh.run(cmd, timeout=30)
             if result.exit_code != 0:
                 raise RuntimeError(f"Remote command failed (rc={result.exit_code}): {result.stderr}")
+            if not isinstance(result.stdout, str):
+                raise RuntimeError("Remote command returned non-text stdout")
             return result.stdout
         # Local subprocess execution via PowerShell
         proc = subprocess.run(  # nosec B602 — shell=False, powershell invoked explicitly as program
@@ -986,6 +992,8 @@ class WindowsGpuDetector(AbstractGpuDetector):
         )
         if proc.returncode != 0:
             raise RuntimeError(f"Local command failed: {proc.stderr}")
+        if not isinstance(proc.stdout, str):
+            raise RuntimeError("Local command returned non-text stdout")
         return proc.stdout
 
     def _detect_via_amd_smi_json(self) -> list[GpuInfo]:
@@ -1010,10 +1018,7 @@ class WindowsGpuDetector(AbstractGpuDetector):
         errors: list[str] = []
         for amd_smi_path in amd_smi_candidates:
             try:
-                if amd_smi_path == "amd-smi":
-                    raw = self._run_command(f"{amd_smi_path} static --json")
-                else:
-                    raw = self._run_command(f'& "{amd_smi_path}" static --json')
+                raw = self._run_command(f"& {_powershell_single_quote(amd_smi_path)} static --json")
                 entries = _unwrap_entries(json.loads(raw))
                 gpus: list[GpuInfo] = []
                 for i, dev in enumerate(entries):
