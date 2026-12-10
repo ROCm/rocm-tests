@@ -54,6 +54,65 @@ _STUB_STEMS = [stem for stem, _ in _STUB_REGISTRY]
 # Real C++ stub sources shipped alongside this test area (always on the coordinator).
 _TESTSTUB_DIR = pathlib.Path(__file__).resolve().parent / "testlib"
 
+# OS build dependencies for roc-optiq-tests (cmake, Vulkan, GLFW, Wayland, X11).
+# Dict maps package-manager key → package list so OS_DEPS auto-selects the right
+# names for apt (Ubuntu/Debian), dnf (Fedora/RHEL), and zypper (openSUSE).
+_BUILD_DEPS_APT = [
+    "cmake",
+    "build-essential",
+    "xvfb",
+    "ninja-build",
+    "libvulkan-dev",
+    "libgl1-mesa-dev",
+    "libglfw3-dev",
+    "libwayland-dev",
+    "wayland-protocols",
+    "libxkbcommon-dev",
+    "libxrandr-dev",
+    "libxinerama-dev",
+    "libxcursor-dev",
+    "libxi-dev",
+    "libdbus-1-dev",
+]
+
+_BUILD_DEPS_SPEC = {
+    "apt": _BUILD_DEPS_APT,
+    "dnf": [
+        "cmake",
+        "gcc-c++",
+        "xorg-x11-server-Xvfb",
+        "ninja-build",
+        "vulkan-devel",
+        "mesa-libGL-devel",
+        "glfw-devel",
+        "wayland-devel",
+        "wayland-protocols-devel",
+        "libxkbcommon-devel",
+        "libXrandr-devel",
+        "libXinerama-devel",
+        "libXcursor-devel",
+        "libXi-devel",
+        "dbus-devel",
+    ],
+    "zypper": [
+        "cmake",
+        "gcc-c++",
+        "xorg-x11-server",
+        "ninja",
+        "vulkan-devel",
+        "Mesa-libGL-devel",
+        "libglfw-devel",
+        "wayland-devel",
+        "wayland-protocols-devel",
+        "libxkbcommon-devel",
+        "libXrandr-devel",
+        "libXinerama-devel",
+        "libXcursor-devel",
+        "libXi-devel",
+        "dbus-1-devel",
+    ],
+}
+
 
 # ---------------------------------------------------------------------------
 # Build + patch script
@@ -380,12 +439,11 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
         # GLFW, Wayland and other required headers regardless of the container state.
         if command -v apt-get > /dev/null 2>&1; then
             apt-get update -qq
-            apt-get install -y --no-install-recommends \
-                cmake build-essential xvfb ninja-build \
-                libvulkan-dev libgl1-mesa-dev libglfw3-dev \
-                libwayland-dev wayland-protocols libxkbcommon-dev \
-                libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
-                libdbus-1-dev
+            apt-get install -y --no-install-recommends {" ".join(_BUILD_DEPS_APT)}
+        elif command -v dnf > /dev/null 2>&1; then
+            dnf install -y {" ".join(_BUILD_DEPS_SPEC["dnf"])}
+        elif command -v zypper > /dev/null 2>&1; then
+            zypper install -y --no-recommends {" ".join(_BUILD_DEPS_SPEC["zypper"])}
         fi
 
         # ── submodules ────────────────────────────────────────────────────────
@@ -485,25 +543,9 @@ def roc_optiq_build(
     build_timeout = float(framework_config.therock.build_timeout_secs)
 
     # Install all OS packages required to build roc-optiq-tests.
-    # OS_DEPS auto-detects the package manager (apt/dnf/yum/…) and installs
-    # only what is missing — idempotent on repeated runs.
-    OS_DEPS(
-        "cmake",
-        "build-essential",
-        "xvfb",
-        "ninja-build",
-        "libvulkan-dev",
-        "libgl1-mesa-dev",
-        "libglfw3-dev",
-        "libwayland-dev",
-        "wayland-protocols",
-        "libxkbcommon-dev",
-        "libxrandr-dev",
-        "libxinerama-dev",
-        "libxcursor-dev",
-        "libxi-dev",
-        "libdbus-1-dev",
-    ).install(executor=cmake_executor)
+    # _BUILD_DEPS_SPEC maps apt/dnf/zypper → correct package names per distro so
+    # OS_DEPS auto-selects the right names on Ubuntu, Fedora, and openSUSE.
+    OS_DEPS(_BUILD_DEPS_SPEC).install(executor=cmake_executor)
 
     # Install rocprof-compute analyze Python dependencies into the active venv.
     # These are required by rocprof-compute analyze --output-format db.
