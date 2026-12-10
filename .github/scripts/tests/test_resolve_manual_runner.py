@@ -11,7 +11,7 @@ import pytest
 pytestmark = [
     pytest.mark.hw.cpu_only,  # type: ignore[attr-defined]
     pytest.mark.ci.pr,  # type: ignore[attr-defined]
-    pytest.mark.layer.runtime,  # type: ignore[attr-defined]
+    pytest.mark.layer.debug_stack,  # type: ignore[attr-defined]
     pytest.mark.runtime.fast,  # type: ignore[attr-defined]
 ]
 
@@ -155,5 +155,55 @@ def test_unknown_runner_label_raises_value_error(resolver, stub_testplan: Path):
         resolver.resolve(
             stub_testplan,
             "MI355 | linux-does-not-exist | Enabled",
+            overrides=_blank_overrides(),
+        )
+
+
+def test_disabled_runner_raises_value_error(resolver, tmp_path: Path):
+    testplan = tmp_path / "testplan.ini"
+    testplan.write_text(
+        "\n".join(
+            [
+                "[linux-gfx942-gpu-rocm-devops-qa]",
+                "runs_on = linux-gfx942-gpu-rocm-devops-qa",
+                "target_available = false",
+                "artifact_group = gfx942_dgpu",
+                "gpu_arch = gfx942",
+                "compiler_gpu_arch = gfx942",
+                "tests_filters = hw.gpu and ci.nightly",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match=r"is disabled in testplan\.ini"):
+        resolver.resolve(
+            testplan,
+            "linux-gfx942-gpu-rocm-devops-qa",
+            overrides=_blank_overrides(),
+        )
+
+
+def test_non_linux_runner_raises_value_error(resolver, tmp_path: Path):
+    testplan = tmp_path / "testplan.ini"
+    testplan.write_text(
+        "\n".join(
+            [
+                "[windows-gfx1100-gpu-rocm-devops-qa]",
+                "runs_on = windows-gfx1100-gpu-rocm-devops-qa",
+                "target_available = true",
+                "artifact_group = gfx1100_dgpu",
+                "gpu_arch = gfx1100",
+                "compiler_gpu_arch = gfx1100",
+                "tests_filters = hw.gpu and ci.pr",
+            ]
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match=r"requires a Linux runner"):
+        resolver.resolve(
+            testplan,
+            "windows-gfx1100-gpu-rocm-devops-qa",
             overrides=_blank_overrides(),
         )
