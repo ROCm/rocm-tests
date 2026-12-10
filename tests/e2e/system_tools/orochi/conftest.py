@@ -129,8 +129,6 @@ def orochi_scripts_dir(
         Path to the cloned repo's ``scripts`` directory, which holds the
         ``unittest.bat`` runner the test invokes.
     """
-    if request.config.getoption("--no-gpu", default=False):
-        pytest.skip("Orochi unit tests require a real GPU; they cannot run in --no-gpu mode.")
     if cmake_executor is not None:
         pytest.skip("Orochi requires a local Windows build; remote build execution is not supported.")
     if not rock_dir:

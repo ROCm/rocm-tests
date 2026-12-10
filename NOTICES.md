@@ -19,6 +19,7 @@ No CoralGemm source files are committed to this repository.
 
 - **Repository:** https://github.com/GPUOpen-LibrariesAndSDKs/Orochi.git
 - **License:** MIT
+- **Copyright (c):** 2022 Advanced Micro Devices, Inc.
 - **Used by:** `tests/e2e/system_tools/orochi/` (cloned at runtime; see the
   `orochi_scripts_dir` fixture in `tests/e2e/system_tools/orochi/conftest.py`).
 
