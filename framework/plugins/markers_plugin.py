@@ -41,12 +41,9 @@ def _apply_profiles(items: list) -> None:
         profile = _matching_profile(item, cwd)
         if not profile:
             continue
-        has_os_both = any(m.name == "os.both" for m in item.iter_markers())
         # Collect dimensions already covered by existing markers on this item.
         covered = {m.name.split(".", 1)[0] for m in item.iter_markers() if m.name and "." in m.name}
         for marker_str in profile:
-            if has_os_both and marker_str.startswith("os."):
-                continue
             dim = marker_str.split(".", 1)[0]
             if dim not in covered:
                 item.add_marker(getattr(pytest.mark, marker_str))
