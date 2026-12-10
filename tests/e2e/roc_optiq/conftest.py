@@ -441,10 +441,10 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
                 libxcursor-dev libxi-dev libdbus-1-dev ninja-build xvfb"
             if [ "$(id -u)" = "0" ]; then
                 apt-get update -qq
-                apt-get install -y --no-install-recommends $_APT_PKGS 2>&1 || true
+                apt-get install -y --no-install-recommends $_APT_PKGS
             else
                 sudo apt-get update -qq 2>/dev/null || true
-                sudo apt-get install -y --no-install-recommends $_APT_PKGS 2>&1 || true
+                sudo apt-get install -y --no-install-recommends $_APT_PKGS 2>/dev/null || true
             fi
         fi
 
@@ -581,10 +581,10 @@ def roc_optiq_build(
         log_path=None,
     )
     if not _pip_result.ok:
-        logger.warning(
-            "roc_optiq: pip install of analyze deps failed (exit=%d): %s",
-            _pip_result.exit_code,
-            _pip_result.stderr[-500:],
+        pytest.fail(
+            f"roc_optiq: pip install of rocprof-compute analyze deps failed "
+            f"(exit={_pip_result.exit_code}) — rocprof-compute analyze will fail without them.\n"
+            f"{_pip_result.stderr[-500:]}"
         )
 
     # Read stub file contents on the coordinator (always local).

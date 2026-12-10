@@ -142,17 +142,24 @@ def test_table_view_full_coverage(
         f"stderr:\n{ui_result['stderr'][-500:]}"
     )
 
+    # --- Enforce step count before asserting OVERALL ---
+    step_re = re.compile(r"\|\s*(Steps?\s+[\d\-]+)\s*\|([^|]+)\|\s*(PASS|FAIL)\s*\|", re.IGNORECASE)
+    step_results = [(m.group(1).strip(), m.group(3).strip()) for m in step_re.finditer(stdout)]
+    if len(step_results) != _EXPECTED_STEP_COUNT:
+        pytest.fail(
+            f"roc-optiq Table View: expected {_EXPECTED_STEP_COUNT} step rows in output, "
+            f"got {len(step_results)} — binary may have crashed or not printed all results.\n"
+            f"stdout (last 3000 chars):\n{stdout[-3000:]}"
+        )
+
     # --- Primary assertion: OVERALL row in the C++ summary table must be PASS ---
     overall_pass_re = re.compile(r"\|\s*OVERALL\s*\|[^|]*\|\s*PASS\s*\|", re.IGNORECASE)
     overall_fail_re = re.compile(r"\|\s*OVERALL\s*\|[^|]*\|\s*FAIL\s*\|", re.IGNORECASE)
 
     if overall_fail_re.search(stdout):
-        step_results = []
-        for m in re.finditer(r"\|\s*(Steps?\s+[\d\-]+)\s*\|([^|]+)\|\s*(PASS|FAIL)\s*\|", stdout, re.IGNORECASE):
-            step_results.append(f"{m.group(1).strip()}: {m.group(3).strip()}")
         pytest.fail(
             f"roc-optiq Table View full-coverage OVERALL FAILED.\n"
-            f"Step results: {', '.join(step_results) or 'none parsed'}\n"
+            f"Step results: {', '.join(f'{s}: {r}' for s, r in step_results)}\n"
             f"stdout (last 3000 chars):\n{stdout[-3000:]}"
         )
 
