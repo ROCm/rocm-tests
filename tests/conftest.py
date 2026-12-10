@@ -23,6 +23,7 @@ import os
 
 import pytest
 
+from framework.plugins.os_deps_plugin import OS_DEPS
 from tests.common.factories import fake_execution_result, fake_gpu_info
 from tests.common.ml_provisioning.fixtures import ensure_pytorch_env, torch_python as _torch_python
 
@@ -162,3 +163,63 @@ def workload_scale() -> str:
     if scale not in _VALID_WORKLOAD_SCALES:
         raise ValueError(f"ROCM_TEST_WORKLOAD_SCALE must be one of {_VALID_WORKLOAD_SCALES}, got {scale!r}")
     return scale
+
+
+# ---------------------------------------------------------------------------
+# Node environment prerequisites (previously installed via CI workflow apt-get)
+# ---------------------------------------------------------------------------
+
+
+# Packages needed on the test node for build tools, GPU detection, and NUMA.
+# Previously installed via apt-get in .github/workflows/e2e-tests.yml.
+_NODE_BUILD_DEPS = {
+    "apt": [
+        "make",
+        "pciutils",
+        "autoconf",
+        "automake",
+        "libtool",
+        "pkg-config",
+        "g++",
+        "flex",
+        "libdrm-dev",
+        "libnuma-dev",
+    ],
+    "dnf": [
+        "make",
+        "pciutils",
+        "autoconf",
+        "automake",
+        "libtool",
+        "pkgconfig",
+        "gcc-c++",
+        "flex",
+        "libdrm-devel",
+        "numactl-devel",
+    ],
+    "zypper": [
+        "make",
+        "pciutils",
+        "autoconf",
+        "automake",
+        "libtool",
+        "pkg-config",
+        "gcc-c++",
+        "flex",
+        "libdrm-devel",
+        "libnuma-devel",
+    ],
+}
+
+
+@pytest.fixture(autouse=True)
+def _node_build_deps(request: pytest.FixtureRequest, target_executor) -> None:
+    """Install node-level build/tool prerequisites on the test node.
+
+    Skipped for hw.cpu_only tests — those use dry_run_executor or cpu_executor
+    and must not acquire a GPU slot just to install packages.
+    Probe-before-install makes this instant when packages are already present.
+    """
+    if request.node.get_closest_marker("hw.cpu_only") is not None:
+        return
+    OS_DEPS(_NODE_BUILD_DEPS).install()
