@@ -18,7 +18,7 @@ Usage::
 
 Env vars:
     ROCM_TEST_ROCM_CLI_BIN            -- explicit path to an existing rocm-cli binary.
-    ROCM_TEST_ROCM_CLI_AUTO_INSTALL   -- set to "0" to disable auto-install (skip instead).
+    ROCM_TEST_ROCM_CLI_AUTO_INSTALL   -- set to "0" to disable auto-install (fail instead).
     ROCM_TEST_ROCM_CLI_CHANNEL        -- e.g. "nightly" to track a non-default release channel.
 """
 
@@ -46,15 +46,15 @@ def _resolve(target_executor) -> str | None:
     """
     override = os.environ.get("ROCM_TEST_ROCM_CLI_BIN", "").strip()
     if override:
-        return override if target_executor.run(f'test -x "{override}"').ok else None
+        return override if target_executor.run(f'test -x "{override}"', timeout=5.0).ok else None
 
-    which = target_executor.run("command -v rocm")
+    which = target_executor.run("command -v rocm", timeout=5.0)
     if which.ok and which.stdout.strip():
         return "rocm"
 
     for candidate_dir in _CANDIDATE_DIRS:
         candidate = f"{candidate_dir}/rocm"
-        if target_executor.run(f'test -x "{candidate}"').ok:
+        if target_executor.run(f'test -x "{candidate}"', timeout=5.0).ok:
             return candidate
     return None
 
@@ -73,16 +73,16 @@ def ensure_rocm_cli(target_executor) -> str:
         The command string to invoke rocm-cli (e.g. ``"rocm"`` or a full path).
 
     Raises:
-        pytest.skip.Exception: Auto-install is disabled and rocm-cli is absent.
-        pytest.fail.Exception: The installer command failed, or rocm-cli is
-            still unresolvable after a successful-exit install attempt.
+        pytest.fail.Exception: rocm-cli is absent and auto-install is disabled,
+            the installer command failed, or rocm-cli is still unresolvable
+            after a successful-exit install attempt.
     """
     resolved = _resolve(target_executor)
     if resolved:
         return resolved
 
     if os.environ.get("ROCM_TEST_ROCM_CLI_AUTO_INSTALL", "1") == "0":
-        pytest.skip(f"rocm-cli not found and auto-install disabled. {_INSTALL_HINT}")
+        pytest.fail(f"rocm-cli not found and auto-install disabled. {_INSTALL_HINT}")
 
     channel = os.environ.get("ROCM_TEST_ROCM_CLI_CHANNEL", "").strip()
     channel_arg = f" -s -- {shlex.quote(channel)}" if channel else ""

@@ -65,10 +65,10 @@ def _resolve_amd_smi(target_executor, rock_dir: str) -> str:
     """
     if rock_dir:
         candidate = f"{rock_dir.rstrip('/')}/bin/amd-smi"
-        if target_executor.run(f'test -x "{candidate}"').ok:
+        if target_executor.run(f'test -x "{candidate}"', timeout=5.0).ok:
             return candidate
 
-    which = target_executor.run("command -v amd-smi")
+    which = target_executor.run("command -v amd-smi", timeout=5.0)
     resolved = (which.stdout or "").strip().splitlines()
     if which.ok and resolved:
         return resolved[-1].strip()
@@ -108,11 +108,11 @@ def rocm_cli_examination(target_executor, rock_dir: str) -> RocmCliExamination:
 
     Fails when amd-smi itself cannot be resolved (misconfigured node), when
     the resolved amd-smi enumerates no GPU on this ``hw.gpu`` node, when
-    ``/dev/kfd`` is missing on a host amd-smi reports a GPU for, when
-    ``rocm examine --json`` exits non-zero or does not return parseable
-    JSON, since none of these cases can be evaluated further. Skips only
-    when rocm-cli is unavailable and auto-install is disabled
-    (``ROCM_TEST_ROCM_CLI_AUTO_INSTALL=0``).
+    rocm-cli is unavailable and auto-install is disabled
+    (``ROCM_TEST_ROCM_CLI_AUTO_INSTALL=0``), when ``/dev/kfd`` is missing on
+    a host amd-smi reports a GPU for, or when ``rocm examine --json`` exits
+    non-zero or does not return parseable JSON, since none of these cases
+    can be evaluated further.
     """
     global _cached_examination
     if _cached_examination is not None:
