@@ -18,10 +18,6 @@ def _dotted_mark(self, name):
 if not hasattr(MarkDecorator, "__getattr__"):
     MarkDecorator.__getattr__ = _dotted_mark
 
-NEXT_AIS_CHECK = os.path.expanduser(
-    "~/.cache/hftest/src/rocm-systems-develop/projects/hipfile/tools/ais-check/ais-check"
-)
-
 NEED_ARGS = (
     "the NVMe scenarios need two mandatory arguments, and this run is missing: {missing}.\n"
     "  --hf-allow-destructive  confirms that the drives you list may be wiped "
@@ -37,9 +33,11 @@ def pytest_addoption(parser):
     g = parser.getgroup("storage_topology")
     g.addoption(
         "--hf-next-ais-check",
-        default=os.environ.get("HFTEST_NEXT_AIS_CHECK", NEXT_AIS_CHECK),
+        default=os.environ.get("HFTEST_NEXT_AIS_CHECK"),
         help="A newer ais-check (e.g. from the hipFile develop tree) whose verdicts are "
-        "reported next to the installed one. Default: a hipFile develop checkout under ~/.cache/hftest, if present",
+        "reported next to the installed one, and which turns a regression into a finding where "
+        "it agrees with the measurement. Default: none; summary.md records the path and commit "
+        "used, or 'not used'",
     )
     g.addoption(
         "--hf-member-gib",
@@ -51,7 +49,7 @@ def pytest_addoption(parser):
         "--hf-nvmeof-traddr",
         default=os.environ.get("HFTEST_NVMEOF_TRADDR"),
         help="Local IPv4 address on an RDMA port for the nvmet-rdma target (HF-STO-13). "
-        "Default: the first ACTIVE RDMA link's address; nvme-loop is used when none is up",
+        "Default: the first ACTIVE RDMA link's address; HF-STO-13 is skipped when there is none",
     )
 
 
@@ -90,10 +88,12 @@ def pytest_collection_modifyitems(config, items):
 def pytest_sessionfinish(session, exitstatus):
     """A run in which every selected test was skipped has tested nothing: do not exit 0.
 
-    Some skips are legitimate (fewer drives than a scenario needs, no md linear personality), but
-    only next to tests that ran. All skipped means no fastpath-capable scratch directory, no
-    passwordless sudo, or no usable drive. run.sh runs only; under the repo-root configuration
-    other areas' results share the session.
+    Some skips are legitimate (fewer drives than a scenario needs, no md linear personality, no
+    RDMA port for HF-STO-13), but only next to tests that ran. A run in which everything was
+    skipped has a scratch directory that is not fastpath-capable, or a selection in which every
+    test needs more drives than were cleared (or MD linear, or an RDMA port). A missing
+    passwordless sudo or no usable drive does not end up here: the pool fixture fails instead.
+    run.sh runs only; under the repo-root configuration other areas' results share the session.
     """
     if not _standalone(session.config) or exitstatus != 0 or session.config.getoption("collectonly"):
         return

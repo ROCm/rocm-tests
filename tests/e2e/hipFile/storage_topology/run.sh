@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run this suite; console output, JUnit XML and the report land in results/<timestamp>/.
-# Set HF_RESULTS to put them elsewhere, HF_EVIDENCE=1 to also refresh logs/reference-run.txt.
+# Set HF_RESULTS to put them elsewhere, HF_EVIDENCE=1 to also refresh logs/reference-run.txt
+# (only from a full run, see evidence_refusal below; HF_EVIDENCE_FORCE=1 refreshes it anyway).
 #
 # The scenarios that build block stacks wipe NVMe drives, so they need two arguments (or their
 # environment equivalents). Without them the run stops with an error (pytest exit code 4)
@@ -76,6 +77,45 @@ EOF
 : >"${results}/console.txt"
 missing_args_warning "$@" 2>&1 | tee -a "${results}/console.txt"
 
+# Why this run must not replace logs/reference-run.txt (one reason per line; exit 1), or exit 0.
+# The reference run is the whole suite on all four drives, so a run qualifies only if pytest ended
+# with 0 or 1 (1 is expected: the reported defects fail on purpose), every collected test ran,
+# none ended in a setup or teardown error, and none was skipped, except for the two host
+# conditions that no drive count can fix (HF-STO-13 for want of an RDMA port, MD linear on a
+# kernel without the md linear personality). That rules out -k / -m / node-id selections, runs
+# with fewer than four drives, runs whose drives were all refused and runs in which everything
+# was skipped.
+evidence_refusal() {
+    local rc="$1" collected
+    if ((rc != 0 && rc != 1)); then
+        echo "pytest exited with ${rc}"
+        return 1
+    fi
+    collected=$(PYTHONPATH="${common}${PYTHONPATH:+:${PYTHONPATH}}" python3 -m pytest -c run.ini \
+        -p hftest.plugin --collect-only -q 2>/dev/null | grep -c '::' || true)
+    python3 - "${results}/results.json" "${collected}" <<'PY'
+import json
+import sys
+
+tests = json.load(open(sys.argv[1]))["tests"]
+collected = int(sys.argv[2])
+HOST_SKIPS = ("RDMA", "md linear personality")
+why = []
+if len(tests) != collected:
+    why.append(f"{len(tests)} of the {collected} collected tests ran")
+for nodeid, t in sorted(tests.items()):
+    name = nodeid.split("::")[-1]
+    reason = t.get("skip_reason") or ""
+    if t.get("outcome") == "skipped" and not any(k in reason for k in HOST_SKIPS):
+        why.append(f"{name} was skipped: {reason[:120]}")
+    bad = [r for r in t["regressions"] if r.startswith(("Setup failed", "Teardown failed"))]
+    if t.get("outcome") == "error" or bad:
+        why.append(f"{name} ended in an error: {(bad or ['error'])[0][:120]}")
+print("\n".join(why))
+sys.exit(1 if why else 0)
+PY
+}
+
 set +e
 # Load the plugin that defines the --hf-* options up front: pytest loads conftest.py only from
 # the directories of existing path arguments, and HF_RESULTS or --hf-scratch can be outside.
@@ -87,10 +127,16 @@ set -e
 if [[ "${HF_EVIDENCE:-0}" == "1" ]]; then
     # A run that stopped before any test (missing arguments, exit code 4) has no summary.md; do
     # not replace the committed reference run with its error output.
-    if [[ -f "${results}/summary.md" ]]; then
-        PYTHONPATH="${common}" python3 -m hftest.evidence "${results}" logs
-    else
+    if [[ ! -f "${results}/summary.md" ]]; then
         echo "HF_EVIDENCE=1: no summary.md in ${results}; logs/reference-run.txt left unchanged." >&2
+    elif [[ "${HF_EVIDENCE_FORCE:-0}" != "1" ]] && ! why=$(evidence_refusal "${rc}"); then
+        {
+            echo "HF_EVIDENCE=1: this run is not a full reference run, so logs/reference-run.txt is"
+            echo "left unchanged (HF_EVIDENCE_FORCE=1 refreshes it anyway):"
+            echo "  - ${why//$'\n'/$'\n'  - }"
+        } >&2
+    else
+        PYTHONPATH="${common}" python3 -m hftest.evidence "${results}" logs
     fi
 fi
 exit "${rc}"

@@ -24,13 +24,15 @@ flowchart TD
     A["run.sh with --hf-allow-destructive and --hf-nvme-devices"] --> B{"Arguments, sudo and safety gate OK?"}
     B -- "no" --> X["Stop with an error and a non-zero exit code"]
     B -- "yes" --> C["Claim the blank NVMe drives"]
-    C --> D{"Enough drives for this scenario?"}
+    C --> D{"Enough drives for this scenario (and, for NVMe-oF, an RDMA port)?"}
     D -- "no" --> S["Skip this scenario, reported in summary.md"]
     D -- "yes" --> E["Build the stack: partition, LVM, MD, dm-crypt or NVMe-oF"]
     E --> F["Make and mount the filesystem"]
-    F --> G["Journey: dataset, aiscp default and strict, hash, fsck, remount"]
-    G --> H["Battery: ais-check, strict, default and POSIX I/O, I/O path counters, RAID scrub"]
-    H --> I{"Regression found?"}
+    F --> G["Journey: create the dataset of mixed file sizes"]
+    G --> H["Battery: ais-check, strict, default and POSIX I/O, I/O path counters"]
+    H --> H2["Journey: aiscp default, strict and POSIX copies, hash, fsck, remount"]
+    H2 --> H3["RAID stacks: scrub after the I/O"]
+    H3 --> I{"Regression found?"}
     I -- "yes" --> J["Test FAILS"]
     I -- "no" --> K["Test PASSES, findings are only reported"]
     J --> L["Tear down the stack in reverse order"]
@@ -58,10 +60,13 @@ The journey is what a user does with such a volume, as the invoking (non-root) u
 - `ais-check` is also run without root where the scenario asks for it, and the verdict is
   compared with the root one.
 
-The battery then runs on the same volume as the independent cross-check:
+The battery runs on the same volume, after the dataset is created and before it is copied, as
+the independent cross-check:
 
-- `ais-check -v` as root (and as the user where the scenario asks), plus the newer `ais-check`
-  from the hipFile develop tree when it is available (`--hf-next-ais-check`);
+- `ais-check -v` as root (and as the user where the scenario asks), plus a newer `ais-check`
+  (for example from the hipFile develop tree) only when `--hf-next-ais-check` or
+  `HFTEST_NEXT_AIS_CHECK` names one. By default none is used, so the same build gives the same
+  result on every host; `summary.md` records the newer tool's path and commit, or "not used";
 - hipFile write + read in strict mode (`HIPFILE_ALLOW_COMPAT_MODE=false`), in default mode and
   forced onto the POSIX path (`HIPFILE_FORCE_COMPAT_MODE=true`), all verified on the GPU;
 - the `roundtrip-verify` example in strict mode, and MD5 of the strict copy of the largest
@@ -80,7 +85,8 @@ A test fails (regression) when:
   after the I/O than right after creation;
 - `ais-check` reports a volume capable but strict-mode I/O fails on it;
 - hipFile runs strict-mode I/O on the fastpath on a volume that `ais-check` reports not
-  capable, unless the newer `ais-check` agrees with the measurement (the rule changed upstream);
+  capable, unless a newer `ais-check` (`--hf-next-ais-check`) agrees with the measurement (the
+  rule changed upstream);
 - the stack does not behave as the Storage Topology and Filesystem spec expects, unless the
   installed release documents a different rule (MD RAID and LVM parity RAID in older hipFile and
   ROCm releases);
@@ -95,11 +101,12 @@ A test fails (regression) when:
 - default-mode `aiscp` of the large file takes at least 5x (and 2 s) longer on the fastpath
   than on the forced-POSIX path.
 
-Gaps that the installed release documents, disagreements with the newer `ais-check` and
+Gaps that the installed release documents, disagreements with a newer `ais-check` and
 unexpected log messages are findings: reported in `summary.md`, not failing. So are a strict
-copy of a file whose size is not a multiple of 4 KiB that fails while the block-aligned files
-were copied on the fastpath, other `aiscp` output on a successful copy, an `ais-check` verdict
-that differs between root and the invoking user, and a dataset reduced for lack of space.
+`aiscp` that stops at the unaligned final read (`-5030`) of a file whose size is not a multiple of
+4 KiB while the block-aligned files were copied on the fastpath, a strict copy of such a file that
+fails in any other way, other `aiscp` output on a successful copy, an `ais-check` verdict that
+differs between root and the invoking user, and a dataset reduced for lack of space.
 
 ## Scenarios
 
@@ -115,7 +122,7 @@ that differs between root and the invoking user, and a dataset reduced for lack 
 | HF-STO-08 | MD linear / RAID0 / RAID1 / RAID10 | 2, 3, 2, 4 partitions of `--hf-member-gib` GiB | `md`, capable (an older `ais-check` disagrees: finding); every member reached; scrub clean |
 | HF-STO-09 | MD RAID5 / RAID6 | 3 and 4 partitions | `md`, not capable; strict fails; default falls back |
 | HF-STO-12 | dm-crypt | Plain dm-crypt (aes-xts, throwaway key) on a partition | BACKING `crypt`; not capable; strict fails |
-| HF-STO-13 | NVMe over Fabrics | In-kernel target (`nvmet`) exporting a partition over RDMA, or `nvme-loop` | `nvme`; capable over RDMA; strict copy MD5 matches |
+| HF-STO-13 | NVMe over Fabrics | In-kernel target (`nvmet-rdma`) exporting a partition over an RDMA port of this host, connected back to it; skipped without an RDMA port | `nvme`; capable; strict copy MD5 matches |
 
 Every scenario above except HF-STO-04 also runs the journey. `ais-check` is run without root as
 well, and its verdict compared with the root one, in HF-STO-01, 02, 05 and 08 (HF-STO-06 has its
@@ -142,59 +149,70 @@ Claims are keyed by controller serial, NSID and WWID, and are re-checked before 
 test discards its namespaces before building, so no earlier test's data is left under an
 `--assume-clean` array. At the end, every claimed namespace is wiped and discarded.
 
-### Emulation
+### NVMe-oF needs a real RDMA port
 
-- **HF-STO-13.** Without an active RDMA port the namespace is exported over `nvme-loop`, which
-  has no PCIe device behind it; capability is then not expected.
+HF-STO-13 exports a partition through the in-kernel `nvmet-rdma` target on an RDMA port of the
+test host and connects back to it, so it needs a port that is up. It looks for the first ACTIVE
+link of `rdma link show` (iproute2) and uses that link's IPv4 address, or the address given with
+`--hf-nvmeof-traddr`. Without a port, or without the `nvmet_rdma` and `nvme_rdma` modules, the
+test is skipped before it touches a drive, and `summary.md` says why. The target accepts any
+host while the test runs (`attr_allow_any_host=1`), so on a shared network pass
+`--hf-nvmeof-traddr` to pick the port yourself, for example one on an isolated network. The
+reference host's RDMA ports have no link, so HF-STO-13 has not run over RDMA yet.
 
 ### Scenarios not in this suite
 
 HF-STO-10 (MD RAID1 with a SCSI member), HF-STO-11 (stacked LVM and MD), the multipath and loop
-variants of HF-STO-12, HF-STO-14 (NFS over RDMA), HF-STO-15 (btrfs) and HF-STO-16 (tmpfs) are not
-run by this suite. The Storage Topology and Filesystem spec still lists them.
+variants of HF-STO-12, the `nvme-loop` variant of HF-STO-13, HF-STO-14 (NFS over RDMA),
+HF-STO-15 (btrfs) and HF-STO-16 (tmpfs) are not run by this suite. The Storage Topology and
+Filesystem spec still lists them.
+
+Earlier versions of this suite ran some of them. What they reported, for the record:
+
+- **NVMe-oF over `nvme-loop`.**
+  `ais-check` reports the namespace as capable (BACKING `nvme`, HIPFILE `yes`), but strict I/O
+  fails with `ENODEV` and the kernel logs `amdgpu: Failed to write AIS file: -19`. This suite no
+  longer runs `nvme-loop`, so it does not fail on it.
+- **Multipath (HF-STO-12).** hipFile ran strict-mode fastpath I/O on a dm-multipath map that
+  `ais-check` reports not capable, on a host where `multipathd` made the map an emulation. The
+  I/O was correct and ran at full speed.
+- On stacks the KFD rejects (loop, NVMe-oF over `nvme-loop`, mixed-member RAID1), the KFD logs
+  the `-19` line above at error level for every rejected call. Default mode tries the fastpath
+  on every call and falls back after each rejection, and reads ran 2.5-3x slower than forced
+  POSIX on the same volume. A slow kernel-log console (for example a serial console) is a likely
+  part of that cost.
+- The three stacked LVM/MD shapes (HF-STO-11) ran the fastpath with correct data and clean
+  scrubs.
+- `ais-check` reports BACKING `0:178` on btrfs: the anonymous device number, not the NVMe
+  namespace.
+- tmpfs accepts `O_DIRECT` on Linux 6.6 and later. The fastpath declines because of the
+  filesystem, not for lack of `O_DIRECT`.
 
 ## Bugs this suite currently reports
 
 The reference run in `logs/reference-run.txt` was made on a P2PDMA host (Ubuntu 22.04 HWE
 kernel 6.8, MI325X, Samsung PM9A3) with the latest ROCm and amdgpu driver builds available at the
-time. The parity RAID, dm-crypt and NVMe-oF defects below reproduce on it. These product defects
-make tests fail on purpose:
+time. The parity RAID and dm-crypt defects below reproduce on it. These product defects make
+tests fail on purpose:
 
-- **HF-STO-07, HF-STO-09.** On parity RAID (LVM raid5, MD RAID5 and RAID6), hipFile writes
-  through the fastpath at 0.05 GB/s, 7 to 8x slower than its own POSIX path on the same
-  volume (0.36 to 0.38 GB/s). Default mode picks the fastpath. `ais-check` and the docs say
-  the volume is not capable, yet strict mode does not fail.
-  The data and the parity are correct.
-- **HF-STO-12 (crypt).** hipFile runs the fastpath on dm-crypt, which `ais-check` reports not
-  capable. Reads run at 0.006 GB/s, about 300x slower than the POSIX path (about 2 GB/s), and
-  default mode picks the fastpath. Copying a large file takes 11 s, against 0.3 s through the
-  POSIX path. Writes run at 0.12 GB/s. The data is correct.
-- **HF-STO-12 (multipath), no longer run.** hipFile ran strict-mode fastpath I/O on a
-  dm-multipath map that `ais-check` reports not capable, on a host where `multipathd` made the
-  map an emulation. The I/O was correct and ran at full speed.
-- **HF-STO-13.** `ais-check` reports an NVMe-oF (`nvme-loop`)
-  namespace as capable. Strict I/O fails with `ENODEV`, because the KFD finds no PCIe device
-  behind it.
+- **HF-STO-07, HF-STO-09.** On
+  parity RAID (LVM raid5, MD RAID5 and RAID6), hipFile writes through the fastpath at 0.05 GB/s,
+  7 to 8x slower than its own POSIX path on the same volume (0.36 to 0.38 GB/s). Default mode
+  picks the fastpath. `ais-check` and the docs say the volume is not capable, yet strict mode
+  does not fail. The data and the parity are correct.
+- **HF-STO-12, dm-crypt.** hipFile
+  runs the fastpath on dm-crypt, which `ais-check` reports not capable. Reads run at 0.006 GB/s,
+  about 300x slower than the POSIX path (about 2 GB/s), and default mode picks the fastpath.
+  Copying a large file takes 11 s, against 0.3 s through the POSIX path. Writes run at
+  0.12 GB/s. The data is correct.
 
 Findings (reported, not failing):
 
-- MD RAID0, RAID1, RAID10 and the three stacked LVM/MD shapes run the fastpath with correct
-  data and clean scrubs. Older `ais-check` releases report them not capable; the current one
-  agrees with the measurement.
+- MD RAID0, RAID1 and RAID10 run the fastpath with correct data and clean scrubs. Older
+  `ais-check` releases report them not capable; the current one agrees with the measurement.
 - Run without root, older `ais-check` releases report LVM raid1/raid10 LVs as `yes`. The
   current one reports `unverified`, as the Storage Topology and Filesystem spec expects.
 - For LVM raid5, the current `ais-check` reports `no`, older releases `yes`.
-- The KFD logs `amdgpu: Failed to write AIS file: -19` (and `read`) at error level for every
-  expected fastpath rejection (loop, NVMe-oF, mixed members, btrfs).
-- On stacks the KFD rejects (loop, NVMe-oF over `nvme-loop`, mixed-member RAID1), default mode
-  tries the fastpath on every call and falls back after each rejection. Each call then logs
-  one error line, and reads run 2.5-3x slower than forced POSIX on the same volume. If the
-  kernel log goes to a slow console (for example a serial console), that is a likely part of
-  that cost.
-- `ais-check` reports BACKING `0:178` on btrfs: the anonymous device number, not the NVMe
-  namespace.
-- tmpfs accepts `O_DIRECT` on Linux 6.6 and later. The fastpath declines because of the
-  filesystem, not for lack of `O_DIRECT`.
 
 `summary.md` has the full list.
 
@@ -203,10 +221,13 @@ Findings (reported, not failing):
 - A ROCm release that includes hipFile, and at least one AMD GPU on a P2PDMA kernel.
 - Blank NVMe namespaces to destroy: at least 1, and 4 for RAID10 and RAID6. Single-namespace
   drives identified by serial number are the safest choice.
-- Passwordless `sudo`, and `mdadm`, `lvm2`, `cryptsetup`, `gdisk`, `xfsprogs`, `btrfs-progs`,
+- Passwordless `sudo`, and `mdadm`, `lvm2`, `cryptsetup`, `gdisk`, `xfsprogs`,
   `wipefs`/`blkdiscard` (util-linux).
-- The `nvmet` and `nvme-loop` modules (optional; HF-STO-13 skips without them).
-- An active RDMA port (`--hf-nvmeof-traddr`) for real NVMe-oF over RDMA (optional).
+- A scratch directory (`--hf-scratch`, default `/tmp/hftest-<user>`) on a fastpath-capable
+  filesystem. Every scenario needs the fastpath: otherwise they all skip and the run exits 5.
+- For HF-STO-13 (optional; it is skipped without them): an ACTIVE RDMA port, or
+  `--hf-nvmeof-traddr` naming the address of one; the `rdma` tool (iproute2) to find it; and the
+  `nvmet_rdma` and `nvme_rdma` kernel modules.
 - Python 3.10+ with `pytest` and `numpy`.
 
 ## How to run
@@ -257,12 +278,13 @@ Everything else has a default.
 
    | Drives | Scenarios |
    | --- | --- |
-   | 1 | ext4 (three modes), XFS, raw block device, dm-crypt, NVMe-oF (HF-STO-01..04, 12, 13) |
+   | 1 | ext4 (three modes), XFS, raw block device, dm-crypt, NVMe-oF over RDMA (HF-STO-01..04, 12, 13) |
    | 2 | LVM linear and striped, LVM raid1, MD RAID1 and linear |
    | 3 | LVM raid5, MD RAID0 and RAID5 |
    | 4 | LVM raid10, MD RAID10 and RAID6 |
 
-   For the whole suite list 4 drives.
+   For the whole suite list 4 drives. HF-STO-13 also needs an RDMA port (see "NVMe-oF needs a real
+   RDMA port"), and is skipped without one.
 
 4. A listed drive that is refused is left out, and the reason (partitions, signatures, mounted,
    allocated blocks, held by another session, not found) is recorded in
@@ -290,9 +312,15 @@ export HFTEST_ALLOW_DESTRUCTIVE=1 HFTEST_NVME_DEVICES=<serial1>,<serial2>,<seria
 # larger transfers (1 GiB per transfer; the journey's large file is 2304 MiB)
 ./run.sh --hf-allow-destructive --hf-nvme-devices <serial1>,<serial2> --hf-scale full
 
-# also refresh logs/reference-run.txt from this run
-HF_EVIDENCE=1 ./run.sh --hf-allow-destructive --hf-nvme-devices <serial1>,<serial2>
+# also refresh logs/reference-run.txt from this run (the whole suite, all four drives)
+HF_EVIDENCE=1 ./run.sh --hf-allow-destructive --hf-nvme-devices <serial1>,<serial2>,<serial3>,<serial4>
 ```
+
+`HF_EVIDENCE=1` refreshes the reference run only from a run that can stand in for it: pytest
+exit code 0 or 1, every collected test ran, none ended in an error, and none was skipped except
+HF-STO-13 without an RDMA port and MD linear on a kernel without the md linear personality. With
+`-k`, `-m`, node IDs, fewer than four drives or any other skip, `run.sh` says why and leaves the
+file alone; `HF_EVIDENCE_FORCE=1` refreshes it anyway.
 
 A bare `./run.sh` is a safe way to see what is needed: it prints the missing-argument banner,
 stops with exit code 4 and touches no drive. `./run.sh --collect-only` lists the scenarios.
@@ -302,8 +330,9 @@ findings). A `REGRESSION` line is a mismatch between hipFile and what the Storag
 Filesystem spec expects. The exit code is non-zero when any test fails.
 
 Other options: `--hf-member-gib N` (RAID member / LV size, default 16), `--hf-next-ais-check
-PATH`, `--hf-nvmeof-traddr ADDR`, `--hf-baseline results.json`, `--hf-scratch DIR`
-(default `/tmp/hftest-<user>`), `--hf-results DIR`.
+PATH` (a newer `ais-check` to compare with; off by default), `--hf-nvmeof-traddr ADDR`,
+`--hf-baseline results.json`, `--hf-scratch DIR` (default `/tmp/hftest-<user>`),
+`--hf-results DIR`.
 
 ### With the rocm-tests framework
 
@@ -341,14 +370,17 @@ of the reference run.
 
 - MD linear skips on kernels without the md linear personality. Linux 6.8 removed it, and
   `CONFIG_MD_LINEAR` is not set on the reference host.
-- HF-STO-13 uses `nvme-loop` on a host without an active RDMA port.
-- On a P2PDMA host (Ubuntu 22.04 HWE kernel), strict `aiscp` fails for
-  every file whose size is not a multiple of 4 KiB, with `Could not read from ... (-5030)
-  (Internal GPU IO library error)`, and copies the block-aligned files on the fastpath. This
-  matches the documented behaviour (the fastpath does not take unaligned requests; strict mode
-  fails and default mode falls back), so the journey records it as a finding. Default-mode
-  copies of the same files are identical.
-- fio with a libhipfile engine is not installed. HF-STO-04 uses the `hfio` worker, which
-  issues the same `O_DIRECT` `hipFileWrite`/`hipFileRead` calls.
+- HF-STO-13 is skipped on a host without an ACTIVE RDMA port, and has not run over RDMA on the
+  reference host.
+- On a P2PDMA host (Ubuntu 22.04 HWE kernel), strict `aiscp` fails for every file whose size is
+  not a multiple of 4 KiB, with `Could not read from ... (-5030) (Internal GPU IO library
+  error)`, and copies the block-aligned files on the fastpath. `aiscp` reads until it gets 0, so
+  its final read starts at the unaligned offset equal to the file size, and the fastpath does
+  not take unaligned requests (strict mode fails and default mode falls back). That is the
+  documented behaviour, so the journey records it as a finding, only when the error is `-5030`.
+  Default-mode copies of the same files are identical.
+- The spec's fio `libhipfile` step (HF-STO-04, HF-STO-08) is not run, even on a host that has the
+  engine. HF-STO-04 uses the `hfio` worker, which issues the same `O_DIRECT`
+  `hipFileWrite`/`hipFileRead` calls.
 - Stacks other than HF-STO-02 are tested with ext4 on top. At the default scale the large file
   and each battery transfer are 64 MiB; use `--hf-scale full` for 2304 MiB and 1 GiB.

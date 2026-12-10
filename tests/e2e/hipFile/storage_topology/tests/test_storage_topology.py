@@ -4,24 +4,26 @@
 """hipFile Storage Topology and Filesystem (HF-STO-01 .. 09, 12, 13).
 
 Each scenario builds its block stack on NVMe namespaces cleared by the storage safety gate
-(``--hf-allow-destructive --hf-nvme-devices``), then runs one battery on it.
+(``--hf-allow-destructive --hf-nvme-devices``) and mounts a filesystem on it. HF-STO-13 is skipped
+on a host with no RDMA port, before any drive is touched.
 
-Every filesystem scenario also runs a user-level journey on the mounted volume, as the invoking
-(non-root) user: a dataset of mixed file sizes is copied with ``aiscp`` in default, strict and
-forced-POSIX mode, the copies are hashed from disk, and the volume is unmounted, checked with
-``e2fsck -fn`` / ``xfs_repair -n``, remounted and hashed again. The synthetic battery below stays
-in the same test as the independent cross-check of the I/O path.
+On the mounted volume, every filesystem scenario runs a user journey, as the invoking (non-root)
+user, together with a synthetic battery that stays in the same test as the independent
+cross-check of the I/O path. The journey creates a dataset of mixed file sizes, then the battery
+runs, then the dataset is copied with ``aiscp`` in default, strict and forced-POSIX mode, the
+copies are hashed from disk, ``roundtrip-verify`` runs in strict mode, and the volume is
+unmounted, checked with ``e2fsck -fn`` / ``xfs_repair -n``, remounted and hashed again.
 
 The battery:
 
-- ``ais-check -v`` as root (and as the user where the scenario asks for it), plus the newer
-  ``ais-check`` from the hipFile source tree when one is available;
+- ``ais-check -v`` as root (and as the user where the scenario asks for it), plus a newer
+  ``ais-check`` only when ``--hf-next-ais-check`` (or ``HFTEST_NEXT_AIS_CHECK``) names one;
+  ``summary.md`` says which one was used, or that none was;
 - hipFile write + read in strict mode (``HIPFILE_ALLOW_COMPAT_MODE=false``) and in default
   mode, verified on the GPU and attributed to the fastpath or the POSIX fallback by hipFile's
   statistics, the fault shim's call counter and the member devices' block counters;
 - the same transfer forced onto hipFile's POSIX path (``HIPFILE_FORCE_COMPAT_MODE``) as a
   throughput baseline;
-- the ``aiscp`` and ``roundtrip-verify`` examples in both modes, compared by checksum;
 - on RAID stacks, a scrub (MD ``check`` / LVM ``--syncaction check``) after the writes.
 
 Regressions (test fails):
@@ -46,9 +48,10 @@ The journey adds to these:
 - a filesystem check that fails after the copies, or copies that differ after unmount and remount.
 
 Gaps that the installed release documents, and disagreements with the newer ``ais-check``,
-are findings. So are a failing strict copy of a file whose size is not a multiple of 4 KiB when
-the block-aligned files were copied on the fastpath, other output from ``aiscp`` on a successful
-copy, and an ``ais-check`` verdict that differs between root and the invoking user.
+are findings. So are a strict copy that stops at the unaligned final read (``-5030``) of a file
+whose size is not a multiple of 4 KiB when the block-aligned files were copied on the fastpath,
+a strict copy of such a file that fails in any other way, other output from ``aiscp`` on a
+successful copy, and an ``ais-check`` verdict that differs between root and the invoking user.
 
 Ported from:   private source withheld
 Upstream ref:  private source withheld; approval recorded
@@ -85,6 +88,10 @@ pytestmark = [pytest.mark.skipif(bool(_HARNESS_ERROR), reason=_HARNESS_ERROR)]
 MiB = 1 << 20
 GiB = 1 << 30
 SLOW_FASTPATH = 5
+# The slow-copy rule needs the default-mode copy to take this many seconds longer than the
+# forced-POSIX copy as well, so that a copy of a fraction of a second never fails it
+# (the README's "at least 5x (and 2 s) longer").
+SLOW_COPY_MIN_S = 2.0
 MD_NOTE = (
     "The ROCm 10.2 docs list MD software RAID as a limitation and the hipFile 0.6.0 ais-check "
     "reports every md volume (and LVM on md) as not capable; the newer ais-check accepts MD "
@@ -253,8 +260,8 @@ def _verdicts(mp, next_ais, as_user=False):
     return out
 
 
-def _battery(mp, cfg, members, env=None, copies=True, odirect=True):
-    """Strict and default hipFile I/O on `mp`, plus the aiscp / roundtrip-verify examples."""
+def _battery(mp, cfg, members, env=None, odirect=True):
+    """Strict, default and forced-POSIX hipFile I/O on `mp`, verified on the GPU."""
     size = cfg.scale(64 * MiB, 1 * GiB)
     d = os.path.join(mp, "hftest-io")
     os.makedirs(d, exist_ok=True)
@@ -272,37 +279,15 @@ def _battery(mp, cfg, members, env=None, copies=True, odirect=True):
     out["default"] = dict(_summ(auto), fastpath_calls=fault.totals(log))
     compat = _hfio(_rw_ops(os.path.join(d, "compat.bin"), size, 3304, odirect), "compat", env)
     out["compat"] = _summ(compat)
-    if copies:
-        src = os.path.join(d, "src.bin")
-        pattern.write_pattern_file(src, size, 3303)
-        ref = _sha(src)
-        for mode in ("auto", "fastpath_strict"):
-            dst = os.path.join(d, f"copy-{mode}.bin")
-            r = examples.run("aiscp", [src, dst], mode=mode, env=env, timeout=600)
-            out[f"aiscp_{mode}"] = {
-                "rc": r["rc"],
-                "identical": r["rc"] == 0 and _sha(dst) == ref,
-                "stderr": r["stderr"][-400:],
-            }
-            if r["rc"] == 0 and os.path.exists(dst):
-                out[f"aiscp_{mode}"]["md5"] = {"src": _md5(src), "dst": _md5(dst)}
-        rv = examples.run(
-            "roundtrip-verify",
-            [os.path.join(d, "rv-created.bin"), os.path.join(d, "rv-copied.bin")],
-            mode="fastpath_strict",
-            env=env,
-        )
-        out["roundtrip_strict"] = {
-            "rc": rv["rc"],
-            "ok": rv["ok"],
-            "tail": (rv["stdout"] + rv["stderr"])[-300:],
-        }
     return out
 
 
 # --------------------------------------------------------------------------- user journey
 
 ALIGN = 4096
+# What strict aiscp prints when its final read of an unaligned file is rejected
+# ("Could not read from <file> (-5030) (Internal GPU IO library error)").
+UNALIGNED_READ_ERROR = "-5030"
 # The unaligned-size finding is the same on every volume; report it once per run.
 _REPORTED = {"unaligned": False}
 
@@ -439,7 +424,7 @@ def _journey(mp, cfg, members, dev, jcfg, env=None):
     d = os.path.join(mp, "hftest-journey")
     files = _make_dataset(os.path.join(d, "src"), spec)
     big = max(files, key=lambda f: f["size"])
-    out = _battery(mp, cfg, members, env=env, copies=False)
+    out = _battery(mp, cfg, members, env=env)
 
     before = _counters(members)
     default = _copy_dataset(files, os.path.join(d, "default"), "auto", env)
@@ -498,7 +483,7 @@ def _judge_journey(rec, io, verdicts, measured, jcfg, expect):  # noqa: C901
         rec.finding("not enough free space for full-scale copies: the dataset used smoke sizes")
 
     strict_ok = io["aiscp_fastpath_strict"]["identical"]
-    odd = []
+    odd, other = [], []
     for c in j["strict"]:
         if c["rc"] == 0 and not c["identical"]:
             rec.regression(
@@ -506,15 +491,23 @@ def _judge_journey(rec, io, verdicts, measured, jcfg, expect):  # noqa: C901
                 f"differs from the source (copy is {c['dst_size']} bytes)"
             )
         elif c["rc"] and not _aligned(c["size"]) and strict_ok:
-            odd.append(c["name"])
+            (odd if UNALIGNED_READ_ERROR in c["stderr"] else other).append(c)
     if odd and not _REPORTED["unaligned"]:
         _REPORTED["unaligned"] = True
         rec.finding(
             "(reported once per run, not repeated for the other volumes) "
-            f"strict aiscp failed for files whose size is not a multiple of {ALIGN} bytes ({odd}) "
-            "although it copied the block-aligned files on the fastpath; hipFile documents that "
-            "the fastpath does not take unaligned requests (strict mode fails, default mode "
-            "falls back), so this is the expected behaviour"
+            f"strict aiscp stops with hipFile error {UNALIGNED_READ_ERROR} for files whose size "
+            f"is not a multiple of {ALIGN} bytes ({[c['name'] for c in odd]}) although it copied "
+            "the block-aligned files on the fastpath: its final read starts at the unaligned "
+            "offset equal to the file size, and hipFile documents that the fastpath does not "
+            "take unaligned requests (strict mode fails, default mode falls back), so this is "
+            "the expected behaviour"
+        )
+    if other:
+        rec.finding(
+            f"strict aiscp of {[c['name'] for c in other]} failed, but not with the unaligned-read "
+            f"error {UNALIGNED_READ_ERROR}, although it copied the block-aligned files on the "
+            f"fastpath: {other[0]['stderr'][-200:]}"
         )
 
     for mode in ("default", "strict"):
@@ -559,7 +552,7 @@ def _judge_journey(rec, io, verdicts, measured, jcfg, expect):  # noqa: C901
     base = next((c for c in j["compat"] if c["name"] == big["name"]), None)
     if base and big["rc"] == 0 and base["rc"] == 0:
         slow, fast = big["wall_s"], base["wall_s"]
-        if _calls(big) and slow >= SLOW_FASTPATH * fast and slow - fast >= 2.0:
+        if _calls(big) and slow >= SLOW_FASTPATH * fast and slow - fast >= SLOW_COPY_MIN_S:
             rec.regression(
                 f"default-mode aiscp of {big['name']} took {slow:.1f} s through the fastpath, "
                 f"{slow / fast:.0f}x the {fast:.1f} s of the forced-POSIX copy"
@@ -619,7 +612,8 @@ def _judge(rec, verdicts, io, expect):  # noqa: C901
     if cp and not cp["identical"]:
         rec.regression(f"default-mode aiscp copy is not identical (rc {cp['rc']}): {cp['stderr'][-200:]}")
     scp, rv = io.get("aiscp_fastpath_strict"), io.get("roundtrip_strict")
-    if scp and scp["identical"] != measured:
+    # A strict copy that exited 0 but differs from the source is reported by _judge_journey().
+    if scp and scp["identical"] != measured and not (scp["rc"] == 0 and not scp["identical"]):
         rec.regression(
             f"strict aiscp {'succeeded' if scp['identical'] else 'failed'} (rc {scp['rc']}) "
             f"while strict hipFile I/O {'ran' if measured else 'did not run'} on the fastpath"
@@ -715,19 +709,18 @@ def _judge(rec, verdicts, io, expect):  # noqa: C901
     return measured
 
 
-def _run_case(rec, cfg, mp, dev, next_ais, expect, as_user=False, env=None, journey=None):
-    """The battery, or (with ``journey`` from _jcfg()) the user journey, then the suite rules."""
+def _run_case(rec, cfg, mp, dev, next_ais, expect, *, journey, as_user=False, env=None):
+    """The user journey (``journey`` from _jcfg()) and the battery on one volume, then the rules."""
     members = _leaves(dev)
     rec.info("stack", {"device": dev, "mountpoint": mp, "members": members, "lsblk": _lsblk(dev)})
     verdicts = _verdicts(mp, next_ais, as_user=as_user)
     rec.info("ais_check", verdicts)
-    io = _journey(mp, cfg, members, dev, journey, env=env) if journey else _battery(mp, cfg, members, env=env)
+    io = _journey(mp, cfg, members, dev, journey, env=env)
     rec.info("io", io)
     measured = _judge(rec, verdicts, io, expect)
-    if journey:
-        _judge_journey(rec, io, verdicts, measured, journey, expect)
-        if as_user and journey["user_cmp"]:
-            _user_vs_root(rec, verdicts)
+    _judge_journey(rec, io, verdicts, measured, journey, expect)
+    if as_user and journey["user_cmp"]:
+        _user_vs_root(rec, verdicts)
     return verdicts, io, measured
 
 
@@ -834,14 +827,12 @@ def _parts(stack, devs, gib):
 # --------------------------------------------------------------------------- fixtures
 
 
+# The full text is NEED_ARGS in conftest.py, which stops the run before any test starts; this
+# short one only matters when the fixture is used without that conftest.py.
 _NEED_ARGS = (
-    "NVMe scenarios need two mandatory arguments ({missing}). "
-    "--hf-allow-destructive confirms that the drives you list may be wiped; "
-    "--hf-nvme-devices <serial1>,<serial2>,... lists the blank NVMe namespaces to destroy "
-    "(controller serials or kernel names; list candidates with "
-    "`lsblk -d -o NAME,SERIAL,MODEL,SIZE,MOUNTPOINTS`). "
-    "Environment equivalents: HFTEST_ALLOW_DESTRUCTIVE=1, HFTEST_NVME_DEVICES=... . "
-    "See storage_topology/README.md, 'How to run'."
+    "the NVMe scenarios cannot run: {missing}; see storage_topology/README.md, 'How to run' "
+    "(--hf-allow-destructive and --hf-nvme-devices, or HFTEST_ALLOW_DESTRUCTIVE=1 and "
+    "HFTEST_NVME_DEVICES)"
 )
 
 
@@ -922,8 +913,12 @@ def next_ais(request):
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _next_ais_identity(next_ais):
-    """Record which newer ais-check (if any) the verdicts are compared with."""
+def _next_ais_identity(request, next_ais, env_info):
+    """Record which newer ais-check (if any) the verdicts are compared with.
+
+    It goes to the summary.md header (through env_info), because the rules change when a newer
+    ais-check is used: a regression becomes a finding where it agrees with the measurement.
+    """
     info = {"path": next_ais}
     if next_ais:
         r = subprocess.run(
@@ -932,6 +927,13 @@ def _next_ais_identity(next_ais):
             text=True,
         )
         info["commit"] = r.stdout.strip() or None
+    asked = request.config.getoption("--hf-next-ais-check")
+    if next_ais:
+        env_info["newer_ais_check"] = f"{next_ais} (commit {info['commit'] or 'unknown'})"
+    elif asked:
+        env_info["newer_ais_check"] = f"not used: {asked} does not exist"
+    else:
+        env_info["newer_ais_check"] = "not used"
     _note("next-ais-check", info)
 
 
@@ -1250,8 +1252,7 @@ def test_md_parity_raid(pool, stack, cfg, next_ais, rec, level):
 @pytest.mark.gpu_state.mutating
 @pytest.mark.runtime.medium
 @pytest.mark.needs_fastpath
-@pytest.mark.parametrize("layer", ["crypt"])
-def test_interposing_layer(pool, stack, cfg, next_ais, rec, layer):
+def test_interposing_layer(pool, stack, cfg, next_ais, rec):
     """dm-crypt over an NVMe partition: not capable, strict copy fails."""
     (dev,) = _devices(pool, 1)
     part = stack.partition(dev, [cfg.opt("--hf-member-gib")])[0]
@@ -1263,7 +1264,7 @@ def test_interposing_layer(pool, stack, cfg, next_ais, rec, layer):
         mp,
         top,
         next_ais,
-        {"label": layer, "backing": layer, "capable": False},
+        {"label": "crypt", "backing": "crypt", "capable": False},
         journey=_jcfg(stack, "ext4", capped=True),
     )
 
@@ -1271,11 +1272,26 @@ def test_interposing_layer(pool, stack, cfg, next_ais, rec, layer):
 # --------------------------------------------------------------------------- HF-STO-13
 
 
-def _rdma_traddr(cfg):
-    if cfg.opt("--hf-nvmeof-traddr"):
-        return cfg.opt("--hf-nvmeof-traddr")
-    links = subprocess.run(["rdma", "link", "show"], capture_output=True, text=True).stdout
-    for line in links.splitlines():
+def _rdma_target(cfg):
+    """(local address for the nvmet-rdma target, why there is none, ``rdma link show`` lines).
+
+    ``--hf-nvmeof-traddr`` is used as given. Otherwise the target listens on the IPv4 address of
+    the first ACTIVE RDMA link. Without either, the reason is returned and the test is skipped.
+    """
+    links = None
+    if shutil.which("rdma"):
+        out = subprocess.run(["rdma", "link", "show"], capture_output=True, text=True).stdout
+        links = out.strip().splitlines()
+    given = cfg.opt("--hf-nvmeof-traddr")
+    if given:
+        return given, None, links
+    if links is None:
+        return (
+            None,
+            "the `rdma` tool (iproute2) is not installed, so no RDMA port can be found",
+            None,
+        )
+    for line in links:
         m = re.search(r"state ACTIVE .*netdev (\S+)", line)
         if not m:
             continue
@@ -1284,8 +1300,13 @@ def _rdma_traddr(cfg):
         ).stdout
         a = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", addr)
         if a:
-            return a.group(1)
-    return None
+            return a.group(1), None, links
+    return None, "no RDMA link is ACTIVE with an IPv4 address (`rdma link show`)", links
+
+
+def _modules_missing(names):
+    """The kernel modules among `names` that modprobe cannot find (a dry run, no loading)."""
+    return [m for m in names if storage.sudo(["modprobe", "-n", "-q", m], check=False).returncode]
 
 
 @pytest.mark.scenario("HF-STO-13")
@@ -1295,18 +1316,25 @@ def _rdma_traddr(cfg):
 @pytest.mark.runtime.medium
 @pytest.mark.needs_fastpath
 def test_nvme_over_fabrics(pool, kmods, stack, cfg, next_ais, rec):
-    """NVMe-oF namespace (nvmet-rdma, or nvme-loop when no RDMA port is up) with ext4."""
+    """NVMe-oF namespace over RDMA (nvmet-rdma target, connected from this host) with ext4.
+
+    Skipped, before any drive is touched, when there is no RDMA port to export on or the RDMA
+    NVMe-oF modules are missing. The nvme-loop transport has no PCIe device behind it and is not
+    a substitute.
+    """
+    traddr, why, links = _rdma_target(cfg)
+    if links is not None:
+        rec.info("rdma_links", links)
+    if not traddr:
+        pytest.skip(f"NVMe-oF over RDMA needs an RDMA port: {why}; pass --hf-nvmeof-traddr ADDR")
+    missing = _modules_missing(["nvmet_rdma", "nvme_rdma"])
+    if missing:
+        pytest.skip(f"NVMe-oF over RDMA needs the kernel modules {missing}, which are not available")
     (dev,) = _devices(pool, 1)
     part = stack.partition(dev, [cfg.opt("--hf-member-gib")])[0]
-    traddr = _rdma_traddr(cfg)
-    links = subprocess.run(["rdma", "link", "show"], capture_output=True, text=True).stdout
-    rec.info("rdma_links", links.strip().splitlines())
-    transport = "rdma" if traddr else "loop"
-    if transport == "loop":
-        rec.emulated("nvme-loop transport instead of nvme-rdma: no RDMA port is ACTIVE here")
-    ns = stack.nvmet_export(part, transport=transport, traddr=traddr or "127.0.0.1")
+    ns = stack.nvmet_export(part, transport="rdma", traddr=traddr)
     ctrl = os.path.basename(os.path.realpath(f"/sys/class/block/{os.path.basename(ns)}/device"))
-    rec.info("fabrics_namespace", {"device": ns, "transport": transport, "controller": ctrl})
+    rec.info("fabrics_namespace", {"device": ns, "transport": "rdma", "controller": ctrl})
     mp = _mkfs_mount(stack, ns, "ext4")
     _v, io, _measured = _run_case(
         rec,
@@ -1314,7 +1342,7 @@ def test_nvme_over_fabrics(pool, kmods, stack, cfg, next_ais, rec):
         mp,
         ns,
         next_ais,
-        {"label": f"nvmeof_{transport}", "backing": "nvme", "capable": transport == "rdma" or None},
+        {"label": "nvmeof_rdma", "backing": "nvme", "capable": True},
         journey=_jcfg(stack, "ext4", capped=True),
     )
     md5 = (io.get("aiscp_fastpath_strict") or {}).get("md5")
