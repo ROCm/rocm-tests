@@ -22,13 +22,18 @@ MARKER_SCHEMA: dict[str, set[str]] = {
     # CI gate membership (REQUIRED)
     "ci": {"pr", "nightly", "weekly"},
     # ROCm stack layer under test (REQUIRED)
-    "layer": {"driver", "runtime", "math_lib"},
+    "layer": {"driver", "runtime", "math_lib", "debug_stack"},
     # Expected duration (optional but strongly recommended)
     "runtime": {"fast", "medium", "soak"},
     # Target platform (optional)
-    "os": {"linux"},
+    "os": {"linux", "windows"},
     # Scenario type (optional)
     "e2e": {"stack", "multinode"},
+    # Persistent GPU configuration or host driver changes (optional)
+    "gpu_state": {"mutating"},
+    # Compute partition (spx/dpx/tpx/qpx/cpx) and memory partition (nps1/nps2/nps4).
+    # Optional. A test runs only when the host mode matches.
+    "partition": {"spx", "dpx", "tpx", "qpx", "cpx", "nps1", "nps2", "nps4"},
 }
 
 REQUIRED_DIMENSIONS: set[str] = {"hw", "ci", "layer"}
@@ -41,6 +46,17 @@ PARAMETRIC_MARKERS: dict[str, str] = {
     "container_image": "Override container image (@pytest.mark.container_image('rocm/pytorch:6.3'))",
     "gpu_indices": "Exact GPU indices to acquire, bypassing NUMA selection (@pytest.mark.gpu_indices([0, 2]))",
     "container": "Per-test container options (@pytest.mark.container(ipc='host', extra_run_flags='...'))",
+    "os_deps": (
+        "OS packages to install before this test runs via the native package manager. "
+        "Prefer @OS_DEPS decorator or class __OS_DEPS__ = OS_DEPS(...) over this marker. "
+        "Linux: apt/dnf/yum/zypper/apk/pacman (auto-detected). "
+        "Windows: winget/choco/scoop (auto-detected; bootstrapped if missing). "
+        "pkg_specs: str or dict({'mgr': 'name', '*': 'fallback'}). "
+        "src=: one URL for all managers; sources={'mgr': 'url'}: per-manager URLs. "
+        "Decorator: @OS_DEPS('cmake', 'libdrm-dev') or class __OS_DEPS__ = OS_DEPS('cmake'). "
+        "Marker (compat): @pytest.mark.os_deps('cmake', src='https://my-repo/'). "
+        "Callable mid-test: os_deps('libnuma-dev', src='https://...')"
+    ),
 }
 
 # Duration guidance (informational — not enforced programmatically)
@@ -64,6 +80,8 @@ ALLURE_DIMENSION_MAP: dict[str, str] = {
     "e2e": "epic",  # allure.dynamic.epic(...)
     "os": "tag",  # allure.dynamic.tag(...)
     "runtime": "tag",
+    "gpu_state": "tag",
+    "partition": "tag",
 }
 
 # Allure severity level for each hw.* value.
@@ -120,6 +138,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # Media pipelines (rocDecode and later video paths). The rocDecode test
+    # overrides hw.gpu with hw.multi_gpu + gpu_count("all") so every partition
+    # on the node is visible.
+    "tests/e2e/media": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # KFD (Kernel Fusion Driver) — lowest layer of the ROCm stack, exercised via
     # the libhsakmt kfdtest GTest suite. layer.driver because KFD is the kernel
     # driver / thunk layer under the HIP runtime.
@@ -168,6 +196,17 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/hpc/kokkos": [
         "hw.gpu",
         "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # RAJA HIP unit suite (raja_ut): third-party CMake build of LLNL/RAJA with
+    # ENABLE_HIP, then ctest. layer.math_lib: the library's own HIP kernels are
+    # the thing validated. ci.weekly: clone + full ctest exceeds the 30 min
+    # nightly threshold — runtime.soak pairs with ci.weekly per taxonomy.
+    "tests/e2e/hpc/raja": [
+        "hw.gpu",
+        "layer.math_lib",
         "ci.weekly",
         "e2e.stack",
         "os.linux",
@@ -338,6 +377,25 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.multi_gpu",
         "layer.runtime",
         "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # roc-optiq GUI profiling tool validation: headless Dear ImGui binary under Xvfb,
+    # exercises tooltip descriptions and column-label correctness in the Table View UI.
+    # Requires a real GPU for rocprof-compute profile + analyze; nightly cadence.
+    "tests/e2e/roc_optiq": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # Profiler impact and fidelity (rocprofv3, rocprofiler-sdk, torch.profiler, Triton Proton): records
+    # complete, application unharmed. Weekly by default; single-GPU unprivileged cases opt in to ci.nightly.
+    "tests/e2e/profiler": [
+        "hw.gpu",
+        "layer.debug_stack",
+        "ci.weekly",
         "e2e.stack",
         "os.linux",
     ],

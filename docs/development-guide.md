@@ -56,6 +56,32 @@ in `conftest.py`. IDE linters may flag it — this is expected.
 - `@pytest.mark.gpu_count(4)` — number of GPUs to acquire
 - `@pytest.mark.container_image("rocm/pytorch:6.3")` — per-test container image override
 
+**GPU state-changing tests:** add `@pytest.mark.gpu_state.mutating` to any
+test that changes persistent GPU settings or host driver state, such as clocks,
+power limits, writable GPU sysfs attributes, resets, or driver reloads. Ordinary
+GPU computation and read-only telemetry do not require it. The default
+`--gpu-state-mutations=skip` skips marked tests before fixture setup, including
+when selected directly by node ID, `-k`, or CI marker. Use
+`--gpu-state-mutations=allow` only on a host reserved from all other GPU
+workloads. This option does not reserve hardware or grant permissions, and
+the plugin rejects `allow` when pytest-xdist workers are enabled. Run mutation
+tests without `-n` (or with `-n 0`) so they execute sequentially. This does not
+prevent other workflows or external workloads from sharing the host; mutations
+must not occur during collection or session initialization.
+
+### GPU runner prerequisites
+
+Do not advertise GPU runner labels on hosts without `/dev/kfd` and `/dev/dri`.
+Check these devices on the same physical host before starting a GPU container.
+Runner provisioning must ensure these devices exist before accepting GPU jobs.
+For jobs using a job-level container, an ordinary workflow step runs after
+container setup and cannot validate host prerequisites before startup.
+Do not add `--privileged` to the default e2e container. Tests requiring writable
+host sysfs or driver reloads need separate, explicitly provisioned execution
+environments. Reserve the entire host from all other GPU workloads before using
+exclusive mode; workflow concurrency alone cannot isolate it from other
+workflows or repositories.
+
 **Minimum valid test:**
 
 ```python
@@ -332,3 +358,117 @@ pip-audit -r requirements.txt           # CVE scan of pinned dependencies
 
 CodeQL (`security-extended` query suite) runs automatically on every PR to `main` via
 `.github/workflows/codeql.yml` — no local setup required.
+
+---
+
+## OS Package Auto-Install (`OS_DEPS`)
+
+`os_deps_plugin` provides a declarative way to ensure OS packages are present before
+a test runs. Packages are installed with probe-before-install idempotency — already-present
+packages are skipped, making repeated calls instant.
+
+Platform support: **apt, dnf, yum, zypper, apk, pacman** (Linux); **winget, choco, scoop** (Windows).
+
+---
+
+### Quick reference
+
+| Situation | API |
+|---|---|
+| Test function or function-scoped fixture | `OS_DEPS("pkg").install()` |
+| Session-scoped fixture (has `cmake_executor`) | `OS_DEPS("pkg").install(executor=cmake_executor)` |
+| Decorator on test function or class | `@OS_DEPS("pkg")` |
+| Cross-distro package names | `OS_DEPS({"apt": "libssl-dev", "dnf": "openssl-devel", "*": "libssl-dev"})` |
+
+---
+
+### Decorator usage
+
+```python
+from framework.plugins.os_deps_plugin import OS_DEPS
+
+@OS_DEPS("cmake", "git")                                    # simple names
+@OS_DEPS({"apt": "libssl-dev", "dnf": "openssl-devel"})    # per-distro names
+def test_something(target_executor):
+    ...
+
+class TestMyFeature:
+    __OS_DEPS__ = OS_DEPS("curl", "wget")   # applied to every method in the class
+
+__OS_DEPS__ = OS_DEPS("cmake")              # applied to every test in the module
+```
+
+---
+
+### `conftest.py` fixture pattern — function-scoped (recommended)
+
+Use when multiple tests in an area share the same OS dependency.
+
+```python
+# tests/e2e/my_area/conftest.py
+import pytest
+from framework.plugins.os_deps_plugin import OS_DEPS
+
+@pytest.fixture(autouse=True)
+def _ensure_my_deps(target_executor):
+    """Install shared OS deps; probe skips re-install if already present."""
+    OS_DEPS("cmake", "git").install()
+```
+
+---
+
+### Session-scoped fixtures (`cmake_executor`)
+
+Session-scoped fixtures run before `target_executor` is wired, so pass the executor
+explicitly via `executor=`. This is the right pattern when packages must be installed
+before a build step (e.g. cmake configure) rather than just before a test body.
+
+```python
+# tests/e2e/my_area/conftest.py
+import pytest
+from framework.plugins.os_deps_plugin import OS_DEPS
+
+@pytest.fixture(scope="session")
+def my_build(cmake_executor, rock_dir):
+    # Install build deps before cmake runs — cmake_executor=None falls back to local subprocess
+    OS_DEPS({"apt": "libssl-dev", "dnf": "openssl-devel", "*": "libssl-dev"}).install(executor=cmake_executor)
+    ...
+```
+
+Pass whatever executor is available — `cmake_executor` for session scope, nothing for
+function scope. When `executor=None` the plugin falls back to the current test executor
+(`_current_executor`), then to a local subprocess if neither is set.
+
+---
+
+### Cross-distro package specs
+
+```python
+# Plain string — same name on all distros
+OS_DEPS("cmake").install()
+
+# Dict — different name per package manager
+OS_DEPS({
+    "apt":    "openssh-client",
+    "dnf":    "openssh-clients",
+    "yum":    "openssh-clients",
+    "zypper": "openssh",
+    "*":      "openssh-client",   # fallback for any other PM
+}).install()
+
+# Multiple packages in one call
+OS_DEPS("cmake", "git", "make").install()
+
+# Version pin
+OS_DEPS("cmake==3.26").install()
+
+# Custom installer (pip, snap, conda…)
+OS_DEPS("onnxruntime-rocm", command="pip", extra_args=["--index-url", "https://..."]).install()
+```
+
+---
+
+### Failure behaviour
+
+A package that cannot be installed causes the test to be marked **ERROR** (via
+`pytest.fail`), not silently skipped, so CI surfaces broken environments immediately.
