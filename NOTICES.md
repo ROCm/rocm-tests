@@ -45,6 +45,20 @@ this repository; only the pytest harness is checked in here. mixbench is license
 under GPL-2.0 license; it is neither vendored nor linked into this project's own
 sources — it is built and executed as a standalone external binary at test time.
 
+## PyFR and PyFR-Test-Cases
+
+- Used by: `tests/e2e/hip_runtime/hip_graph_low_roi_collapse/` (see the `pyfr_case`
+  fixture in its `conftest.py`).
+- PyFR upstream: https://github.com/PyFR/PyFR — installed from PyPI (`pyfr==3.1`) into a
+  throwaway virtual environment at test runtime. License: BSD 3-Clause (see the `LICENSE`
+  file in the upstream repository).
+- PyFR-Test-Cases upstream: https://github.com/PyFR/PyFR-Test-Cases — the
+  `2d-couette-flow` case is cloned at test runtime, pinned to a fixed commit.
+  License: Creative Commons Attribution 4.0 International (CC BY 4.0).
+
+Neither PyFR nor the test-case mesh and configuration are redistributed as part of this
+repository; only the pytest harness is checked in here.
+
 ## ROCm Libraries (hipBLAS samples)
 
 - Used by: `tests/e2e/rocm_libs/test_hipblas_samples.py` (cloned at runtime; see the
