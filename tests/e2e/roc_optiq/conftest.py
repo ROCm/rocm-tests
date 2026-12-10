@@ -24,6 +24,7 @@ import logging
 import os
 import pathlib
 import shlex
+import sys
 import textwrap
 
 import pytest
@@ -514,7 +515,7 @@ def roc_optiq_build(
         "rich==15.0.0",
         "sqlalchemy==2.0.46",
         "tabulate==0.9.0",
-        command="pip",
+        command=f"{sys.executable} -m pip",
     ).install(executor=cmake_executor)
 
     # Read stub file contents on the coordinator (always local).
