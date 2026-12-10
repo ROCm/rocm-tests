@@ -547,9 +547,12 @@ def roc_optiq_build(
     # OS_DEPS auto-selects the right names on Ubuntu, Fedora, and openSUSE.
     OS_DEPS(_BUILD_DEPS_SPEC).install(executor=cmake_executor)
 
-    # Install rocprof-compute analyze Python dependencies into the active venv.
-    # These are required by rocprof-compute analyze --output-format db.
-    OS_DEPS(
+    # Install rocprof-compute analyze Python dependencies into the SAME Python
+    # interpreter that runs the analyze step (sys.executable = the active venv).
+    # We use sys.executable -m pip install directly (not OS_DEPS) so the packages
+    # land in the venv rather than the system Python, and version pinning is
+    # enforced exactly (rocprofiler-compute requires pyyaml==6.0.3, not 6.0.4).
+    _pip_packages = [
         "numpy>=1.26.4,<2.6",
         "pandas==2.2.3",
         "plotly==6.9.0",
@@ -557,8 +560,26 @@ def roc_optiq_build(
         "rich==15.0.0",
         "sqlalchemy==2.0.46",
         "tabulate==0.9.0",
-        command=f"{sys.executable} -m pip",
-    ).install(executor=cmake_executor)
+    ]
+    _pip_cmd = (
+        f"{shlex.quote(sys.executable)} -m pip install --quiet "
+        + " ".join(shlex.quote(p) for p in _pip_packages)
+    )
+    _pip_result = _blocking_stream_run(
+        command=_pip_cmd,
+        env=os.environ.copy(),
+        cwd=None,
+        timeout=300.0,
+        stream_stdout=False,
+        stream_stderr=False,
+        log_path=None,
+    )
+    if not _pip_result.ok:
+        logger.warning(
+            "roc_optiq: pip install of analyze deps failed (exit=%d): %s",
+            _pip_result.exit_code,
+            _pip_result.stderr[-500:],
+        )
 
     # Read stub file contents on the coordinator (always local).
     if not _TESTSTUB_DIR.is_dir():
