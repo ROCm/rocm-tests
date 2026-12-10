@@ -59,16 +59,16 @@ _WORKLOAD_NAME = "roc_optiq_workload"
 _EXPECTED_STEP_COUNT = 5  # STEP A, B, C, D, E
 _MIN_ROCM_VERSION = "7.14.0"
 
-# Kernel SoL requires HBM bandwidth metrics; RDNA (gfx1xxx) has no HBM.
-_SUPPORTED_ARCH_PREFIXES = ("gfx94", "gfx95")
+# RDNA/APU (gfx1xxx) lacks HBM so the .db has no hbm_cache_data column.
+_UNSUPPORTED_ARCH_PREFIXES = ("gfx1",)
 
 
 def _check_arch(gpu_arch: str | None) -> None:
-    """Skip when gpu_arch is set and not in the supported (datacenter) set."""
-    if gpu_arch and not gpu_arch.startswith(_SUPPORTED_ARCH_PREFIXES):
+    """Skip on RDNA/APU architectures that have no HBM bandwidth column."""
+    if gpu_arch and gpu_arch.startswith(_UNSUPPORTED_ARCH_PREFIXES):
         pytest.skip(
-            f"roc_optiq kernel_sol test requires HBM-equipped GPU "
-            f"(gfx94x/gfx95x); {gpu_arch} has no HBM column. Skipping."
+            f"roc_optiq kernel_sol test requires HBM; {gpu_arch} (RDNA/APU) "
+            f"has no hbm_cache_data column in the .db. Skipping."
         )
 
 
