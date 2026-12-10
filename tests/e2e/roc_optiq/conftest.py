@@ -561,9 +561,8 @@ def roc_optiq_build(
         "sqlalchemy==2.0.46",
         "tabulate==0.9.0",
     ]
-    _pip_cmd = (
-        f"{shlex.quote(sys.executable)} -m pip install --quiet "
-        + " ".join(shlex.quote(p) for p in _pip_packages)
+    _pip_cmd = f"{shlex.quote(sys.executable)} -m pip install --quiet " + " ".join(
+        shlex.quote(p) for p in _pip_packages
     )
     _pip_result = _blocking_stream_run(
         command=_pip_cmd,
