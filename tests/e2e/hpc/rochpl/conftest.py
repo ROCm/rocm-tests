@@ -39,9 +39,11 @@ logger = logging.getLogger(__name__)
 
 # Upstream AMD ROCm High-Performance Linpack benchmark.
 _ROCHPL_URL = "https://github.com/ROCm/rocHPL"
-# Track "main" by default; pin a known-good branch/tag/commit with ROCHPL_REF
-# when reproducibility is required.
-_DEFAULT_ROCHPL_REF = "main"
+# Pin to v7.1.0 -- the latest stable release (Sep 2026), validated with ROCm 10.x.
+# "main" has a regression where HPL_pdlamch returns eps=0 on gfx942/gfx950 with
+# ROCm 10.3, making every residual check produce inf. Override with ROCHPL_REF env
+# var when a different ref is needed.
+_DEFAULT_ROCHPL_REF = "v7.1.0"
 _ROCHPL_REF = os.environ.get("ROCHPL_REF", _DEFAULT_ROCHPL_REF)
 
 # install.sh drops the launcher wrapper here on success -- used for idempotency.
