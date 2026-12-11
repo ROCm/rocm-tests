@@ -108,6 +108,50 @@ def _run_build_step(cmd: str, *, cmake_executor, timeout: float, label: str, log
         )
 
 
+def _patch_rochpl_cmake_arch(rochpl_dir, gpu_arch: str, cmake_executor) -> None:
+    """Inject a GPU arch fallback into rocHPL's CMakeLists.txt after clone.
+
+    rocHPL's CMakeLists sets HIP_ARCHITECTURES from DEFAULT_AMDGPU_TARGETS, which
+    ROCMCheckTargetIds populates via rocm_agent_enumerator. When no GPU is visible
+    at cmake configure time the variable is empty and cmake fails. install.sh has no
+    --gpu-arch flag and wipes build/ before cmake runs, so the CMakeCache.txt cannot
+    be pre-seeded. Patching the source file is the only reliable injection point.
+
+    The patch is idempotent: it only adds the override line when it is absent.
+    """
+    cmake_file = f"{rochpl_dir}/CMakeLists.txt"
+    marker = "# rocm-tests gpu-arch override"
+    # Line to insert: if DEFAULT_AMDGPU_TARGETS is empty, fall back to the arch we pass.
+    override = (
+        f"\n{marker}\n" f"if(NOT DEFAULT_AMDGPU_TARGETS)\n" f'  set(DEFAULT_AMDGPU_TARGETS "{gpu_arch}")\n' f"endif()\n"
+    )
+    if cmake_executor is None:
+        with open(cmake_file) as fh:
+            content = fh.read()
+        if marker not in content:
+            # Insert before set_target_properties so the override is in scope.
+            content = content.replace(
+                "set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES",
+                override + "set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES",
+            )
+            with open(cmake_file, "w") as fh:
+                fh.write(content)
+            logger.info("rocHPL: patched CMakeLists.txt with DEFAULT_AMDGPU_TARGETS=%s", gpu_arch)
+    else:
+        probe = cmake_executor.run(f"grep -q '{marker}' {cmake_file}", timeout=15.0)
+        if not probe.ok:
+            sed_cmd = (
+                f"sed -i 's|set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES"
+                f"|{marker}\\n"
+                f"if(NOT DEFAULT_AMDGPU_TARGETS)\\n"
+                f'  set(DEFAULT_AMDGPU_TARGETS \\"{gpu_arch}\\")\\n'
+                f"endif()\\n"
+                f"set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES|' {cmake_file}"
+            )
+            cmake_executor.run(sed_cmd, timeout=15.0)
+            logger.info("rocHPL: patched CMakeLists.txt (remote) with DEFAULT_AMDGPU_TARGETS=%s", gpu_arch)
+
+
 @pytest.fixture(scope="session")
 def rochpl_mpi_runtime(external_build):
     """Return an ``MpiRuntime`` (launcher + build/run env) for the rocHPL suite."""
@@ -188,22 +232,12 @@ def rochpl_build(
         elif cmake_executor is not None:
             cmake_executor.run(f"rm -rf {build_dir}", timeout=30.0)
 
-        # Pre-seed the cmake cache with AMDGPU_TARGETS so rocHPL's CMakeLists picks
-        # it up via ROCMCheckTargetIds before install.sh runs cmake configure.
-        # install.sh has no --gpu-arch flag; the only supported override path is a
-        # pre-existing CMakeCache.txt entry.
+        # Patch CMakeLists.txt to inject the GPU arch when DEFAULT_AMDGPU_TARGETS
+        # would otherwise be empty (rocm_agent_enumerator finds no GPU at configure
+        # time). install.sh has no --gpu-arch flag and wipes build/ before cmake runs,
+        # so the only reliable injection point is the source CMakeLists.txt itself.
         if gpu_arch:
-            os.makedirs(build_dir, exist_ok=True)
-            cache_entry = f"AMDGPU_TARGETS:STRING={gpu_arch}\n"
-            cache_path = os.path.join(build_dir, "CMakeCache.txt")
-            if cmake_executor is None:
-                with open(cache_path, "w") as fh:
-                    fh.write(cache_entry)
-            else:
-                cmake_executor.run(
-                    f"mkdir -p {build_dir} && printf '{cache_entry}' > {cache_path}",
-                    timeout=30.0,
-                )
+            _patch_rochpl_cmake_arch(rochpl_dir, gpu_arch, cmake_executor)
 
         # install.sh runs cmake configure + build under the hood. --with-rocm and
         # --with-mpi point it at this session's ROCm and MPI toolchains. Parallelism
