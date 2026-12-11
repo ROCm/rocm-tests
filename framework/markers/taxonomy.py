@@ -296,6 +296,14 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # GPU robustness tests exercise long-running runtime stability scenarios.
+    "tests/e2e/robustness": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     "tests/e2e/hip_directed": [
         "hw.gpu",
         "layer.runtime",
