@@ -28,6 +28,7 @@ import logging
 import os
 import pathlib
 import re
+import shutil
 
 import pytest
 
@@ -178,6 +179,15 @@ def rochpl_build(
         log_dir = os.path.join(framework_config.framework.artifact_dir, "rochpl")
         os.makedirs(log_dir, exist_ok=True)
 
+        # Remove any stale build tree so CMake starts clean. Without this, a
+        # previous failed or mismatched build leaves CMakeCache.txt behind and
+        # cmake generate fails with "HIP_ARCHITECTURES is empty".
+        if cmake_executor is None and os.path.isdir(build_dir):
+            logger.info("rocHPL: removing stale build dir %s before rebuild", build_dir)
+            shutil.rmtree(build_dir)
+        elif cmake_executor is not None:
+            cmake_executor.run(f"rm -rf {build_dir}", timeout=30.0)
+
         # install.sh runs cmake configure + build under the hood. --with-rocm and
         # --with-mpi point it at this session's ROCm and MPI toolchains. Parallelism
         # is not user-configurable: install.sh hardcodes `make -j$(nproc)` internally
@@ -187,7 +197,10 @@ def rochpl_build(
         mpi_arg = f" --with-mpi={mpi_home}" if mpi_home else ""
         # env_prefix already starts with "env "; strip it for embedding in the cd+env shell.
         env_vars = env_prefix[len("env ") :] if env_prefix.startswith("env ") else env_prefix
-        install_cmd = f"cd {rochpl_dir} && env {env_vars} ./install.sh --with-rocm={rocm_path}{mpi_arg}"
+        # Explicit GPU arch prevents CMake from leaving HIP_ARCHITECTURES empty when
+        # rocm_agent_enumerator is absent or when re-running inside an existing build tree.
+        amdgpu_targets = f"AMDGPU_TARGETS={gpu_arch} " if gpu_arch else ""
+        install_cmd = f"cd {rochpl_dir} && env {amdgpu_targets}{env_vars} ./install.sh --with-rocm={rocm_path}{mpi_arg}"
 
         logger.info("rocHPL: building via install.sh (arch=%s, mpi_home=%s)", arch_label, mpi_home or "<unset>")
         _run_build_step(
