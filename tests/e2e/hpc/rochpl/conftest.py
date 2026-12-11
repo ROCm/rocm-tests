@@ -109,34 +109,40 @@ def _run_build_step(cmd: str, *, cmake_executor, timeout: float, label: str, log
 
 
 def _patch_rochpl_cmake_arch(rochpl_dir, gpu_arch: str, cmake_executor) -> None:
-    """Inject a GPU arch fallback into rocHPL's CMakeLists.txt after clone.
+    """Patch rocHPL's CMakeLists.txt after clone for ROCm 10.x compatibility.
 
-    rocHPL's CMakeLists sets HIP_ARCHITECTURES from DEFAULT_AMDGPU_TARGETS, which
-    ROCMCheckTargetIds populates via rocm_agent_enumerator. When no GPU is visible
-    at cmake configure time the variable is empty and cmake fails. install.sh has no
-    --gpu-arch flag and wipes build/ before cmake runs, so the CMakeCache.txt cannot
-    be pre-seeded. Patching the source file is the only reliable injection point.
+    Two issues fixed:
+    1. DEFAULT_AMDGPU_TARGETS fallback: ROCMCheckTargetIds populates this via
+       rocm_agent_enumerator. When no GPU is visible at configure time the variable
+       is empty and cmake fails with "HIP_ARCHITECTURES is empty".
+    2. LINKER_LANGUAGE HIP: ROCm 10.x changed how the HIP linker is selected.
+       Without this property the final link uses plain c++ (GCC) which does not
+       understand --hip-link / --offload-arch flags, causing a link error at 100%.
 
-    The patch is idempotent: it only adds the override line when it is absent.
+    install.sh has no --gpu-arch flag and wipes build/ before cmake runs, so
+    patching the source CMakeLists.txt is the only reliable injection point.
+    The patch is idempotent: guarded by a marker comment.
     """
     cmake_file = f"{rochpl_dir}/CMakeLists.txt"
     marker = "# rocm-tests gpu-arch override"
-    # Line to insert: if DEFAULT_AMDGPU_TARGETS is empty, fall back to the arch we pass.
     override = (
-        f"\n{marker}\n" f"if(NOT DEFAULT_AMDGPU_TARGETS)\n" f'  set(DEFAULT_AMDGPU_TARGETS "{gpu_arch}")\n' f"endif()\n"
+        f"\n{marker}\n"
+        f"if(NOT DEFAULT_AMDGPU_TARGETS)\n"
+        f'  set(DEFAULT_AMDGPU_TARGETS "{gpu_arch}")\n'
+        f"endif()\n"
+        f"set_target_properties(rochpl PROPERTIES LINKER_LANGUAGE HIP)\n"
     )
     if cmake_executor is None:
         with open(cmake_file) as fh:
             content = fh.read()
         if marker not in content:
-            # Insert before set_target_properties so the override is in scope.
             content = content.replace(
                 "set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES",
                 override + "set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES",
             )
             with open(cmake_file, "w") as fh:
                 fh.write(content)
-            logger.info("rocHPL: patched CMakeLists.txt with DEFAULT_AMDGPU_TARGETS=%s", gpu_arch)
+            logger.info("rocHPL: patched CMakeLists.txt with DEFAULT_AMDGPU_TARGETS=%s + LINKER_LANGUAGE HIP", gpu_arch)
     else:
         probe = cmake_executor.run(f"grep -q '{marker}' {cmake_file}", timeout=15.0)
         if not probe.ok:
@@ -146,10 +152,13 @@ def _patch_rochpl_cmake_arch(rochpl_dir, gpu_arch: str, cmake_executor) -> None:
                 f"if(NOT DEFAULT_AMDGPU_TARGETS)\\n"
                 f'  set(DEFAULT_AMDGPU_TARGETS \\"{gpu_arch}\\")\\n'
                 f"endif()\\n"
+                f"set_target_properties(rochpl PROPERTIES LINKER_LANGUAGE HIP)\\n"
                 f"set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES|' {cmake_file}"
             )
             cmake_executor.run(sed_cmd, timeout=15.0)
-            logger.info("rocHPL: patched CMakeLists.txt (remote) with DEFAULT_AMDGPU_TARGETS=%s", gpu_arch)
+            logger.info(
+                "rocHPL: patched CMakeLists.txt (remote) with DEFAULT_AMDGPU_TARGETS=%s + LINKER_LANGUAGE HIP", gpu_arch
+            )
 
 
 @pytest.fixture(scope="session")
