@@ -63,7 +63,7 @@ def _install_rocprof_compute_deps(target_executor: object, rock_dir: str) -> Non
         )
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def rocprof_compute_binary(target_executor: object, rock_dir: str) -> str:  # type: ignore[type-arg]
     """Resolve the rocprof-compute binary on the target node.
 
@@ -72,8 +72,8 @@ def rocprof_compute_binary(target_executor: object, rock_dir: str) -> str:  # ty
     Fails the test when the mandatory tool is absent. Installs analyze dependencies.
     """
     if rock_dir:
-        candidate = shlex.quote(f"{rock_dir.rstrip('/')}/bin/rocprof-compute")
-        result = target_executor.run(f"test -x {candidate}", timeout=_PROBE_TIMEOUT)  # type: ignore[union-attr]
+        candidate = f"{rock_dir.rstrip('/')}/bin/rocprof-compute"
+        result = target_executor.run(f"test -x {shlex.quote(candidate)}", timeout=_PROBE_TIMEOUT)  # type: ignore[union-attr]
         if result.ok:
             logger.info("rocprof_compute_binary: resolved at %s", candidate)
             _install_rocprof_compute_deps(target_executor, rock_dir)
@@ -82,7 +82,7 @@ def rocprof_compute_binary(target_executor: object, rock_dir: str) -> str:  # ty
     result = target_executor.run("command -v rocprof-compute", timeout=_PROBE_TIMEOUT)  # type: ignore[union-attr]
     resolved = (result.stdout or "").strip().splitlines()
     if result.ok and resolved:
-        binary = shlex.quote(resolved[-1].strip())
+        binary = resolved[-1].strip()
         logger.info("rocprof_compute_binary: resolved at %s", binary)
         _install_rocprof_compute_deps(target_executor, rock_dir)
         return binary

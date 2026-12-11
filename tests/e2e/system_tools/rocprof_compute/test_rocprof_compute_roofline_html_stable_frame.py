@@ -107,7 +107,7 @@ def _gpu_label(target_executor, rock_dir: str) -> str:
     return " ".join(parts) or "unknown GPU"
 
 
-def _supports_datatype_flag(target_executor, rocprof: str, workdir: str, rock_dir: str) -> bool:
+def _supports_datatype_flag(target_executor, rocprof: str, rock_dir: str) -> bool:
     env_pfx = _env_prefix(rock_dir)
     result = target_executor.run(f"{env_pfx}{shlex.quote(rocprof)} analyze --help", timeout=60)
     return DTYPE_FLAG in ((result.stdout or "") + (result.stderr or ""))
@@ -220,7 +220,7 @@ def test_rocprof_compute_roofline_html_stable_frame(
         html_dir = f"{workdir}/html"
         _run(target_executor, f"mkdir -p {shlex.quote(html_dir)}", timeout=30, rock_dir=rock_dir)
 
-        if _supports_datatype_flag(target_executor, rocprof, workdir, rock_dir):
+        if _supports_datatype_flag(target_executor, rocprof, rock_dir):
             reports = {
                 "roofA_fp32": _analyze(
                     target_executor, rocprof, roof_a, "FP32", f"{html_dir}/roofA_fp32.html", rock_dir
@@ -258,10 +258,11 @@ def test_rocprof_compute_roofline_html_stable_frame(
         # The two workloads must plot different kernels (otherwise the comparison is invalid).
         roof_a_label = next(lbl for lbl in models if lbl.startswith("roofA"))
         roof_b_label = next(lbl for lbl in models if lbl.startswith("roofB"))
-        if not workloads_differ(
-            kernel_signature(models[roof_a_label]),
-            kernel_signature(models[roof_b_label]),
-        ):
+        sig_a = kernel_signature(models[roof_a_label])
+        sig_b = kernel_signature(models[roof_b_label])
+        if not sig_a or not sig_b:
+            pytest.fail(f"one or both workloads produced no kernel data: roofA={len(sig_a)}, roofB={len(sig_b)}")
+        if not workloads_differ(sig_a, sig_b):
             pytest.fail("roofA and roofB plotted the same kernels; the comparison is invalid")
 
         for label, model in models.items():
