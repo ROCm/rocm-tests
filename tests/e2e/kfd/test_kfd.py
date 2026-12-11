@@ -162,6 +162,7 @@ def test_kfd_hmm_svm(
 
 
 @pytest.mark.hw.multi_gpu
+@pytest.mark.gpu_count(2)
 @pytest.mark.ci.weekly
 @pytest.mark.runtime.soak
 def test_kfd_multi_gpu_parallel(

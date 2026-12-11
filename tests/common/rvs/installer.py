@@ -58,14 +58,21 @@ def install_rvs_build_prereqs(executor=None) -> None:
         if executor is not None:
             result = executor.run(" ".join(shlex.quote(c) for c in cmd), timeout=300.0)
             if not result.ok:
-                logger.warning("RVS prereq install failed (exit=%d): %s", result.exit_code, result.stderr[:500])
+                pytest.fail(
+                    f"RVS prereq install failed (exit={result.exit_code}): {result.stderr[:500]}\n"
+                    "Ensure yaml-cpp, libpci-dev, and libdrm-dev are installable on the target node."
+                )
         else:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
             if proc.returncode != 0:
-                logger.warning("RVS prereq install failed (exit=%d): %s", proc.returncode, proc.stderr[:500])
+                pytest.fail(
+                    f"RVS prereq install failed (exit={proc.returncode}): {proc.stderr[:500]}\n"
+                    "Ensure yaml-cpp, libpci-dev, and libdrm-dev are installable."
+                )
         return  # only use the first available PM
-    logger.warning(
-        "RVS prereqs: no supported package manager found (apt-get/dnf/zypper). " "Install libyaml-cpp-dev manually."
+    pytest.fail(
+        "RVS prereqs: no supported package manager found (apt-get/dnf/zypper). "
+        "Install libyaml-cpp-dev, libpci-dev, and libdrm-dev manually before running RVS tests."
     )
 
 

@@ -20,6 +20,8 @@ import shlex
 import shutil
 import subprocess
 
+import pytest
+
 from framework.builder.binary_builder import find_rocm_clangpp
 
 logger = logging.getLogger(__name__)
@@ -67,14 +69,21 @@ def install_kfd_build_prereqs(executor=None) -> None:
         if executor is not None:
             result = executor.run(" ".join(shlex.quote(c) for c in cmd), timeout=300.0)
             if not result.ok:
-                logger.warning("KFD prereq install failed (exit=%d): %s", result.exit_code, result.stderr[:500])
+                pytest.fail(
+                    f"KFD prereq install failed (exit={result.exit_code}): {result.stderr[:500]}\n"
+                    "Ensure libdrm-dev, libnuma-dev, and pkg-config are installable on the target node."
+                )
         else:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
             if proc.returncode != 0:
-                logger.warning("KFD prereq install failed (exit=%d): %s", proc.returncode, proc.stderr[:500])
+                pytest.fail(
+                    f"KFD prereq install failed (exit={proc.returncode}): {proc.stderr[:500]}\n"
+                    "Ensure libdrm-dev, libnuma-dev, and pkg-config are installable."
+                )
         return
-    logger.warning(
-        "KFD prereqs: no supported package manager found. Install libdrm-dev libnuma-dev pkg-config manually."
+    pytest.fail(
+        "KFD prereqs: no supported package manager found (apt-get/dnf/zypper). "
+        "Install libdrm-dev libnuma-dev pkg-config manually before running KFD tests."
     )
 
 
