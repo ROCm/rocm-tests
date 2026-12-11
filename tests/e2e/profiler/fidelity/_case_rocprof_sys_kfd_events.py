@@ -1,0 +1,47 @@
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""rocprof-sys KFD events in its database.
+
+feat_app (managed memory, HSA_XNACK=1) under rocprof-sys-run with rocpd output (ROCPROFSYS_USE_ROCPD=1) and the ROCm
+domains hip, kernel, memory and kfd_events (``--rocm=hip,kernel,memory,kfd_events``: KFD events are an opt-in domain,
+and a bare ``--rocm`` replaces ROCPROFSYS_ROCM_DOMAINS with the default domains). Oracle: a rocpd database is written
+and holds KFD page-fault or page-migration records (rocprof-sys region categories rocm_kfd_page_fault,
+rocm_kfd_page_migrate and their rocm_kfd_event_* forms; KFD_* as rocprofv3 names them is counted too). The workload
+makes GPU page faults only with XNACK: TEST PLATFORM skip on GPUs without it, and without rocprof-sys in --rock-dir.
+"""
+
+from __future__ import annotations
+
+from tests.common.profiler.command import join
+from tests.common.profiler.hw_profile import supports
+from tests.common.profiler.verdict import UNSUPPORTED, Finding, Verdict
+from tests.e2e.profiler._context import CaseContext
+from tests.e2e.profiler.fidelity._util import check
+
+ROCM = "--rocm=hip,kernel,memory,kfd_events"
+PATTERNS = ("rocm_kfd_%page_fault%", "rocm_kfd_%page_migrate%", "KFD_PAGE_FAULT%", "KFD_PAGE_MIGRATE%")
+
+
+def kfd_records(counts: dict) -> int:
+    return sum(int(counts.get(p, 0)) for p in PATTERNS)
+
+
+def run(ctx: CaseContext) -> Verdict:
+    hw = ctx.hw()
+    if not supports("xnack", hw):
+        return Verdict(UNSUPPORTED, reason=f"XNACK (GPU page-fault retry) not supported on {hw.get('gfx')}")
+    rs = f"{ctx.node.rock_dir}/bin/rocprof-sys-run"
+    if not ctx.sh(f"test -x {join([rs])}").ok:
+        return Verdict(UNSUPPORTED, reason=f"rocprof-sys is not in this installation ({rs})")
+    d = ctx.path("rs")
+    env = {"HSA_XNACK": "1", "ROCPROFSYS_USE_ROCPD": "1", "ROCPROFSYS_OUTPUT_PATH": d}
+    rr = ctx.run([rs, ROCM, "--", ctx.binaries["feat_app"]], cwd=ctx.work, timeout=600, env=env, label="run")
+    c = check(ctx, "kfd_regions", d, *PATTERNS)
+    ctx.rm(d)
+    k = kfd_records(c)
+    ctx.log(f"rc={rr.rc} kfd_records={k} dbs={c.get('dbs')} by_category={c}")
+    ev = {"rc": rr.rc, "kfd_records": k}
+    if not c.get("dbs"):
+        return Verdict.from_findings([Finding("", "no_rocpd_database", f"rc {rr.rc}")], evidence=ev)
+    return Verdict.from_findings([] if k > 0 else [Finding("", "no_KFD_records", f"rc {rr.rc}")], evidence=ev)
