@@ -184,6 +184,49 @@ def hip_invalid_codeobject_load_binary(_hip_host_cmake_build_dir: str, built_bin
 
 
 @pytest.fixture(scope="session")
+def _hip_invalid_codeobject_load_cache() -> dict:
+    return {}
+
+
+@pytest.fixture
+def hip_invalid_codeobject_load_run(
+    target_executor,
+    ld_path: dict,
+    rock_dir: str,
+    hip_invalid_codeobject_load_binary: str,
+    _hip_invalid_codeobject_load_cache: dict,
+) -> dict:
+    """Run every sub-test in one process, once per session.
+
+    Returns ``cases`` (case name -> its stdout lines, from its ``[RUN ]`` line
+    up to the next one) and ``failures`` (the ``FAIL:`` lines from stderr).
+    The exit status is logged only; each case is judged by its own lines.
+    """
+    if not _hip_invalid_codeobject_load_cache:
+        ld = ld_path["LD_LIBRARY_PATH"]
+        result = target_executor.run(
+            f"env LD_LIBRARY_PATH={ld} ROCM_PATH={rock_dir} {hip_invalid_codeobject_load_binary}"
+        )
+        stdout, stderr = result.stdout or "", result.stderr or ""
+        logger.info(
+            "hip_invalid_codeobject_load_test exited %s\nstdout:\n%s\nstderr:\n%s", result.exit_code, stdout, stderr
+        )
+        cases: dict[str, list[str]] = {}
+        current = None
+        for line in stdout.splitlines():
+            line = line.strip()
+            if line.startswith("[RUN ]"):
+                current = line[len("[RUN ]") :].strip()
+                cases[current] = []
+            elif current is not None:
+                cases[current].append(line)
+        _hip_invalid_codeobject_load_cache.update(
+            cases=cases, failures=[line.strip() for line in stderr.splitlines() if "FAIL:" in line]
+        )
+    return _hip_invalid_codeobject_load_cache
+
+
+@pytest.fixture(scope="session")
 def multi_stream_serialization_binary(_hip_stream_cmake_build_dir: str, built_binary) -> str:
     """Compiled ``multi_stream_serialization`` binary path."""
     return built_binary(
