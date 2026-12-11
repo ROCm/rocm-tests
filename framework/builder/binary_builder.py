@@ -9,7 +9,7 @@ Design
 - **CPU/GPU env separation**: all GPU device-selection env vars are stripped from the
   compiler subprocess; GPU execution is handled by the caller's executor fixture.
 - **xdist parallel safety**: compilation is serialised via ``fcntl`` file lock; later
-  workers skip if the binary is already current (mtime check).
+  workers skip if the binary is already current (mtime and compile-command check).
 - **Live streaming + dual-log**: stdout/stderr stream to the console and to
   ``<output>.build.log`` simultaneously; the log path appears in ``AssertionError``.
 - **Two timeouts**: wall-clock ``timeout`` (default 7200 s) and ``inactivity_timeout``
@@ -33,7 +33,11 @@ import contextlib
 from dataclasses import dataclass
 from datetime import datetime
 import errno
-import fcntl
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None  # type: ignore[assignment]  # Windows — fcntl not available
 import glob
 import hashlib
 import json
@@ -42,7 +46,7 @@ import os
 import pathlib
 import posixpath
 import re
-import select
+import selectors
 import shlex
 import shutil
 import signal
@@ -53,6 +57,16 @@ import time
 import pytest
 
 from framework.common.workspace_layout import REMOTE_WORKSPACE_DIR, category_root
+
+# Platform-specific file locking
+if sys.platform == "win32":
+    import msvcrt
+
+    _HAS_FCNTL = False
+else:
+    import fcntl
+
+    _HAS_FCNTL = True
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +88,65 @@ _GPU_ENV_KEYS: frozenset[str] = frozenset(
 _ANSI_RE = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 
 _SIGTERM_GRACE_SECS: float = 30.0
+
+
+def _acquire_exclusive_lock(lock_fh, timeout: float = 7200.0) -> None:
+    """Acquire an exclusive file lock on *lock_fh* (cross-platform).
+
+    Unix: uses fcntl.flock with LOCK_EX | LOCK_NB.
+    Windows: uses msvcrt.locking.
+
+    Args:
+        lock_fh: Opened file handle to lock.
+        timeout: Max seconds to wait for the lock.
+
+    Raises:
+        TimeoutError: If lock cannot be acquired within timeout.
+        OSError: On lock acquisition failure.
+    """
+    deadline = time.monotonic() + timeout
+    if _HAS_FCNTL:
+        while True:
+            try:
+                fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if exc.errno not in (errno.EACCES, errno.EAGAIN):
+                    raise
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"Could not acquire file lock within {timeout}s — another worker may be hung."
+                    ) from exc
+                time.sleep(5)
+    else:
+        fd = lock_fh.fileno()
+        while True:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)  # type: ignore[name-defined]
+                break
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(
+                        f"Could not acquire file lock within {timeout}s — another worker may be hung."
+                    ) from exc
+                time.sleep(5)
+
+
+def _release_exclusive_lock(lock_fh) -> None:
+    """Release an exclusive file lock on *lock_fh* (cross-platform).
+
+    Unix: uses fcntl.flock with LOCK_UN.
+    Windows: uses msvcrt.locking to unlock.
+
+    Args:
+        lock_fh: Opened file handle to unlock.
+    """
+    if _HAS_FCNTL:
+        fcntl.flock(lock_fh, fcntl.LOCK_UN)
+    else:
+        fd = lock_fh.fileno()
+        with contextlib.suppress(OSError):
+            msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)  # type: ignore[name-defined]
 
 
 def _write_build_skip_log(log_path: str, src: str, binary: str) -> None:
@@ -107,7 +180,10 @@ def _write_chunk(chunk: bytes, log_fh) -> None:
 def _graceful_kill(proc: subprocess.Popen, grace_secs: float = _SIGTERM_GRACE_SECS) -> None:
     """Send SIGTERM to *proc*, then SIGKILL if it has not exited within *grace_secs*."""
     try:
-        proc.send_signal(signal.SIGTERM)
+        if sys.platform == "win32":
+            proc.terminate()
+        else:
+            proc.send_signal(signal.SIGTERM)
         proc.wait(timeout=grace_secs)
     except subprocess.TimeoutExpired:
         proc.kill()
@@ -121,7 +197,8 @@ class BinaryBuilder:
         - Compilation subprocess runs in a CPU-only environment (no GPU device
           vars).
         - Safe to call from concurrent pytest-xdist workers via file locking.
-        - Skips recompilation if the binary is already newer than the source.
+        - Skips recompilation only if the binary is newer than the source and was
+          built with the same compile command (hipcc path, arch, flags, includes).
         - Streams compiler output to the console and a ``.build.log`` file
           simultaneously so long compilations are visible in real time.
         - Applies wall-clock and inactivity timeouts; kills the compiler with
@@ -193,33 +270,24 @@ class BinaryBuilder:
         lock_path = output + ".lock"
 
         with open(lock_path, "w", encoding="utf-8") as lock_fh:
-            # Exclusive lock with non-blocking poll; blocks other xdist workers
-            # until this worker compiles or confirms the binary is current.
             lock_timeout = timeout if timeout is not None else 7200.0
-            deadline = time.monotonic() + lock_timeout
-            while True:
-                try:
-                    fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError as exc:
-                    if exc.errno not in (errno.EACCES, errno.EAGAIN):
-                        raise
-                    if time.monotonic() >= deadline:
-                        raise TimeoutError(
-                            f"BinaryBuilder: could not acquire build lock for "
-                            f"{output!r} within {lock_timeout}s — another "
-                            "worker may be hung."
-                        ) from exc
-                    time.sleep(5)
+            _acquire_exclusive_lock(lock_fh, timeout=lock_timeout)
 
             try:
-                if self._is_up_to_date(src, output):
+                cmd = self._build_cmd(hipcc, rocm_dir, src, output, std, opt, arch, include_dirs, extra_flags)
+                fingerprint = self._cmd_fingerprint(cmd)
+
+                if self._is_up_to_date(src, output, fingerprint):
                     logger.info("BinaryBuilder : binary up-to-date, skipping — %s", output)
                     if log_path:
                         _write_build_skip_log(log_path, src, output)
                     return output
 
-                cmd = self._build_cmd(hipcc, rocm_dir, src, output, std, opt, arch, include_dirs, extra_flags)
+                # Drop the old fingerprint first so a failed or interrupted build
+                # can never leave a binary paired with a fingerprint it does not match.
+                with contextlib.suppress(FileNotFoundError):
+                    os.remove(self._fingerprint_path(output))
+
                 compile_env = self._cpu_env()
 
                 logger.info("BinaryBuilder : compiling — %s", " ".join(cmd))
@@ -233,11 +301,12 @@ class BinaryBuilder:
                     log_path=log_path,
                 )
 
+                self._write_fingerprint(output, fingerprint)
                 logger.info("BinaryBuilder : compiled → %s", output)
                 return output
 
             finally:
-                fcntl.flock(lock_fh, fcntl.LOCK_UN)
+                _release_exclusive_lock(lock_fh)
 
     # ---------------------------------------------------------------------------
     # Internal helpers
@@ -364,7 +433,10 @@ class BinaryBuilder:
             stderr=subprocess.STDOUT,  # merged — single chronological log
             close_fds=True,
         )
-        os.set_blocking(process.stdout.fileno(), False)  # type: ignore[union-attr]
+        # os.set_blocking() only supports Windows pipes since Python 3.12 (absent
+        # entirely pre-3.12, where attribute access raises AttributeError).
+        if hasattr(os, "set_blocking"):
+            os.set_blocking(process.stdout.fileno(), False)  # type: ignore[union-attr]
 
         buf = b""
         t_start = time.monotonic()
@@ -397,12 +469,17 @@ class BinaryBuilder:
                     select_wait = min(select_wait, timeout - elapsed)
                 select_wait = max(select_wait, 0.1)
 
-                if process.stdout is not None and select.select([process.stdout], [], [], select_wait)[0]:
-                    chunk = process.stdout.read()
-                    if chunk:
-                        t_last_output = time.monotonic()
-                        _write_chunk(chunk, log_fh)
-                        buf += chunk
+                if process.stdout is not None:
+                    selector = selectors.DefaultSelector()
+                    selector.register(process.stdout, selectors.EVENT_READ)
+                    ready = [key.fileobj for key, _ in selector.select(timeout=select_wait)]
+                    selector.close()
+                    if ready:
+                        chunk = process.stdout.read()
+                        if chunk:
+                            t_last_output = time.monotonic()
+                            _write_chunk(chunk, log_fh)
+                            buf += chunk
 
                 if process.poll() is not None:
                     tail = process.stdout.read()  # type: ignore[union-attr]
@@ -464,11 +541,40 @@ class BinaryBuilder:
         return env
 
     @staticmethod
-    def _is_up_to_date(src: str, binary: str) -> bool:
-        """Return True if *binary* exists and its mtime is newer than *src*."""
+    def _cmd_fingerprint(cmd: list[str]) -> str:
+        """Return a digest of the full compile command (hipcc path, flags, arch, includes)."""
+        return hashlib.sha256(json.dumps(cmd).encode()).hexdigest()
+
+    @staticmethod
+    def _fingerprint_path(binary: str) -> str:
+        """Return the sidecar file that records how *binary* was built."""
+        return binary + ".fingerprint"
+
+    @classmethod
+    def _write_fingerprint(cls, binary: str, fingerprint: str) -> None:
+        """Atomically record *fingerprint* next to *binary*."""
+        path = cls._fingerprint_path(binary)
+        tmp_path = f"{path}.{os.getpid()}.tmp"
+        with open(tmp_path, "w", encoding="utf-8") as fh:
+            fh.write(fingerprint)
+        os.replace(tmp_path, path)
+
+    @classmethod
+    def _is_up_to_date(cls, src: str, binary: str, fingerprint: str) -> bool:
+        """Return True if *binary* is newer than *src* and was built with *fingerprint*.
+
+        A missing or unreadable fingerprint file counts as out of date, so binaries
+        built before fingerprints existed are rebuilt once.
+        """
         if not os.path.isfile(binary):
             return False
-        return os.path.getmtime(binary) > os.path.getmtime(src)
+        if os.path.getmtime(binary) <= os.path.getmtime(src):
+            return False
+        try:
+            with open(cls._fingerprint_path(binary), encoding="utf-8") as fh:
+                return fh.read().strip() == fingerprint
+        except OSError:
+            return False
 
 
 # ---------------------------------------------------------------------------
@@ -1363,7 +1469,9 @@ def autotools_make(
 
 @contextlib.contextmanager
 def external_build_lock(build_dir: str, *, timeout: float = 7200.0):
-    """Exclusive cross-process ``fcntl`` lock keyed on *build_dir*.
+    """Exclusive cross-process file lock keyed on *build_dir*.
+
+    Uses fcntl on Unix and msvcrt on Windows for cross-platform compatibility.
 
     Args:
         build_dir: Build directory used only as the lock key.
@@ -1380,24 +1488,11 @@ def external_build_lock(build_dir: str, *, timeout: float = 7200.0):
     digest = hashlib.sha256(build_dir.encode("utf-8")).hexdigest()[:16]
     lock_path = os.path.join(tempfile.gettempdir(), f"rocm-test-extbuild-{digest}.lock")
     with open(lock_path, "w", encoding="utf-8") as lock_fh:
-        deadline = time.monotonic() + timeout
-        while True:
-            try:
-                fcntl.flock(lock_fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError as exc:
-                if exc.errno not in (errno.EACCES, errno.EAGAIN):
-                    raise
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(
-                        f"external-build: could not acquire build lock for {build_dir!r} "
-                        f"within {timeout}s — another worker may be hung."
-                    ) from exc
-                time.sleep(5)
+        _acquire_exclusive_lock(lock_fh, timeout=timeout)
         try:
             yield
         finally:
-            fcntl.flock(lock_fh, fcntl.LOCK_UN)
+            _release_exclusive_lock(lock_fh)
 
 
 def _path_is_file(path: str, remote_executor) -> bool:
