@@ -38,8 +38,10 @@ from dataclasses import dataclass, field
 import logging
 import os
 import pathlib
+import re
 import shlex
 import shutil
+import subprocess
 
 import pytest
 
@@ -54,6 +56,7 @@ _ZERO_MAT_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_zero_mat"
 _ZERO_MAT_BINARY = "hipblaslt_zero_mat"
 _HIPBLASLT_TEST_BINARY = "hipblaslt-test"
 _TENSILE_SELECTION_ENV = "TENSILE_SOLUTION_SELECTION_METHOD"
+_GFX_RE = re.compile(r"^gfx[0-9a-z]+", re.MULTILINE)
 
 
 # ---------------------------------------------------------------------------
@@ -239,7 +242,7 @@ def gemm_heuristic_workspace_budget_binary(compile_binary, rock_dir: str, cmake_
 
 
 @pytest.fixture(scope="session")
-def _hip_heuristic_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_executor) -> str:
+def _hip_heuristic_cmake_build_dir(hipblaslt_heuristic_gpu_arch: str | None, cmake_build_dir, cmake_executor) -> str:
     """Build hipblaslt-heuristic-test via CMake; return build directory path.
 
     Runs ``cmake -S <src> -B <build> -DROCM_PATH=<rock_dir> [-DGPU_ARCH=<arch>]``
@@ -252,7 +255,7 @@ def _hip_heuristic_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_
     fixture fails setup when it is absent rather than raising ``FileNotFoundError``.
 
     Args:
-        gpu_arch:            Target GPU architecture from the ``gpu_arch`` fixture (``--gpu-arch``).
+        hipblaslt_heuristic_gpu_arch: ``--gpu-arch``, else the detected arch of GPU 0.
         cmake_build_dir:     Session-scoped CMake build factory from ``builder_plugin``.
         cmake_executor:      Session-scoped ``SshExecutor`` for remote cmake; ``None`` for local builds.
 
@@ -268,7 +271,7 @@ def _hip_heuristic_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_
     return cmake_build_dir(
         src=_CMAKE_SRC_DIR,
         subdir="hipblaslt_heuristic_workspace",
-        gpu_arch=gpu_arch,
+        gpu_arch=hipblaslt_heuristic_gpu_arch,
         compiler_mode="optional_auto",
         label="hipblaslt_heuristic_workspace",
         sync_dirs=[_CMAKE_SRC_DIR],
@@ -308,11 +311,28 @@ def tensile_lib_path(rock_dir: str, gpu_arch: str | None, arch_lib_path, cmake_e
     Returns:
         Absolute path string to the resolved Tensile library directory.
     """
+    return _checked_tensile_lib(arch_lib_path(_tensile_library_base(rock_dir)), gpu_arch, cmake_executor)
+
+
+@pytest.fixture(scope="session")
+def hipblaslt_heuristic_tensile_lib_path(
+    rock_dir: str, hipblaslt_heuristic_gpu_arch: str | None, cmake_executor
+) -> str:
+    """Same as ``tensile_lib_path``, for the arch from ``hipblaslt_heuristic_gpu_arch``."""
+    base = _tensile_library_base(rock_dir)
+    arch = hipblaslt_heuristic_gpu_arch
+    return _checked_tensile_lib(str(base / arch) if arch else str(base), arch, cmake_executor)
+
+
+def _tensile_library_base(rock_dir: str) -> pathlib.Path:
+    """Return the hipBLASLt Tensile library base directory under *rock_dir*."""
     # Linux installs keep the kernels under lib/; Windows installs keep them under bin/.
     library_dir = ("bin", "hipblaslt", "library") if os.name == "nt" else ("lib", "hipblaslt", "library")
-    library_base = pathlib.Path(rock_dir).joinpath(*library_dir)
-    tensile_lib = arch_lib_path(library_base)
+    return pathlib.Path(rock_dir).joinpath(*library_dir)
 
+
+def _checked_tensile_lib(tensile_lib: str, gpu_arch: str | None, cmake_executor) -> str:
+    """Return *tensile_lib*, failing when *gpu_arch* is set and its lazy library is absent."""
     if gpu_arch:
         stem = f"{tensile_lib}/TensileLibrary_lazy_{gpu_arch}.dat"
         # TheRock ships the lazy library either uncompressed or zlib/gzip-compressed;
@@ -345,6 +365,37 @@ def _any_tensile_lib_present(candidates: list[str], cmake_executor) -> bool:
     # Single round-trip: `test -f a || test -f b || ...`.
     expr = " || ".join(f"test -f {shlex.quote(path)}" for path in candidates)
     return cmake_executor.run(expr).ok
+
+
+@pytest.fixture(scope="session")
+def hipblaslt_heuristic_gpu_arch(gpu_arch: str | None, rock_dir: str, cmake_executor) -> str | None:
+    """Return ``--gpu-arch``, else the arch of GPU 0 from ``offload-arch``; ``None`` if no GPU is found."""
+    if gpu_arch:
+        return gpu_arch
+    tool = os.path.join(rock_dir, "lib", "llvm", "bin", "offload-arch")
+    if cmake_executor is None:
+        try:
+            out = subprocess.run([tool], capture_output=True, text=True, timeout=120, check=False).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            out = ""
+    else:
+        out = cmake_executor.run(f'"{tool}"').stdout or ""
+    found = _GFX_RE.search(out)
+    return found.group(0) if found else None
+
+
+@pytest.fixture(scope="session")
+def hipblaslt_heuristic_workspace_supported(hipblaslt_heuristic_gpu_arch: str | None) -> None:
+    """Skip the heuristic workspace test off MI3xx (gfx942, gfx950) and MI45x (gfx1250).
+
+    Request it before the build and Tensile fixtures so an unsupported GPU skips
+    without building.
+    """
+    arch = (hipblaslt_heuristic_gpu_arch or "").split(":", 1)[0]
+    if arch not in ("gfx942", "gfx950") and not arch.startswith("gfx1250"):
+        pytest.skip(
+            f"hipBLASLt heuristic workspace test runs only on gfx942, gfx950 and gfx1250, not {arch or 'no GPU'}"
+        )
 
 
 @pytest.fixture(scope="session")
