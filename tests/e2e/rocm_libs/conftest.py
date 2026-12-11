@@ -23,9 +23,11 @@ Build output layout::
 from __future__ import annotations
 
 import contextlib
+import json
 import logging
 import os
 import pathlib
+import shlex
 
 import pytest
 
@@ -45,8 +47,39 @@ _HIPBLAS_LIBRARIES_REPO = "https://github.com/ROCm/rocm-libraries.git"
 _HIPBLAS_SPARSE_PROJECT = "projects/hipblas"
 # Sentinel binary: its presence means all samples were built successfully
 _HIPBLAS_SAMPLE_SENTINEL = "hipblas-example-sgemm"
-# Default branch — override with HIPBLAS_LIBRARIES_REF env var when needed
-_HIPBLAS_LIBRARIES_REF = os.environ.get("HIPBLAS_LIBRARIES_REF", "develop")
+
+
+def _resolve_hipblas_libraries_ref(rock_dir: str, cmake_executor) -> str:
+    """Pick the rocm-libraries ref for the hipBLAS samples build.
+
+    ``HIPBLAS_LIBRARIES_REF`` if set, else the commit the installed ROCm was built
+    from (TheRock manifest ``pin_sha``), else ``develop`` for installs without a
+    manifest.
+    """
+    override = os.environ.get("HIPBLAS_LIBRARIES_REF")
+    if override:
+        return override
+    manifest = f"{rock_dir}/share/therock/therock_manifest.json"
+    if cmake_executor is not None:
+        result = cmake_executor.run(f"cat {shlex.quote(manifest)}", timeout=60)
+        raw = result.stdout if result.ok else None
+    else:
+        try:
+            raw = pathlib.Path(manifest).read_text()
+        except OSError:
+            raw = None
+    if raw:
+        try:
+            for sm in json.loads(raw).get("submodules", []):
+                if sm.get("submodule_name") == "rocm-libraries" or "rocm-libraries" in sm.get("submodule_url", ""):
+                    sha = sm.get("pin_sha")
+                    if sha:
+                        logger.info("hipBLAS samples: pinning rocm-libraries to manifest commit %s", sha)
+                        return sha
+        except ValueError as exc:
+            logger.warning("hipBLAS samples: TheRock manifest is not valid JSON (%s)", exc)
+    logger.warning("hipBLAS samples: no rocm-libraries pin_sha in %s; building from 'develop'", manifest)
+    return "develop"
 
 
 def check_rocblas_library(rock_dir: str, remote: bool = False, cmake_executor=None) -> None:
@@ -283,8 +316,18 @@ def hip_mempool_env(target_executor, ld_path: dict, hip_mempool_probe_binary: st
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def hipblas_samples_bin_dir(_os_deps_autouse, request: pytest.FixtureRequest) -> str:
+    """Return the hipBLAS samples folder, resolved after the test's ``__OS_DEPS__`` install.
+
+    The session build runs lazily from here so the Fortran compiler the samples
+    need is installed before the first cmake configure.
+    """
+    return request.getfixturevalue("_hipblas_samples_session_dir")
+
+
 @pytest.fixture(scope="session")
-def hipblas_samples_bin_dir(
+def _hipblas_samples_session_dir(
     rock_dir: str,
     compiler_build_dir: str,
     framework_config,
@@ -298,9 +341,9 @@ def hipblas_samples_bin_dir(
     Resolution order:
 
     1. ``rock_dir/bin`` -- binaries shipped with the ``hipblas-samples`` package.
-    2. Build from source using a sparse clone of ``ROCm/rocm-libraries`` via
-       ``external_build.clone_repo`` + the framework's ``cmake_build_dir`` factory,
-       which injects the ROCm compiler toolchain and explicit GPU arch.
+    2. Build only the samples (``SKIP_LIBRARY``) against the hipBLAS in
+       ``rock_dir``, from a sparse clone of ``ROCm/rocm-libraries`` at the
+       installed ROCm's commit (see ``_resolve_hipblas_libraries_ref``).
 
     Returns:
         Absolute path to the directory containing the sample binaries.
@@ -329,11 +372,12 @@ def hipblas_samples_bin_dir(
 
     build_timeout = float(framework_config.therock.build_timeout_secs)
 
-    dest = pathlib.Path(compiler_build_dir) / "rocm_libs" / "hipblas_samples" / "rocm-libraries"
+    ref = _resolve_hipblas_libraries_ref(rock_dir, cmake_executor)
+    # One checkout per ref: a reused checkout lacks a commit the pin has moved to.
     repo_dir = external_build.clone_repo(
         _HIPBLAS_LIBRARIES_REPO,
-        dest,
-        ref=_HIPBLAS_LIBRARIES_REF,
+        pathlib.Path(compiler_build_dir, "rocm_libs", "hipblas_samples", f"rocm-libraries-{ref.replace('/', '_')}"),
+        ref=ref,
         sparse_subtree=_HIPBLAS_SPARSE_PROJECT,
         timeout=build_timeout,
     )
@@ -349,6 +393,9 @@ def hipblas_samples_bin_dir(
         gpu_arch=gpu_arch,
         gpu_arch_var="AMDGPU_TARGETS",
         extra_cmake_args=[
+            # Link the samples against the installed hipBLAS, not a source build of it.
+            "-DSKIP_LIBRARY=ON",
+            f"-DHIPBLAS_LIBRARY_DIR={rock_dir}",
             "-DBUILD_CLIENTS_SAMPLES=ON",
             "-DBUILD_CLIENTS_TESTS=OFF",
             "-DBUILD_CLIENTS_BENCHMARKS=OFF",
