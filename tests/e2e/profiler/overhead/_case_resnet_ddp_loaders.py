@@ -1,0 +1,137 @@
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Vision training with a heavy input pipeline: ResNet-50 DDP on every GPU (up to 8), 8 data-loader workers per GPU with
+CPU augmentation (drivers/resnet_ddp.py), with fork and with forkserver workers.
+
+Configurations, 60 timed steps each, each job limited to 1,200 s: unprofiled (fork, forkserver); rocprofv3
+--kernel-trace wrapping every rank (fork, forkserver; per-process output); a torch.profiler schedule window in the
+script (fork). The area's rounds (``_rounds.run_rounds``): one discarded unprofiled warm-up job, then at least 3 rounds
+of the five configurations in a seeded random order per round, up to 5 while an interval straddles its limit. A job's
+value is its images per second over the timed steps; intervals are Student-t intervals on the paired per-round ratios
+(rate metric: unprofiled / profiled - 1). Oracle: every configuration exits 0 with a finite loss; every kernel-trace job
+has kernel records inside the timed steps (the driver's CLOCK_BOOTTIME span) from every rank and no rank holds fewer
+than 98% of the median rank's; images per second under kernel trace within 5% of unprofiled (fork); the torch.profiler
+window costs at most 1% over the run (the area's limit outside a window, the window being 5 of 60 steps); PASS when the
+interval's upper end is within the limit, FAIL when its lower end is above it, else INCONCLUSIVE. Data-loader wait, node
+CPU seconds, start-up and finalization are reported. forkserver workers under rocprofv3 are a known defect (they abort
+with a TypeError raised in signal.signal): a failed kernel_forkserver job is known only when the unprofiled forkserver
+jobs passed and its output shows that TypeError, else new.
+"""
+
+from __future__ import annotations
+
+import re
+
+from tests.common.profiler.verdict import Finding, Verdict
+from tests.e2e.profiler import _rounds as rounds
+from tests.e2e.profiler._context import CaseContext
+from tests.e2e.profiler.overhead._util import (
+    drivers,
+    field,
+    first_line,
+    kernel_loss,
+    med,
+    phase_report,
+    phases,
+    rank_counts,
+    ranks,
+    torch_check,
+    torchrun,
+    window_records,
+)
+
+KNOWN_KEYS = ("forkserver_workers_crash",)
+CONFIGS = (
+    ("none_fork", "fork", "0", False),
+    ("none_forkserver", "forkserver", "0", False),
+    ("kernel_fork", "fork", "0", True),
+    ("kernel_forkserver", "forkserver", "0", True),
+    ("tprof_fork", "fork", "1", False),
+)
+LIMITS = {"kernel": 5.0, "tprof": rounds.OUTSIDE_LIMIT}
+# the forkserver defect's signature in a worker's traceback (rocprofv3's C-level handlers make signal.getsignal()
+# return None, and the forkserver restores the handlers it saved)
+SIGNAL_TYPEERROR = re.compile(r"TypeError: signal handler must be signal\.SIG_IGN, signal\.SIG_DFL, or a callable")
+
+
+def judge(n: int, jobs: list[dict], signature: dict[str, bool] | None = None) -> Verdict:
+    """jobs: {"mode" (a configuration tag), "round", "rc", "line", "ips", "per_rank" (kernel jobs: records in the timed
+    steps per process), "startup_s", "finalize_s"}; signature: per failed job, whether its output had the forkserver
+    TypeError."""
+    bad: list[str] = []
+    for j in jobs:
+        job = f"{j['mode']}_run{j['round']}"
+        if j["rc"] != 0 or field(j["line"], "finite") != "True":
+            bad.append(f"{job}:rc={j['rc']}")
+        elif j["mode"].startswith("kernel_"):
+            bad += [f"{job}_{p}" for p in kernel_loss(rank_counts(j.get("per_rank") or {}, n))]
+    good = [j for j in jobs if j["rc"] == 0 and field(j["line"], "finite") == "True"]
+    none = [j for j in good if j["mode"] == "none_fork"]
+    ev = {
+        "world": n,
+        "images_per_s": med(j["ips"] for j in none),
+        "python": next((field(j["line"], "python") for j in good), "?"),
+        "loader_wait_ms": med(field(j["line"], "loader_wait_ms") for j in none),
+        "cpu_s": med(field(j["line"], "cpu_s") for j in none),
+    }
+    pev, reported = phase_report(jobs, ("none_fork", "kernel_fork", "tprof_fork"), base="none_fork")
+    ev.update(pev)
+    comps = {
+        "kernel_overhead": rounds.evaluate(good, "none_fork", "kernel_fork", "ips", LIMITS["kernel"], kind="rate"),
+        "tprof_window_over_the_run": rounds.evaluate(
+            good, "none_fork", "tprof_fork", "ips", LIMITS["tprof"], kind="rate"
+        ),
+    }
+    control_ok = not any(x.startswith("none_forkserver_run") for x in bad)
+    sig = signature or {}
+
+    def known(x: str) -> str | None:
+        job = x.split(":")[0]
+        return (
+            "forkserver_workers_crash"
+            if job.startswith("kernel_forkserver_run") and control_ok and sig.get(job)
+            else None
+        )
+
+    findings = [Finding(x.split(":")[0], "failed", x, known(x)) for x in bad]
+    v = rounds.conclude(findings, comps, evidence_=ev, reported=reported)
+    if control_ok and any(j["mode"] == "kernel_forkserver" for j in jobs):
+        v.mark_checked("forkserver_workers_crash")  # the forkserver configuration ran with a passing control
+    return v
+
+
+def run(ctx: CaseContext) -> Verdict:
+    bad = torch_check(ctx, "import torchvision", "torchvision")
+    if bad:
+        return bad
+    n = ranks(ctx)
+    sig: dict[str, bool] = {}
+    cfg = {c[0]: c for c in CONFIGS}
+
+    def one(tag: str, r: int) -> dict:
+        _, method, tp, prof = cfg[tag]
+        out = ctx.path(f"t_{tag}_{r}")
+        pre = [ctx.rocprofv3, "--kernel-trace", "-d", f"{out}/%pid%", "-o", "run", "--"] if prof else []
+        cmd = torchrun(ctx, n, pre, [drivers(ctx, "resnet_ddp.py"), method, tp, "60"], (29600, 300))
+        rr = ctx.run(cmd, cwd=ctx.work, timeout=1200, label=f"{tag}_{r}")
+        line = first_line(rr.output, "RESNET")
+        per = {k: v.get("kernel", 0) for k, v in window_records(ctx, out, line).items()} if prof else {}
+        ctx.rm(out)
+        ctx.log(f"{tag} run {r}: rc={rr.rc} kernels_per_process={per} {line}")
+        if rr.rc != 0 or field(line, "finite") != "True":
+            sig[f"{tag}_run{r}"] = bool(SIGNAL_TYPEERROR.search(rr.output))
+        return {
+            "mode": tag,
+            "round": r,
+            "rc": rr.rc,
+            "line": line,
+            "ips": field(line, "images_per_s"),
+            "per_rank": per,
+            **phases(line, rr.duration),
+        }
+
+    _, v = rounds.run_rounds(
+        ctx.log, tuple(cfg), one, lambda js: judge(n, js, sig), warmup=("none_fork",), tag="resnet"
+    )
+    return v
