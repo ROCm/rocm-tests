@@ -366,6 +366,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # rocprof-compute roofline HTML stable-frame check: profiles two kernels and
+    # verifies both reports share one machine-fixed decade-aligned frame.
+    "tests/e2e/system_tools/rocprof_compute": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # System tools (rocminfo, amd-smi, etc.): validate ROCm stack enumeration and diagnostics.
     "tests/e2e/system_tools": [
         "hw.gpu",
