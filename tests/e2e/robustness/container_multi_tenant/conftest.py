@@ -41,8 +41,14 @@ def docker_image(target_executor, gpu_arch, rock_dir: str) -> str:
     """
     arch = gpu_arch or _detect_gpu_arch(target_executor, rock_dir)
 
-    build_ctx = shlex.quote(str(_TEST_AREA_DIR))
-    dockerfile = shlex.quote(str(_TEST_AREA_DIR / "src" / "Dockerfile"))
+    executor = next(iter(target_executor))
+    if hasattr(executor, "upload_tree"):
+        remote_test_area = PurePosixPath(executor.upload_tree(str(_TEST_AREA_DIR)))
+        build_ctx = shlex.quote(str(remote_test_area))
+        dockerfile = shlex.quote(str(remote_test_area / "src" / "Dockerfile"))
+    else:
+        build_ctx = shlex.quote(str(_TEST_AREA_DIR))
+        dockerfile = shlex.quote(str(_TEST_AREA_DIR / "src" / "Dockerfile"))
     arch_q = shlex.quote(arch)
     image_q = shlex.quote(_IMAGE_NAME)
 

@@ -24,8 +24,6 @@ import uuid
 
 import pytest
 
-from framework.executors import SshExecutor
-
 logger = logging.getLogger(__name__)
 
 _PCI_BUS_ID_RE = re.compile(r"[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-9a-f]", re.IGNORECASE)
@@ -82,7 +80,7 @@ def _docker_common(
 def _stage_gpu_info_script(target_executor) -> str:
     """Make the HIP probe script available on the executor host."""
     executor = next(iter(target_executor))
-    if isinstance(executor, SshExecutor):
+    if hasattr(executor, "upload_tree"):
         remote_src = executor.upload_tree(str(_HIP_GPU_INFO_SCRIPT.parent))
         return str(PurePosixPath(remote_src) / _HIP_GPU_INFO_SCRIPT.name)
     return str(_HIP_GPU_INFO_SCRIPT)
