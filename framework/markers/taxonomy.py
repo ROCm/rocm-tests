@@ -211,6 +211,18 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # GROMACS HIP MPI functional suite: third-party build of UCX, Open MPI, and
+    # GROMACS with GMX_GPU=HIP, then ctest. layer.math_lib: the library's own
+    # HIP kernels are the thing validated. ci.weekly: the dependency build plus
+    # ctest exceeds the 30 min nightly threshold — runtime.soak pairs with
+    # ci.weekly per taxonomy. The build uses apt, so the test skips non-Debian.
+    "tests/e2e/hpc/gromacs": [
+        "hw.gpu",
+        "layer.math_lib",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # RAJA HIP unit suite (raja_ut): third-party CMake build of LLNL/RAJA with
     # ENABLE_HIP, then ctest. layer.math_lib: the library's own HIP kernels are
     # the thing validated. ci.weekly: clone + full ctest exceeds the 30 min
@@ -301,6 +313,14 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     # amd-smi event tests: GPU reset event correctness and concurrency.
     # Weekly cadence (destructive reset); runtime.* is per test function.
     "tests/e2e/system_tools/amd_smi/events": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # GPU robustness tests exercise long-running runtime stability scenarios.
+    "tests/e2e/robustness": [
         "hw.gpu",
         "layer.runtime",
         "ci.weekly",
