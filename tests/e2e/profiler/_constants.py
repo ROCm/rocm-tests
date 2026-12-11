@@ -16,11 +16,15 @@ SRC_DIR = "tests/e2e/profiler/src"
 BUILD_SUBDIR = "profiler"
 KEEP_OUTPUTS_ENV = "ROCM_TEST_PROFILER_KEEP_OUTPUTS"
 REPEATS_ENV = "ROCM_TEST_PROFILER_REPEATS"
-# controller variables forwarded to the node (output pruning, harness checks of the clock-gap logic, ignored monitors)
+# controller variables forwarded to the node (output pruning, harness checks of the clock-gap logic, ignored monitors,
+# the per-boot SPM session budget)
 FORWARDED_ENV = (
     "ROCM_TEST_PROFILER_KEEP_OUTPUTS",
     "ROCM_TEST_PROFILER_CLOCK_GAP_S",
     "ROCM_TEST_PROFILER_IGNORE_GPU_PROCS",
+    "ROCM_TEST_PROFILER_SPM_BUDGET_FILE",
+    "ROCM_TEST_PROFILER_SPM_BUDGET_LOCK",
+    "ROCM_TEST_PROFILER_SPM_MAX",
 )
 LEFTOVER_WAIT_S = 120.0
 
@@ -48,9 +52,113 @@ class ProfilerCase:
     runtime: str = "medium"
     stall: float = 600.0
     risky: bool = False
+    gpus: int | str = 1  # >1 or "all": hw.multi_gpu with gpu_count
+    optional: tuple[str, ...] = ()  # programs a case can do without (built only when their libraries exist)
 
 
 CASES: tuple[ProfilerCase, ...] = (
+    ProfilerCase(
+        "rpo_301_concurrent_counter_sessions",
+        "_case_concurrent_counter_sessions",
+        "device-wide counting session next to one and two rocprofv3 --pmc users, both orders; two device sessions",
+        binaries=("pmc_fixed",),
+        root=True,
+        runtime="medium",
+        stall=900.0,
+    ),
+    ProfilerCase(
+        "rpo_302_att_consecutive_multi_gpu",
+        "_case_att_consecutive_multi_gpu",
+        "--att-consecutive-kernels with --att-gpu-index 0 on every GPU of the node, 40 runs: no reset, no crash",
+        binaries=("att_mgpu",),
+        root=True,
+        runtime="soak",
+        stall=1800.0,
+        risky=True,
+        gpus="all",
+    ),
+    ProfilerCase(
+        "rpo_303_att_kernel_selection",
+        "_case_att_kernel_selection",
+        "thread-trace kernel selection: regex, exclude, name formats, iteration ranges, invalid input; consecutive "
+        "kernels",
+        binaries=("att_sel",),
+        runtime="medium",
+        stall=600.0,
+    ),
+    ProfilerCase(
+        "rpo_304_att_gpu_index_visible",
+        "_case_att_gpu_index_visible",
+        "--att-gpu-index against ROCR_VISIBLE_DEVICES (one GPU; two GPUs in reverse order, kernels on HIP device 1)",
+        binaries=("att_dev",),
+        runtime="fast",
+        stall=300.0,
+        gpus="all",
+    ),
+    ProfilerCase(
+        "rpo_305_att_target_cu",
+        "_case_att_target_cu",
+        "small-kernel thread trace forced onto the traced CU; a target CU that does not exist",
+        binaries=("att_big",),
+        ci="weekly",
+        runtime="fast",
+        stall=300.0,
+    ),
+    ProfilerCase(
+        "rpo_306_pmc_perfetto_scaling",
+        "_case_pmc_perfetto_scaling",
+        "--pmc Perfetto output at 250, 500 and 1,000 dispatches; rocpd convert; per-dispatch values across four "
+        "outputs",
+        binaries=("counter_dispatch",),
+        runtime="medium",
+        stall=900.0,
+    ),
+    ProfilerCase(
+        "rpo_307_spi_csn_wave_streams",
+        "_case_spi_csn_wave_streams",
+        "SQ_WAVES and rocprof-compute's Total Wavefronts counters per dispatch on 4 HIP streams",
+        binaries=("spi_streams",),
+        ci="weekly",
+        runtime="fast",
+        stall=300.0,
+    ),
+    ProfilerCase(
+        "rpo_308_pmc_rows_large_solver",
+        "_case_pmc_rows_large_solver",
+        "rocSOLVER LU and eigensolver under --kernel-trace --pmc: solver result judged, missing counter rows reported",
+        optional=("solver_big",),
+        runtime="medium",
+        stall=3600.0,
+    ),
+    ProfilerCase(
+        "rpo_309_spm_interval_output",
+        "_case_spm_interval_output",
+        "SPM sample interval and counter options: usage error or data, SPM rows per dispatch, cost against --pmc",
+        binaries=("pmc_fixed",),
+        runtime="medium",
+        stall=900.0,
+        risky=True,
+        gpus=2,
+    ),
+    ProfilerCase(
+        "rpo_351_module_unload_wait",
+        "_case_module_unload_wait",
+        "hipModuleUnload while another module's kernel waits for the host: no profiler, kernel, kernel + copy, "
+        "system trace",
+        binaries=("unload_wait", "unload_wait_module.hsaco"),
+        ci="weekly",
+        runtime="fast",
+        stall=600.0,
+    ),
+    ProfilerCase(
+        "rpo_352_fork_during_signal_flush",
+        "_case_fork_during_signal_flush",
+        "raise(SIGTERM), then fork 400 children from 8 threads under --kernel-trace: no child may be left",
+        binaries=("fork_flush",),
+        ci="weekly",
+        runtime="medium",
+        stall=900.0,
+    ),
     ProfilerCase(
         "rpo_364_tmp_dir_unwritable",
         "_case_tmp_dir_unwritable",
@@ -179,6 +287,46 @@ CASES: tuple[ProfilerCase, ...] = (
 
 # Known product defects, by the key the cases tag findings with (plain-English descriptions).
 KNOWN_DEFECTS: dict[str, str] = {
+    "concurrent_counter_sessions": (
+        "a device-wide counting session next to rocprofv3 --pmc users on the same GPU reads too few waves and the "
+        "users' per-dispatch values go wrong; two --pmc users on one GPU get wrong values; no conflict message"
+    ),
+    "att_consecutive_reset": (
+        "rocprofv3 --att --att-consecutive-kernels on a multi-GPU node can time out GPU 0's queue preemption, after "
+        "which the driver resets every GPU of the node and the application dies with SIGBUS"
+    ),
+    "att_selection_invalid_input": (
+        "rocprofv3 --att kernel selection: an invalid --kernel-include-regex aborts the application, and the iteration "
+        "ranges [4-2] and [0] are accepted without a message"
+    ),
+    "perfetto_counter_scaling": (
+        "rocprofv3 --pmc Perfetto output grows with the square of the dispatch count; rocpd convert -f pftrace "
+        "writes the same count, puts the whole-run total in every non-zero sample and can lose packets without a report"
+    ),
+    "wavefront_metric_one_pipe": (
+        "rocprof-compute's Total Wavefronts metric on this GPU uses SPI_CSN_WAVE, which counts compute pipe 0 only, so "
+        "kernels on HIP streams whose queue is on another pipe read 0 waves"
+    ),
+    "spm_options": (
+        "rocprofv3 SPM: no --spm-sample-interval, or an interval without a unit (the documented example's form), "
+        "aborts the running application instead of being refused before it starts; a counter without SPM support is "
+        "dropped without a message naming it"
+    ),
+    "spm_interval_range": (
+        "rocprofv3 SPM: an interval outside the advertised range aborts the running application instead of being "
+        "refused before it starts"
+    ),
+    "spm_first_launch_only": (
+        "with thread trace armed, even only on another GPU, SPM samples only each kernel's first launch"
+    ),
+    "module_unload_waits": (
+        "under rocprofv3 --kernel-trace (inline queue path) hipModuleUnload waits for an unrelated kernel still "
+        "running in the process"
+    ),
+    "fork_during_signal_flush": (
+        "children forked while rocprofv3 flushes after a termination signal can stay blocked in the profiler's fork "
+        "handler, keeping /dev/kfd open"
+    ),
     "tmpdir_unwritable": (
         "rocprofv3 with its temporary-file directory not writable (the current directory, or a .rocprofv3 there left "
         "read-only): the application finishes, then rocprofv3's finalization aborts it and every record is lost; with "
