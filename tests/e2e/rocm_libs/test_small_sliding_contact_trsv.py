@@ -9,8 +9,6 @@ Binary: tests/e2e/rocm_libs/src/small_sliding_contact.cpp
 Checks: "PASSED" in stdout.
 """
 
-import os
-
 import pytest
 
 
@@ -18,18 +16,12 @@ import pytest
 @pytest.mark.runtime.fast
 def test_small_sliding_contact_trsv(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     small_sliding_contact_binary: str,
     rocblas_library_guard,
 ):
     """Validate rocBLAS big-batch STRSV for contact mechanics (N=3, batch=100K)."""
-    if os.name == "nt":
-        # cmd.exe: no ``env`` command and no LD_LIBRARY_PATH. The runtime DLLs are
-        # copied next to the binary by the build, and the SDK ``bin`` is on PATH.
-        command = f'"{small_sliding_contact_binary}" 3 100000'
-    else:
-        ld = ld_path["LD_LIBRARY_PATH"]
-        command = f"env LD_LIBRARY_PATH={ld} {small_sliding_contact_binary} 3 100000"
+    command = binary_cmd(small_sliding_contact_binary, "3 100000")
     result = target_executor.run(command, timeout=300.0)
     assert result.ok, (
         f"small_sliding_contact_trsv failed (exit={result.exit_code}):\n"
