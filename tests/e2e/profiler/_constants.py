@@ -1,0 +1,260 @@
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""Case table and known-defect descriptions of the profiler defect-regression tests.
+
+Each case is one test item; its id carries the case's fixed scenario number (``rpo_<n>_<name>``). ``ci`` is ``nightly``
+only for cases that need no privileges, one GPU and a few minutes; the rest run weekly or by hand.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+
+SRC_DIR = "tests/e2e/profiler/src"
+BUILD_SUBDIR = "profiler"
+KEEP_OUTPUTS_ENV = "ROCM_TEST_PROFILER_KEEP_OUTPUTS"
+REPEATS_ENV = "ROCM_TEST_PROFILER_REPEATS"
+# controller variables forwarded to the node (output pruning, harness checks of the clock-gap logic, ignored monitors)
+FORWARDED_ENV = (
+    "ROCM_TEST_PROFILER_KEEP_OUTPUTS",
+    "ROCM_TEST_PROFILER_CLOCK_GAP_S",
+    "ROCM_TEST_PROFILER_IGNORE_GPU_PROCS",
+)
+LEFTOVER_WAIT_S = 120.0
+
+
+def repeats(default: int) -> int:
+    """Runs per repeated config: ROCM_TEST_PROFILER_REPEATS overrides the case's default."""
+    v = os.environ.get(REPEATS_ENV, "").strip()
+    return int(v) if v.isdigit() and int(v) > 0 else default
+
+
+@dataclass(frozen=True)
+class ProfilerCase:
+    """One defect-regression case."""
+
+    id: str
+    module: str
+    description: str
+    binaries: tuple[str, ...] = ()
+    torch: bool = False
+    root: bool = False
+    attach: bool = False  # attaches a profiler to a running process (ptrace): not applicable where ptrace is refused
+    # known-defect keys the case can report; None: the keys of the known-defect tables its module names
+    known: tuple[str, ...] | None = None
+    ci: str = "weekly"
+    runtime: str = "medium"
+    stall: float = 600.0
+    risky: bool = False
+
+
+CASES: tuple[ProfilerCase, ...] = (
+    ProfilerCase(
+        "rpo_364_tmp_dir_unwritable",
+        "_case_tmp_dir_unwritable",
+        "rocprofv3 with an unwritable temporary-file directory: records complete or the run refused up front with a "
+        "message naming the directory; ROCPROF_TMPDIR as the workaround; rocprofv3 --doctor must see the problem",
+        binaries=("interaction_probe",),
+        ci="weekly",
+        runtime="fast",
+        stall=600.0,
+    ),
+    ProfilerCase(
+        "rpo_365_thread_launch_selected_regions",
+        "_case_thread_launch_selected_regions",
+        "kernel launches from a second thread under --selected-regions: GPU atomic counter equals launches, no hang, "
+        "no records outside regions",
+        binaries=("thread_regions",),
+        ci="weekly",
+        runtime="medium",
+        stall=600.0,
+    ),
+    ProfilerCase(
+        "rpo_366_attach_new_queues",
+        "_case_attach_new_queues",
+        "live attach: 50 counted kernels on queues that exist at attach and on queues created after it",
+        binaries=("attach_queues",),
+        root=True,
+        attach=True,
+        runtime="medium",
+        stall=600.0,
+    ),
+    ProfilerCase(
+        "rpo_370_fork_child_buffer_file",
+        "_case_fork_child_buffer_file",
+        "a fork child that ends normally must not take its parent's rocprofv3 HIP API records with it",
+        binaries=("fork_child_exit",),
+        ci="nightly",
+        runtime="medium",
+        stall=600.0,
+    ),
+    ProfilerCase(
+        "rpo_371_attach_getenv_thread",
+        "_case_attach_getenv_thread",
+        "rocprofv3 --attach while another thread of the target reads the environment: target survives, 10 records",
+        binaries=("attach_getenv_target",),
+        root=True,
+        attach=True,
+        runtime="fast",
+        stall=300.0,
+    ),
+    ProfilerCase(
+        "rpo_372_att_buffer_full",
+        "_case_att_buffer_full",
+        "thread-trace buffer limits on one long dispatch: a full buffer must be reported, a small one must not abort",
+        binaries=("att_long",),
+        ci="weekly",
+        runtime="medium",
+        stall=900.0,
+    ),
+    ProfilerCase(
+        "rpo_373_proton_late_import_trace",
+        "_case_proton_late_import_trace",
+        "Triton Proton imported after PyTorch used the GPU: rocprofv3, Proton and torch.profiler keep every record",
+        torch=True,
+        ci="nightly",
+        runtime="medium",
+        stall=900.0,
+    ),
+    ProfilerCase(
+        "rpo_374_proton_late_import_exit",
+        "_case_proton_late_import_exit",
+        "Triton Proton imported after PyTorch used the GPU: the process exits 0 after its checked work",
+        torch=True,
+        ci="nightly",
+        runtime="medium",
+        stall=600.0,
+    ),
+    ProfilerCase(
+        "rpo_375_attach_sync_output_exit",
+        "_case_attach_sync_output_exit",
+        "rocprofv3 --attach with and without --attach-sync-output: a target exiting during its detach output",
+        binaries=("attach_target",),
+        root=True,
+        attach=True,
+        runtime="medium",
+        stall=600.0,
+    ),
+    ProfilerCase(
+        "rpo_376_roc_global_cu_mask",
+        "_case_roc_global_cu_mask",
+        "HIP ROC_GLOBAL_CU_MASK against ROCr HSA_CU_MASK for the same CUs (no profiler)",
+        binaries=("cu_mask_check",),
+        ci="nightly",
+        runtime="fast",
+        stall=300.0,
+    ),
+    ProfilerCase(
+        "rpo_377_avail_sq_waves_description",
+        "_case_avail_sq_waves_description",
+        "the SQ_WAVES description rocprofiler-sdk shows: restored waves mentioned, no 'sum = waves started' claim",
+        ci="nightly",
+        runtime="fast",
+        stall=300.0,
+    ),
+    ProfilerCase(
+        "rpo_378_kineto_suspend_clock_gap",
+        "_case_kineto_suspend_clock_gap",
+        "torch.profiler kernels and copies on a host suspended since boot, next to rocprofv3 (not applicable without "
+        "a suspend since boot)",
+        torch=True,
+        known=("kineto_clock_gap",),
+        ci="nightly",
+        runtime="fast",
+        stall=600.0,
+    ),
+    ProfilerCase(
+        "rpo_378_kineto_suspend_clock_gap_after_suspend",
+        "_case_kineto_suspend_clock_gap",
+        "the same after one suspend-to-idle cycle of the host (rtcwake -m freeze -s 10) when it has no gap yet",
+        torch=True,
+        known=("kineto_clock_gap",),
+        runtime="fast",
+        stall=600.0,
+        risky=True,
+    ),
+)
+
+# Known product defects, by the key the cases tag findings with (plain-English descriptions).
+KNOWN_DEFECTS: dict[str, str] = {
+    "tmpdir_unwritable": (
+        "rocprofv3 with its temporary-file directory not writable (the current directory, or a .rocprofv3 there left "
+        "read-only): the application finishes, then rocprofv3's finalization aborts it and every record is lost; with "
+        ".rocprofv3 present the only message is 'mmap failed with errno 22'"
+    ),
+    "doctor_tmpdir": (
+        "rocprofv3 --doctor reports no filesystem problem for a read-only .rocprofv3 directory, or with "
+        "ROCPROF_OUTPUT_PATH set elsewhere, although every profiled run from that directory aborts"
+    ),
+    "selected_regions_other_thread": (
+        "rocprofv3 --kernel-trace with --selected-regions (or --marker-trace) and roctxProfilerResume/Pause on one "
+        "thread loses kernels another thread launched successfully, or hangs"
+    ),
+    "attach_new_queue": (
+        "a live rocprofv3 --attach with --kernel-trace records no kernel dispatched on a queue created after the "
+        "attach (new stream, non-blocking stream, the null stream's first queue)"
+    ),
+    "fork_handler_deadlock": (
+        "a child forked under rocprofv3 can deadlock in rocprofiler-sdk's fork handler (also with "
+        "--disable-signal-handlers), and its parent waits for it"
+    ),
+    "fork_child_buffer": (
+        "with HIP compiler API tracing a fork child that ends normally deletes its parent's temporary buffer file: the "
+        "parent aborts at exit (ring_buffer mmap EINVAL) and its HIP API records are lost"
+    ),
+    "attach_getenv_crash": (
+        "rocprofv3 --attach crashes a target with SIGSEGV while another of its threads reads the environment: the "
+        "injected attach call runs setenv() in the running multi-threaded process (glibc 2.40 and older)"
+    ),
+    "att_buffer_full_silent": (
+        "with every shader engine traced, a full thread-trace buffer cuts the trace with no buffer-full message (only "
+        "the decoder's 'Data Lost' / 'Wave incomplete')"
+    ),
+    "att_small_buffer_abort": (
+        "a thread-trace buffer whose per-shader-engine share is below 128 KB aborts the application instead of being "
+        "refused before start-up"
+    ),
+    "proton_late_rocprofv3": (
+        "after a late `import triton.profiler` (PyTorch already used the GPU) rocprofv3 --kernel-trace records no "
+        "kernel dispatched after the import"
+    ),
+    "proton_late_no_data": (
+        "after a late `import triton.profiler` Proton records kernel names without counts and torch.profiler records "
+        "no GPU kernels"
+    ),
+    "proton_late_exit_abort": (
+        "a code object loaded after a late `import triton.profiler` makes the process abort at exit with "
+        "std::out_of_range (unordered_map::at) in rocprofiler-sdk's code-object teardown"
+    ),
+    "attach_exit_during_detach": (
+        "a target that exits while its rocprofv3 detach output is being written aborts and loses its output (with or "
+        "without --attach-sync-output; with it also later children of a process tree), while rocprofv3 prints "
+        "':: success' and exits 0"
+    ),
+    "roc_global_cu_mask": (
+        "HIP ROC_GLOBAL_CU_MASK: on GPUs with fewer than 32 CUs every mask makes hipGetDeviceCount fail; on larger "
+        "GPUs masks longer than 8 hex digits run on the wrong CUs (HSA_CU_MASK for the same CUs is right)"
+    ),
+    "sq_waves_description": (
+        "rocprofiler-sdk's SQ_WAVES description says that a sum of SQ_WAVES values is the number of waves the "
+        "application started and does not mention restored waves, which the counter includes"
+    ),
+    "kineto_clock_gap": (
+        "on a host that was suspended since boot torch.profiler drops every GPU kernel and copy: Kineto maps "
+        "rocprofiler-sdk's CLOCK_BOOTTIME time stamps with a CLOCK_MONOTONIC offset"
+    ),
+}
+
+# Keys that tag a failure only under a node condition (a host suspended since boot), not because the case's own check
+# failed: a run without them says nothing about the defect, so they are not among a case's expected keys unless the
+# case declares them (``ProfilerCase.known``).
+CONDITIONAL_KNOWN: frozenset[str] = frozenset({"kineto_clock_gap"})
+
+# Keys of races that a run that checked them can simply not hit: when not seen they are logged as "not seen in this run
+# (intermittent)", not listed among the known defects not reproduced (tests/common/profiler/verdict.py).
+INTERMITTENT_KNOWN: frozenset[str] = frozenset({"fork_handler_deadlock", "attach_getenv_crash"})
+
+# Key of a stall whose recorded stacks show a fork child inside rocprofiler-sdk's fork handler (see run_case).
+FORK_HANDLER_KEY = "fork_handler_deadlock"
