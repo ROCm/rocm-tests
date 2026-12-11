@@ -184,7 +184,8 @@ target_include_directories(hip_complex_her2 PRIVATE "${ROCM_PATH}/include")
 target_link_libraries(hip_complex_her2 PRIVATE hip::host ${ROCBLAS_LIBS})
 # Binary 6: MIOpen non-packed / non-trivially-strided (NP-NTS) tensor convolution test.
 add_executable(miopen_np_nts_tensors miopen_np_nts_tensors.cpp)
-target_compile_options(miopen_np_nts_tensors PRIVATE -O2 "--offload-arch=${GPU_ARCH}")
+# -O3 is hipcc's default optimization level.
+target_compile_options(miopen_np_nts_tensors PRIVATE -O3 "--offload-arch=${GPU_ARCH}")
 target_include_directories(miopen_np_nts_tensors PRIVATE "${ROCM_PATH}/include")
 target_link_directories(miopen_np_nts_tensors PRIVATE "${ROCM_PATH}/lib")
 target_link_libraries(miopen_np_nts_tensors PRIVATE hip::host MIOpen)

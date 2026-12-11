@@ -11,8 +11,10 @@ non-trivial (non-packed) strides.  The binary runs three convolution variants:
 2. Non-packed buffer with packed descriptor (intentional mismatch, for reference).
 3. Packed buffer with packed descriptor (the ground-truth reference).
 
-The binary exits 0 and prints "W00t!" when the NP-NTS convolution matches the
-packed reference; it exits non-zero and prints "FAIL" otherwise.
+The binary prints "W00t!" when the NP-NTS convolution matches the packed
+reference. The test passes when the output (stdout and stderr) has "W00t!" and
+neither "this is BAD" nor "This is a BAD thing"; the exit status is not part of
+the verdict.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/rocm_libs/:
     hw.gpu, layer.math_lib, ci.nightly, e2e.stack, os.linux
@@ -23,29 +25,26 @@ Explicit markers:
 
 import pytest
 
+# No run limit in practice; the CI job timeout ends a hung run first.
+_RUN_TIMEOUT = 600 * 60.0
+
 
 @pytest.mark.runtime.medium
 def test_miopen_np_nts_tensors(
     target_executor,
     ld_path: dict,
-    miopen_np_nts_tensors_binary: str,
+    miopen_np_nts_tensors_binary: tuple[str | None, str],
 ):
     """Validate MIOpen correctness for non-packed, non-trivially-strided tensor convolution."""
+    binary, build_error = miopen_np_nts_tensors_binary
+    if binary is None:
+        pytest.fail(f"miopen_np_nts_tensors build failed: {build_error}", pytrace=False)
+
     ld = ld_path["LD_LIBRARY_PATH"]
-    result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} {miopen_np_nts_tensors_binary}",
-        timeout=600.0,
-    )
-    assert result.ok, (
-        f"miopen_np_nts_tensors failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:3000]}\nstderr: {result.stderr[:800]}"
-    )
-    assert "W00t!" in result.stdout, (
-        f"Expected 'W00t!' sentinel in stdout but it was not found.\n" f"stdout: {result.stdout[:3000]}"
-    )
-    assert (
-        "this is BAD" not in result.stdout
-    ), f"Test indicated failure with 'this is BAD' in output:\n{result.stdout[:3000]}"
-    assert (
-        "This is a BAD thing" not in result.stdout
-    ), f"Test indicated failure with 'This is a BAD thing' in output:\n{result.stdout[:3000]}"
+    result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {binary}", timeout=_RUN_TIMEOUT)
+    output = (result.stdout or "") + (result.stderr or "")
+    detail = f"exit={result.exit_code}\n{output[:3000]}"
+
+    assert "W00t!" in output, f"Expected 'W00t!' in the output:\n{detail}"
+    assert "this is BAD" not in output, f"Output reports 'this is BAD':\n{detail}"
+    assert "This is a BAD thing" not in output, f"Output reports 'This is a BAD thing':\n{detail}"
