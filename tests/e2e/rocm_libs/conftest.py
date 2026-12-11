@@ -26,6 +26,7 @@ import contextlib
 import logging
 import os
 import pathlib
+import shlex
 
 import pytest
 
@@ -85,6 +86,68 @@ def rocblas_library_guard(rock_dir: str, cmake_executor) -> None:
     through their own signatures.
     """
     check_rocblas_library(rock_dir, remote=cmake_executor is not None, cmake_executor=cmake_executor)
+
+
+def _rocm_major_minor(executor, rock_dir: str) -> str:
+    """``<major>.<minor>`` from ``<rock_dir>/.info/version-*`` or ``.info/version``; "" if absent."""
+    info = shlex.quote(f"{rock_dir}/.info")
+    result = executor.run(f'for f in {info}/version-* {info}/version; do [ -f "$f" ] && {{ cat "$f"; break; }}; done')
+    version = (result.stdout or "").strip().split("-", 1)[0]
+    return ".".join(version.split(".")[:2]) if version else ""
+
+
+def _rocblas_sample_dir_candidates(executor, rock_dir: str) -> list[str]:
+    """Folders that can hold the rocBLAS samples, in search order.
+
+    ``<rock_dir>/bin``; for a TheRock wheel (``_rocm_sdk_devel``) the sibling
+    ``_rocm_sdk_core/bin`` and ``_rocm_sdk_libraries*/bin``; then
+    ``/opt/rocm/core-<major.minor>/bin`` of this install only, so another
+    version's samples are never picked up.
+    """
+    rock = rock_dir.rstrip("/")
+    dirs = [f"{rock}/bin"]
+    if os.path.basename(rock) == "_rocm_sdk_devel":
+        parent = os.path.dirname(rock)
+        dirs.append(f"{parent}/_rocm_sdk_core/bin")
+        listed = executor.run(f"ls -d {shlex.quote(parent)}/_rocm_sdk_libraries*/bin 2>/dev/null")
+        dirs.extend(sorted((listed.stdout or "").split()))
+    major_minor = _rocm_major_minor(executor, rock)
+    if major_minor:
+        dirs.append(f"/opt/rocm/core-{major_minor}/bin")
+    return list(dict.fromkeys(dirs))
+
+
+@pytest.fixture(scope="session")
+def _rocblas_samples_dir_cache() -> dict:
+    return {}
+
+
+@pytest.fixture
+def rocblas_samples_bin_dir(target_executor, rock_dir: str, _rocblas_samples_dir_cache: dict):
+    """Return a lookup: sample names -> first candidate folder holding all of them.
+
+    Falls back to ``<rock_dir>/bin`` when no folder has the full set, so the
+    missing sample fails with a not-found error.
+    """
+
+    def _find(samples: list[str]) -> str:
+        key = tuple(samples)
+        if key not in _rocblas_samples_dir_cache:
+            candidates = _rocblas_sample_dir_candidates(target_executor, rock_dir)
+            found = None
+            for bin_dir in candidates:
+                checks = " && ".join(f"[ -f {shlex.quote(f'{bin_dir}/{name}')} ]" for name in samples)
+                if target_executor.run(checks).ok:
+                    found = bin_dir
+                    break
+            if found is None:
+                found = candidates[0]
+                logger.warning("No folder holds every rocBLAS sample (searched: %s)", ", ".join(candidates))
+            logger.info("rocBLAS samples folder: %s", found)
+            _rocblas_samples_dir_cache[key] = found
+        return _rocblas_samples_dir_cache[key]
+
+    return _find
 
 
 _COMMON_BUILD_KWARGS = dict(
