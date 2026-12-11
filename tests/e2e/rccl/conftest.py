@@ -20,6 +20,7 @@ import shutil
 import pytest
 
 from framework.plugins.os_deps_plugin import OS_DEPS
+from tests.common.hpc import ensure_mpi_runtime
 
 logger = logging.getLogger(__name__)
 
@@ -321,14 +322,8 @@ def require_rccl(rock_dir: str, cmake_executor):
 @pytest.fixture(scope="session")
 def mpi_runtime(external_build, cmake_executor):
     """Return MPI launcher/env metadata, provisioning local OpenMPI if needed."""
-    _ensure_openssh_client(cmake_executor)
-    runtime = external_build.detect_mpi_runtime()
-    if runtime is not None:
-        return runtime
-
     version = os.environ.get("ROCM_TEST_RCCL_OPENMPI_VERSION") or os.environ.get("OPENMPI_VERSION") or "4.1.4"
-    logger.info("MPI runtime not found; provisioning OpenMPI %s for RCCL tests", version)
-    return external_build.provision_openmpi_runtime(version=version)
+    return ensure_mpi_runtime(external_build, executor=cmake_executor, version=version)
 
 
 @pytest.fixture(scope="session")
