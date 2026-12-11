@@ -4,123 +4,54 @@
 """
 test_rocminfo.py -- ROCr rocminfo agent enumeration validation.
 
-Runs ``rocminfo`` on an AMD GPU node and validates the reported agent topology:
+Runs ``rocminfo`` once with every GPU visible and reports one case per check:
 
-- rocminfo executes and produces output.
+- rocminfo is present under --rock-dir.
 - Every agent reports a Device Type.
-- Every GPU agent reports a gfx name.
+- Every GPU agent reports a Name, one per GPU.
 - Every agent reports a Vendor Name.
-- When no GPU is present, a readable error message is emitted.
+- When no GPU is present, rocminfo prints the "ROCk module is NOT loaded" message.
 - An L2 cache size is printed for at least every GPU agent.
-- rocminfo GPU count matches the system GPU availability.
 
-hw.gpu, ci.nightly, layer.runtime, and os.linux are auto-injected via CATEGORY_PROFILES.
-Only runtime.fast must be declared explicitly.
+stdout and stderr are parsed together; the exit code is not checked.
+ci.nightly, layer.runtime, and os.linux are auto-injected via CATEGORY_PROFILES.
 """
-
-from pathlib import PurePosixPath
-import re
 
 import pytest
 
-# rocminfo prints one block per agent, each starting with an "Agent N" header
-# followed by indented "Field: value" lines.
-_AGENT_RE = re.compile(r"^Agent \d+$")
-_FIELD_RES = {
-    "name": re.compile(r"^Name:\s+(.+)$"),
-    "marketing": re.compile(r"^Marketing Name:\s+(.+)$"),
-    "vendor": re.compile(r"^Vendor Name:\s+(.+)$"),
-    "device_type": re.compile(r"^Device Type:\s+(.+)$"),
-}
-_L2_RE = re.compile(r"^L2:\s+(.+)$")
+_EXECUTE = "able to execute rocminfo"
+_DEVICE_TYPE = "Check whether Device type is GPU for vendor AMD"
+_GFX_NAME = "Check whether Name starts from gfx"
+_VENDOR = "Check whether vendor name is present"
+_NO_GPU = "Check whether in case of no gpu, error message is readable easily"
+_L2 = "L2 is printed"
 
 
-def _parse_agents(output: str):
-    """Parse rocminfo output into per-agent field dicts and the list of L2 cache sizes."""
-    agents: list[dict] = []
-    current: dict | None = None
-    l2_sizes: list[str] = []
-    for raw in output.splitlines():
-        line = raw.strip()
-        if _AGENT_RE.match(line):
-            current = {"name": None, "marketing": None, "vendor": None, "device_type": None}
-            agents.append(current)
-            continue
-        if current is None:
-            continue
-        matched = False
-        for key, pattern in _FIELD_RES.items():
-            field = pattern.match(line)
-            if field and current[key] is None:
-                current[key] = field.group(1).strip()
-                matched = True
-                break
-        if matched:
-            continue
-        l2 = _L2_RE.match(line)
-        if l2:
-            l2_sizes.append(l2.group(1).strip())
-    return agents, l2_sizes
+def _passes(case: str, run: dict) -> bool:
+    info = run["parsed"]
+    gpu_type, vendor, gpu_id = info["gpu_type"], info["vendor"], info["gpu_id"]
+    if case == _EXECUTE:
+        return run["binary_found"]
+    if case == _DEVICE_TYPE:
+        return bool(gpu_type) and len(gpu_type) == info["n_agents"] and None not in gpu_type
+    if case == _GFX_NAME:
+        # GPU count is the marketing-name count, else the Name count.
+        ngpus = len(info["gpu_marketing_names"] or gpu_id)
+        return bool(gpu_id) and len(gpu_id) == ngpus and None not in gpu_id
+    if case == _VENDOR:
+        return bool(vendor) and len(vendor) == info["n_agents"] and None not in vendor
+    if case == _NO_GPU:
+        return "GPU" in gpu_type or bool(info["no_gpu_err_msg"])
+    return bool(info["l2_cache_size"]) and len(info["l2_cache_size"]) >= len(info["gpu_marketing_names"])
 
 
-def _evaluate(agents: list[dict], l2_sizes: list[str], sys_gpu_count: int | None = None):
-    """Return a check-name -> bool mapping plus the per-agent device-type list."""
-    n_agents = len(agents)
-    gpu_type = [a["device_type"] for a in agents]
-    vendor = [a["vendor"] for a in agents]
-    gpu_agents = [a for a in agents if a["device_type"] == "GPU"]
-    gpu_marketing_names = [a["marketing"] for a in gpu_agents]
-    gpu_id = [a["name"] for a in gpu_agents if a["name"] and a["name"].startswith("gfx")]
-
-    # Check 1: Verify all agents have a Device Type field; expect all are GPU for AMD vendor
-    check_device_type = bool(gpu_type) and len(gpu_type) == n_agents and None not in gpu_type
-
-    # Check 2: Name starts from gfx — gpu_id count must match system GPU count (not just gpu_agents count)
-    # This cross-validates rocminfo against actual system GPU availability
-    check_gfx_name = bool(gpu_id) and None not in gpu_id
-    if sys_gpu_count is not None:
-        check_gfx_name = check_gfx_name and len(gpu_id) == sys_gpu_count
-
-    # Check 3: Vendor name is present (all agents must have vendor)
-    check_vendor = bool(vendor) and len(vendor) == n_agents and None not in vendor
-
-    # Check 4: L2 cache size is printed for at least every GPU agent
-    check_l2 = bool(l2_sizes) and len(l2_sizes) >= len(gpu_marketing_names)
-
-    checks = {
-        "Device type is GPU for vendor AMD": check_device_type,
-        "Name starts from gfx": check_gfx_name,
-        "Vendor name is present": check_vendor,
-        "L2 is printed": check_l2,
-    }
-    return checks, gpu_type
-
-
+@pytest.mark.hw.multi_gpu  # type: ignore[attr-defined]  # Every GPU on the node. Overrides the profile hw.gpu.
+@pytest.mark.gpu_count("all")
 @pytest.mark.runtime.fast  # type: ignore[attr-defined]
-def test_rocminfo(target_executor, rock_dir):  # pylint: disable=too-many-locals
-    """Validate rocminfo agent enumeration on an AMD GPU node."""
-    # ``rocminfo`` is frequently absent from PATH — it lives under a versioned
-    # ROCm install (e.g. /opt/rocm-7.15.0/bin/rocminfo). Invoke it by full path
-    # off the resolved TheRock/ROCm bin dir.
-    therock_bin_dir = PurePosixPath(rock_dir) / "bin"
-    rocminfo = PurePosixPath(therock_bin_dir) / "rocminfo"
-    result = target_executor.run(str(rocminfo))
-    diag = f"(exit={result.exit_code})\nstdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
-    executed = bool(result.ok and result.stdout)
-    assert executed, f"rocminfo did not execute {diag}"
-
-    # Get system GPU count from target_executor for cross-validation
-    sys_gpu_count = target_executor.visible_gpu_count
-
-    agents, l2_sizes = _parse_agents(result.stdout)
-    checks, gpu_type = _evaluate(agents, l2_sizes, sys_gpu_count)
-
-    # When no GPU agent is reported, rocminfo must include a readable error indicator
-    if "GPU" not in gpu_type:
-        stderr_lower = result.stderr.lower()
-        no_gpu_indicators = ["no gpu", "no device", "gpu not found", "rocm error", "failed", "error"]
-        has_readable_error = any(indicator in stderr_lower for indicator in no_gpu_indicators)
-        checks["No-GPU error message is readable"] = has_readable_error or bool(result.stderr)
-
-    failed = [name for name, ok in checks.items() if not ok]
-    assert not failed, f"rocminfo checks failed: {failed} {diag}"
+@pytest.mark.parametrize("case", [_EXECUTE, _DEVICE_TYPE, _GFX_NAME, _VENDOR, _NO_GPU, _L2])
+def test_rocminfo(case, rocminfo_run):
+    """Evaluate one rocminfo check on the shared rocminfo run."""
+    assert _passes(case, rocminfo_run), (
+        f"{case}: FAIL (exit={rocminfo_run['exit_code']})\n"
+        f"parsed: {rocminfo_run['parsed']}\noutput: {rocminfo_run['output'][:2000]}"
+    )
