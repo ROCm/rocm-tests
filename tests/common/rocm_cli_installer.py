@@ -26,8 +26,11 @@ from __future__ import annotations
 
 import logging
 import os
+import pathlib
+import re
 import shlex
 
+import filelock
 import pytest
 
 logger = logging.getLogger("rocm.test")
@@ -64,7 +67,10 @@ def ensure_rocm_cli(target_executor) -> str:
 
     Resolution order: ``ROCM_TEST_ROCM_CLI_BIN`` override, PATH, then common
     install directories. When none resolve, runs the official installer
-    (unless ``ROCM_TEST_ROCM_CLI_AUTO_INSTALL=0``) and re-resolves.
+    (unless ``ROCM_TEST_ROCM_CLI_AUTO_INSTALL=0``) and re-resolves. The
+    installer itself is guarded by a per-node ``filelock.FileLock`` so
+    concurrent pytest-xdist workers never race to write the same install
+    path; only one worker installs, the rest wait and re-resolve.
 
     Args:
         target_executor: Any executor/group with a ``.run()`` method.
@@ -84,26 +90,46 @@ def ensure_rocm_cli(target_executor) -> str:
     if os.environ.get("ROCM_TEST_ROCM_CLI_AUTO_INSTALL", "1") == "0":
         pytest.fail(f"rocm-cli not found and auto-install disabled. {_INSTALL_HINT}")
 
-    channel = os.environ.get("ROCM_TEST_ROCM_CLI_CHANNEL", "").strip()
-    channel_arg = f" -s -- {shlex.quote(channel)}" if channel else ""
-    logger.warning(
-        "rocm-cli not found; auto-installing from %s (channel=%s) ...",
-        _INSTALL_SCRIPT_URL,
-        channel or "default",
-    )
-    install = target_executor.run(
-        f"curl -fsSL {_INSTALL_SCRIPT_URL} | sh{channel_arg}",
-        timeout=_INSTALL_TIMEOUT_SECS,
-    )
-    if not install.ok:
-        pytest.fail(
-            f"rocm-cli automatic installation failed (exit={install.exit_code}).\n"
-            f"stdout: {install.stdout[-2000:]}\nstderr: {install.stderr[-2000:]}\n{_INSTALL_HINT}"
+    # Under pytest-xdist, every worker that finds rocm-cli absent reaches this
+    # point at roughly the same time; without serialising, they would all run
+    # the installer concurrently and could corrupt the shared install path
+    # (e.g. ~/.local/bin/rocm) with simultaneous writes. The lock name is
+    # keyed on the install target and the xdist test-run id so workers of
+    # *this* run share one lock while a stale lock file from a prior run
+    # never blocks a fresh one.
+    node_key = re.sub(r"[^\w\-]", "_", getattr(target_executor, "hostname", None) or "local")
+    run_id = os.environ.get("PYTEST_XDIST_TESTRUNUID", "no-xdist")
+    lock_dir = pathlib.Path("output") / ".locks"
+    lock_dir.mkdir(parents=True, exist_ok=True)
+    lock_path = str(lock_dir / f".rocm_cli_install_{node_key}_{run_id}.lock")
+
+    with filelock.FileLock(lock_path, timeout=_INSTALL_TIMEOUT_SECS):
+        # Re-resolve: another worker may have already installed rocm-cli
+        # while this one waited for the lock.
+        resolved = _resolve(target_executor)
+        if resolved:
+            return resolved
+
+        channel = os.environ.get("ROCM_TEST_ROCM_CLI_CHANNEL", "").strip()
+        channel_arg = f" -s -- {shlex.quote(channel)}" if channel else ""
+        logger.warning(
+            "rocm-cli not found; auto-installing from %s (channel=%s) ...",
+            _INSTALL_SCRIPT_URL,
+            channel or "default",
         )
+        install = target_executor.run(
+            f"curl -fsSL {_INSTALL_SCRIPT_URL} | sh{channel_arg}",
+            timeout=_INSTALL_TIMEOUT_SECS,
+        )
+        if not install.ok:
+            pytest.fail(
+                f"rocm-cli automatic installation failed (exit={install.exit_code}).\n"
+                f"stdout: {install.stdout[-2000:]}\nstderr: {install.stderr[-2000:]}\n{_INSTALL_HINT}"
+            )
 
-    resolved = _resolve(target_executor)
-    if not resolved:
-        pytest.fail(f"rocm-cli still not found after installation reported success. {_INSTALL_HINT}")
+        resolved = _resolve(target_executor)
+        if not resolved:
+            pytest.fail(f"rocm-cli still not found after installation reported success. {_INSTALL_HINT}")
 
-    logger.info("rocm-cli installed; resolved at %s", resolved)
-    return resolved
+        logger.info("rocm-cli installed; resolved at %s", resolved)
+        return resolved
