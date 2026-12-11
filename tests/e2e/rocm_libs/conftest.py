@@ -180,7 +180,12 @@ def sparse_csrrf_analysis_reuse_binary(
 
 @pytest.fixture(scope="session")
 def hip_mempool_probe_binary(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for, built_binary) -> str:
-    """Compile and return the HIP stream-ordered memory pool capability probe."""
+    """Compile and return the HIP stream-ordered memory pool capability probe.
+
+    Returns ``""`` on Windows: the probe only drives a Linux workaround, so nothing is built there.
+    """
+    if os.name == "nt":
+        return ""
     require_gpu_arch_for("rocm_libs")
     build_dir = cmake_build_dir(
         **_COMMON_BUILD_KWARGS,
@@ -242,7 +247,7 @@ def _hip_mempool_env_cache() -> dict[str, str]:
 
 
 @pytest.fixture
-def hip_mempool_env(request, target_executor, ld_path: dict, _hip_mempool_env_cache: dict) -> str:
+def hip_mempool_env(target_executor, ld_path: dict, hip_mempool_probe_binary: str, _hip_mempool_env_cache: dict) -> str:
     """Return the env-var prefix needed for the HIP stream-ordered memory pool.
 
     The probe runs on the node selected by ``target_executor``.  If VM-backed
@@ -255,13 +260,12 @@ def hip_mempool_env(request, target_executor, ld_path: dict, _hip_mempool_env_ca
         # The workaround is for Linux amdgpu stacks without HIP virtual-memory
         # management. It does not apply on Windows, so skip the probe.
         return ""
-    probe_binary = request.getfixturevalue("hip_mempool_probe_binary")
     ld = ld_path["LD_LIBRARY_PATH"]
     first = next(iter(target_executor))
     host_key = getattr(getattr(first, "node_spec", None), "label", None) or type(first).__name__
 
     if host_key not in _hip_mempool_env_cache:
-        probe = target_executor.run(f"env LD_LIBRARY_PATH={ld} {probe_binary}")
+        probe = target_executor.run(f"env LD_LIBRARY_PATH={ld} {hip_mempool_probe_binary}")
         stdout = probe.stdout or ""
         if "VMM_POOL=1" in stdout:
             decision = ""
