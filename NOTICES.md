@@ -48,7 +48,7 @@ sources — it is built and executed as a standalone external binary at test tim
 ## ROCmValidationSuite (RVS)
 
 - Used by: `tests/common/rvs/installer.py` and `tests/e2e/system_tools/rvs/conftest.py`
-  (cloned at test runtime; see `build_rvs_binary` in `tests/common/rvs/installer.py`).
+  (cloned at test runtime; see `build_rvs_from_source` in `tests/common/rvs/installer.py`).
 - Upstream: https://github.com/ROCm/ROCmValidationSuite
 - License: MIT (see the `LICENSE` file in the upstream repository).
 - Copyright (c) 2018-2025 Advanced Micro Devices, Inc. All rights reserved.
