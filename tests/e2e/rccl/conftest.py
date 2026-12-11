@@ -15,9 +15,11 @@ import logging
 import os
 import pathlib
 import re
+import shutil
 
 import pytest
 
+from framework.plugins.os_deps_plugin import OS_DEPS
 from tests.common.hpc import ensure_mpi_runtime
 
 logger = logging.getLogger(__name__)
@@ -40,6 +42,25 @@ _UNROLL_PERF_MATRIX_SRC = "tests/e2e/rccl/src/rccl_unroll_test/rccl_unroll_perf_
 
 # First-party MIT RCCL concurrent-collectives stress harness (concurrent_collectives).
 _CONCURRENT_COLLECTIVES_SRC = "tests/e2e/rccl/src/concurrent_collectives/concurrent_collectives.cpp"
+
+
+def _ensure_openssh_client(cmake_executor) -> None:
+    """Ensure OpenMPI default rsh launcher can find ssh on the execution host."""
+    if cmake_executor is not None:
+        probe = cmake_executor.run("command -v ssh", timeout=15.0)
+        if probe.ok and probe.stdout.strip():
+            return
+    OS_DEPS(
+        {
+            "apt": "openssh-client",
+            "dnf": "openssh-clients",
+            "yum": "openssh-clients",
+            "zypper": "openssh",
+            "*": "openssh-client",
+        }
+    ).install(executor=cmake_executor)
+    if cmake_executor is None and not shutil.which("ssh"):
+        pytest.fail("RCCL MPI needs ssh; install failed — no supported package manager found.")
 
 
 def _safe_ref_name(ref: str) -> str:
