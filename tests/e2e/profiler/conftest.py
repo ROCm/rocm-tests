@@ -81,10 +81,14 @@ def profiler_ctx(
     if case.attach:
         require_ptrace(node)
     binaries = {}
-    if case.binaries:
+    if case.binaries or case.optional:
         build = request.getfixturevalue("_profiler_build_dir")
         # local builds return a path relative to the repository; the cases run programs from their own directories
         binaries = {b: os.path.abspath(built_binary(os.path.join(build, b), b)) for b in case.binaries}
+        for b in case.optional:
+            path = os.path.abspath(os.path.join(build, b))
+            if node.sh(f"test -f {join([path])}").ok:
+                binaries[b] = path
     src = stage_dir(target_executor, pathlib.Path(__file__).resolve().parent / "src")
     cache_dir = pathlib.Path(framework_config.framework.artifact_dir).parent / "profiler-cache"
     session = hw_profile.session_key(run_ctx.run_id)

@@ -67,5 +67,17 @@ class CaseContext:
             q = join(paths)
             self.node.sh(f"chmod -R u+rwX {q} 2>/dev/null; rm -rf {q}")
 
+    def tool(self, script: str, *args: str, timeout: float = 600.0, label: str | None = None) -> str:
+        """Output of a node-side analysis script of src/ (python3 <src>/<script> args...), stripped."""
+        rr = self.run(
+            [self.node.python, f"{self.src}/{script}", *args],
+            cwd=self.work,
+            timeout=timeout,
+            no_core=False,
+            kfd_wait=0.0,
+            label=label or script,
+        )
+        return rr.output.strip()
+
     def log(self, msg: str) -> None:
         logger.info("[%s] %s", self.case.id, msg)
