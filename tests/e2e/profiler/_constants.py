@@ -14,6 +14,7 @@ import os
 
 SRC_DIR = "tests/e2e/profiler/src"
 BUILD_SUBDIR = "profiler"
+BUILD_SENTINEL = "cu_mask_check"  # one program every build has; the build cache and partial-build check look for it
 KEEP_OUTPUTS_ENV = "ROCM_TEST_PROFILER_KEEP_OUTPUTS"
 REPEATS_ENV = "ROCM_TEST_PROFILER_REPEATS"
 # controller variables forwarded to the node (output pruning, harness checks of the clock-gap logic, ignored monitors,
@@ -406,3 +407,35 @@ INTERMITTENT_KNOWN: frozenset[str] = frozenset({"fork_handler_deadlock", "attach
 
 # Key of a stall whose recorded stacks show a fork child inside rocprofiler-sdk's fork handler (see run_case).
 FORK_HANDLER_KEY = "fork_handler_deadlock"
+
+# Known defects that more than one sub-area reports (the combinations and coverage sub-areas check the same options):
+# one key each, defined here so that both use it and a fix or a rewording changes one entry.
+KNOWN_DEFECTS.update(
+    {
+        "summary_output_path": (
+            "rocprofv3 --summary-output-file <path> does not write the summary at the given path: it is written under "
+            "the output directory as <prefix>_<name>, with '.txt' appended to a name that already ends in '.txt' (also "
+            "the how-to's own example without -d/-o), and the summary for 'stderr' (the default) is printed on stdout"
+        ),
+        "spm_output_rocpd_only": (
+            "rocprofv3 SPM data is written only to the rocpd output: with -f csv an SPM run writes no SPM file (and, "
+            "with SPM alone, no kernel records), exits 0 and prints no message"
+        ),
+        "ompt_rocpd_only_no_warning": (
+            "rocprofv3 --ompt-trace records go only to the rocpd output, as documented, but nothing at run time says "
+            "so when CSV or JSON output is requested"
+        ),
+        "rocjpeg_rocpd_missing": (
+            "rocprofv3 --rocjpeg-trace records are missing from the rocpd output (the default format); the CSV output "
+            "of the same run has them"
+        ),
+        "forkserver_workers_crash": (
+            "Python multiprocessing forkserver workers (also PyTorch data-loader workers started with the forkserver "
+            "method) fail under rocprofv3 --kernel-trace: TypeError raised in signal.signal in each worker"
+        ),
+        "att_no_intercept_all_se": (
+            "rocprofv3 --att-no-intercept with every shader engine traced aborts the application, or overflows every "
+            "shader-engine buffer, hangs at exit and can reset every GPU of the node"
+        ),
+    }
+)
