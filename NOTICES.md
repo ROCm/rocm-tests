@@ -59,6 +59,22 @@ or built at test runtime via a sparse clone of ROCm/rocm-libraries. No hipBLAS
 source is redistributed as part of this repository; only the pytest harness is
 checked in here.
 
+## hipFile
+
+- Used by: `tests/e2e/hipfile/` (cloned at runtime; see the `hipfile_install_prefix`
+  fixture in `tests/e2e/hipfile/conftest.py`).
+- Upstream: https://github.com/ROCm/rocm-systems
+- Sparse subtree: `projects/hipfile` (ref `release/therock-10.2`, overridable via
+  `ROCM_TEST_HIPFILE_REF`)
+- License: MIT (see the license file in the upstream `projects/hipfile` subtree).
+- Copyright (c) Advanced Micro Devices, Inc.
+
+The hipFile library sources are fetched during test execution via a sparse clone of
+ROCm/rocm-systems, built into a private prefix under `output/`, and used to build
+and run the system test on AMD GPU hardware. No hipFile source is redistributed as
+part of this repository; only the first-party system test and the pytest harness are
+checked in here.
+
 ## Kokkos
 
 - Used by: `tests/e2e/hpc/kokkos/test_gpu_rdc_kokkos.py` (cloned at runtime; see the
