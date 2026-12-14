@@ -26,6 +26,7 @@ _SPIRV_EXTRA_SAMPLES = [
 _SPIRV_SAMPLES = _SAMPLES + _SPIRV_EXTRA_SAMPLES
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize("hip_sample_spirv", _SPIRV_SAMPLES, ids=[s[0] for s in _SPIRV_SAMPLES], indirect=True)
 def test_hip_samples_spirv(hip_sample_spirv: tuple[str, str], target_executor, ld_path: dict, rock_dir: str):
@@ -52,6 +53,7 @@ _MULTI_GPU_SAMPLES = [
 
 @pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count(2)
+@pytest.mark.ci.standard
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize("hip_sample_spirv", _MULTI_GPU_SAMPLES, ids=[s[0] for s in _MULTI_GPU_SAMPLES], indirect=True)
 def test_hip_samples_spirv_multi_gpu(hip_sample_spirv: tuple[str, str], target_executor, ld_path: dict, rock_dir: str):

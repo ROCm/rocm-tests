@@ -28,6 +28,7 @@ _RUNS = [
 ]
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("args", _RUNS)
 def test_mini_residual_app(

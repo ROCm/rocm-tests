@@ -36,6 +36,7 @@ _EXCEPTION_RE = re.compile(r"terminate called|std::exception")
 _NO_FP8_ARCH_PREFIXES = ("gfx90", "gfx100", "gfx101", "gfx103", "gfx110", "gfx115")
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("check", _CHECKS)
 def test_hipblaslt_zero_mat(

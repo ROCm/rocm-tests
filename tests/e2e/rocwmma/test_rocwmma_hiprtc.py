@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 _PASS_MARKER = "Finished!"
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.medium
 def test_rocwmma_hiprtc(
     target_executor,

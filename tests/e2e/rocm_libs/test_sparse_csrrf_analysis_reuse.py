@@ -32,6 +32,7 @@ _FAIL_TOKENS = (
 )
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 def test_sparse_csrrf_analysis_reuse(
     target_executor,

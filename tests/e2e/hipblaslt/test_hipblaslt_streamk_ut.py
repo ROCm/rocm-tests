@@ -47,7 +47,7 @@ _FULL_SHARDS = max(1, int(os.environ.get("ROCM_TEST_HIPBLASLT_STREAMK_FULL_SHARD
 #: Runtime weight is per parameter, not per function: on MI210 ``quick`` is ~8.1k
 #: tests in ~1.8 min while ``nightly`` is ~11.8k in ~9.3 min.
 _COVERAGE_PARAMS = (
-    pytest.param("quick", None, id="quick", marks=pytest.mark.runtime.fast),
+    pytest.param("quick", None, id="quick", marks=[pytest.mark.runtime.fast, pytest.mark.ci.standard]),
     # The nightly gtest tier takes 12-44 min (Strix Halo to MI300X), so it runs weekly with the full shards.
     pytest.param("nightly", None, id="nightly", marks=[pytest.mark.runtime.soak, pytest.mark.ci.full]),
     # The full gtest list takes 36-65 min, so it runs weekly or on demand.

@@ -17,6 +17,7 @@ Markers auto-injected by CATEGORY_PROFILES for tests/e2e/system_tools/rocm_agent
     hw.gpu, layer.runtime, ci.comprehensive, os.linux
 
 Explicit markers:
+    ci.standard  (overrides profile ci.comprehensive)
     runtime.fast
 """
 
@@ -27,6 +28,7 @@ import re
 import pytest
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 def test_rocm_agent_enumerator_target_names(
     target_executor,
@@ -49,6 +51,7 @@ def test_rocm_agent_enumerator_target_names(
     )
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 def test_rocm_agent_enumerator_names_in_rocminfo(
     target_executor,

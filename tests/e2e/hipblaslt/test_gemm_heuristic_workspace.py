@@ -23,6 +23,7 @@ _REQUIRED = ("• Success Rate: Pass", "• High Memory Baseline: Pass")
 _CONSISTENCY = "• Per-Tier TFLOPS Consistency"
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 def test_gemm_heuristic_workspace(
     target_executor,

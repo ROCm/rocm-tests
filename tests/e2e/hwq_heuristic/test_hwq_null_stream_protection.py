@@ -29,6 +29,7 @@ runtime.fast is declared explicitly.
 import pytest
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("dq_mode", [0, 1, 2])
 def test_hwq_null_stream_protection(

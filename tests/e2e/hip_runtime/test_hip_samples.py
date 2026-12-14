@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Build and run the upstream HIP samples.
 
-``test_hip_samples`` (nightly) builds 9 single-GPU samples with their own CMake
+``test_hip_samples`` (ci.standard) builds 9 single-GPU samples with their own CMake
 projects, runs them, and requires ``PASSED`` or ``Passed`` and no ``FAILED``.
 
 ``test_hip_samples_full`` and ``test_hip_samples_full_multi_gpu`` (nightly, as the
@@ -68,6 +68,7 @@ def _check_pass_rule(output: str, what: str, rule: str = "passed") -> None:
     assert _PASS_RULES[rule](output), f"{what} failed the '{rule}' rule:\n{output[-2000:]}"
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize("hip_sample", _SAMPLES, ids=[s[0] for s in _SAMPLES], indirect=True)
 def test_hip_samples(hip_sample: tuple[str, str], target_executor, ld_path: dict, rock_dir: str):

@@ -29,6 +29,7 @@ from tests.e2e.rocm_libs._workload import solver_workload
 _FAIL_TOKENS = ("FAILED", "Error", "ERROR", "Aborted", "failed!")
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.medium
 def test_async_mixed_precision_workflow(
     target_executor,

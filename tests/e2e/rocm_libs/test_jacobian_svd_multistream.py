@@ -15,6 +15,7 @@ import pytest
 
 
 @pytest.mark.os.both
+@pytest.mark.ci.standard
 @pytest.mark.runtime.medium
 def test_jacobian_svd_multistream(
     target_executor,

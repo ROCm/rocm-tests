@@ -15,6 +15,7 @@ import pytest
 
 
 @pytest.mark.os.both
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 def test_small_sliding_contact_trsv(
     target_executor,

@@ -51,6 +51,7 @@ def _run_single_stream_mode(target_executor, ld_path: dict, binary: str, dq_mode
     return float(match.group(1))
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.medium
 @pytest.mark.retry(count=1)
 def test_hwq_single_stream_no_regression(

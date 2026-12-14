@@ -48,6 +48,7 @@ import pytest
 _ALL_SCENARIOS = ("A", "B", "C", "D")
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize(
     ("dq_mode", "scenario"),

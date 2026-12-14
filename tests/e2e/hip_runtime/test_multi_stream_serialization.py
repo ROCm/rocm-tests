@@ -23,6 +23,7 @@ runtime.fast is declared explicitly.
 import pytest
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 def test_multi_stream_serialization(
     target_executor,

@@ -32,6 +32,7 @@ _FATAL_STDERR_PATTERNS = [
 
 
 @pytest.mark.os.both
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 def test_hipblaslt_heuristic_workspace_constraint(
     target_executor,

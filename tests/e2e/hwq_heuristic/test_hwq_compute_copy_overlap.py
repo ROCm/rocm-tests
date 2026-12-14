@@ -30,6 +30,7 @@ runtime.fast is declared explicitly.
 import pytest
 
 
+@pytest.mark.ci.standard
 @pytest.mark.runtime.fast
 @pytest.mark.retry(count=1)
 @pytest.mark.parametrize("dq_mode", [0, 1, 2])
