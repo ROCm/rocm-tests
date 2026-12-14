@@ -212,5 +212,7 @@ MIN_GFLOPS = float(_min_gflops_raw) if _min_gflops_raw else None
 
 # OpenMPI + UCX single-node fallback.
 # Override via ROCHPL_MPI_EXTRA_ENV; set it empty to disable.
-_DEFAULT_MPI_EXTRA_ENV = "OMPI_MCA_pml_ucx_tls=any OMPI_MCA_pml_ucx_devices=any"
+# UCX_TLS=^cma excludes the CMA transport which crashes on some nodes with
+# "process_vm_readv: Bad address" (exit 134).
+_DEFAULT_MPI_EXTRA_ENV = "OMPI_MCA_pml_ucx_tls=any OMPI_MCA_pml_ucx_devices=any UCX_TLS=^cma"
 MPI_EXTRA_ENV = os.environ.get("ROCHPL_MPI_EXTRA_ENV", _DEFAULT_MPI_EXTRA_ENV).strip()
