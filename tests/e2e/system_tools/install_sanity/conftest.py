@@ -30,6 +30,7 @@ import shlex
 
 import pytest
 
+from framework.plugins.os_deps_plugin import OS_DEPS
 from tests.e2e.system_tools.install_sanity._sanity_reports import write_files, write_reports
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,15 @@ _METADATA_FILE = "/etc/rocm_metadata.conf"
 _FULL_BUILD_RE = re.compile(r"\d+\.\d+\.\d+(?:a\d+|rc\d+)")
 _NIGHTLY_BUILD_RE = re.compile(r"^(\d{8})(?:-\S*)?$")
 _RC_BUILD_RE = re.compile(r"^rc[-_.]?(\d+)$", re.IGNORECASE)
+
+# rocblas-bench and hipblas-bench link libgfortran.so.5, which the tarball does not bundle.
+_GFORTRAN = {
+    "apt": "libgfortran5",
+    "dnf": "libgfortran",
+    "yum": "libgfortran",
+    "zypper": "libgfortran5",
+    "*": "libgfortran5",
+}
 
 # Tarball: ~35 GB download plus extract. Pip: base wheels plus ~30 device wheels.
 _INSTALL_TIMEOUT = 3600.0
@@ -151,9 +161,24 @@ def _install(request, executor, framework_config, channel: str, method_token: st
         executor.run(f"rm -rf {shlex.quote(workdir)}", timeout=900)
 
 
+def _ensure_gfortran(executor) -> None:
+    """Install the Fortran runtime the tarball needs from the host; a gap stays visible in the log."""
+    try:
+        result = OS_DEPS(_GFORTRAN).install(executor=executor)
+    except RuntimeError as exc:
+        logger.warning("could not install the host Fortran runtime; Fortran-linked tools will fail: %s", exc)
+        return
+    if result.installed:
+        logger.warning(
+            "host lacked the Fortran runtime the tarball needs; installed %s (not bundled by ROCm)",
+            ", ".join(result.installed),
+        )
+
+
 @pytest.fixture
 def tar_install(request, target_executor, framework_config):
     """Yield the tarball ROCm tree to check; a downloaded tree is removed afterwards."""
+    _ensure_gfortran(target_executor)
     yield from _install(request, target_executor, framework_config, "tar", "tar")
 
 
