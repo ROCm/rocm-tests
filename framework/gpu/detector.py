@@ -925,11 +925,9 @@ class WindowsGpuDetector(AbstractGpuDetector):
         try:
             logger.info("GPU detection [%s]: trying hipinfo for VRAM and architecture", target)
             hip_gpus = self._detect_via_hipinfo()
-            if hip_gpus:
-                logger.info("GPU detection [%s]: hipinfo detected %d GPU(s)", target, len(hip_gpus))
-                self._cached = hip_gpus
-                return list(hip_gpus)
-            logger.warning("GPU detection [%s]: hipinfo returned 0 GPU(s)", target)
+            logger.info("GPU detection [%s]: hipinfo detected %d GPU(s)", target, len(hip_gpus))
+            self._cached = hip_gpus
+            return list(hip_gpus)
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             logger.warning("GPU detection [%s]: hipinfo failed: %s", target, exc)
 
@@ -1045,7 +1043,7 @@ class WindowsGpuDetector(AbstractGpuDetector):
         for hipinfo_path in hipinfo_candidates:
             try:
                 cmd = f"& {_powershell_single_quote(hipinfo_path)}"
-                raw = self._run_command(_HIPINFO_JSON_FILTER % cmd)
+                raw = self._run_command(_HIPINFO_JSON_FILTER.replace("%s", cmd, 1))
                 return _parse_hipinfo(raw)
             except Exception as exc:  # pylint: disable=broad-exception-caught
                 logger.debug("hipInfo.exe at %s failed: %s; trying next candidate", hipinfo_path, exc)
