@@ -23,10 +23,21 @@
 #   name, artifact_group, gpu_arch, compiler_gpu_arch
 #               — target description passed to e2e-tests.yml (see testplan.ini
 #                 for the values of each known runner).
+#
+# Push trigger (bootstrap): workflow_dispatch only works once this file is on the
+# default branch, so a push to the feature branch that changes this file starts a
+# run with the fallback values below (MI325, tier=standard, TheRock CI run
+# 49142134558). Remove the push trigger once the workflow is on main.
 
 name: ROCm Tier Tests
 
 on:
+  push:
+    branches:
+      - users/madkasul/tests-categorisation
+    paths:
+      - .github/workflows/e2e-tier.yml
+
   workflow_dispatch:
     inputs:
       source_repo:
@@ -91,24 +102,25 @@ permissions:
 
 jobs:
   e2e_tier:
-    name: "${{ inputs.name }} — tier ${{ inputs.tier }}"
+    # inputs.* are empty on push; the || fallbacks supply the push-run values.
+    name: "${{ inputs.name || 'linux-gfx94x-MI325' }} — tier ${{ inputs.tier || 'standard' }}"
     uses: ./.github/workflows/e2e-tests.yml
     with:
-      name:               ${{ inputs.name }}
-      runs_on:            ${{ inputs.runs_on }}
-      artifact_group:     ${{ inputs.artifact_group }}
-      gpu_arch:           ${{ inputs.gpu_arch }}
-      compiler_gpu_arch:  ${{ inputs.compiler_gpu_arch }}
-      tier:               ${{ inputs.tier }}
-      source_repo:        ${{ inputs.source_repo }}
-      run_id:             ${{ inputs.run_id }}
+      name:               ${{ inputs.name || 'linux-gfx94x-MI325' }}
+      runs_on:            ${{ inputs.runs_on || 'linux-gfx942-1gpu-ossci-rocm' }}
+      artifact_group:     ${{ inputs.artifact_group || 'gfx94X-dcgpu' }}
+      gpu_arch:           ${{ inputs.gpu_arch || 'gfx942' }}
+      compiler_gpu_arch:  ${{ inputs.compiler_gpu_arch || '' }}
+      tier:               ${{ inputs.tier || 'standard' }}
+      source_repo:        ${{ inputs.source_repo || 'ROCm/TheRock' }}
+      run_id:             ${{ github.event_name == 'push' && '49142134558' || inputs.run_id }}
       include_dev:        true
       target_available:   'true'
       pytest_session_timeout_mins: 180
       pytest_job_timeout_mins: 200  # 180 min session budget + 20 min job overhead
 
   report:
-    name: "Tier Test Summary — ${{ inputs.tier }} — ${{ inputs.run_id || inputs.source_repo }}"
+    name: "Tier Test Summary — ${{ inputs.tier || 'standard' }} — ${{ github.event_name == 'push' && '49142134558' || inputs.run_id || inputs.source_repo }}"
     needs: [e2e_tier]
     if: always()
     runs-on: ubuntu-latest
@@ -130,6 +142,6 @@ jobs:
       - name: Build master summary table
         env:
           MODE: aggregate
-          RUN_ID: ${{ inputs.run_id || 'latest-release' }}
+          RUN_ID: ${{ github.event_name == 'push' && '49142134558' || inputs.run_id || 'latest-release' }}
           COUNTS_DIR: all-counts
         run: python3 .github/scripts/write_step_summary.py
