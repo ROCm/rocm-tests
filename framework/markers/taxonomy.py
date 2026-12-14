@@ -117,6 +117,17 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # hipstdpar zero-size allocation. Same dimensions as the compiler profile;
+    # registered on this directory so the suite does not depend on the parent
+    # prefix. runtime.* stays on each test: the header checks are fast and the
+    # probe runs are medium.
+    "tests/e2e/compiler/hipstdpar": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     "tests/e2e/hwq_heuristic": [
         "hw.gpu",
         "layer.runtime",
@@ -393,6 +404,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     # the whole node, hence multi_gpu rather than the system_tools default.
     "tests/e2e/system_tools/rvs": [
         "hw.multi_gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # rocprof-compute roofline HTML stable-frame check: profiles two kernels and
+    # verifies both reports share one machine-fixed decade-aligned frame.
+    "tests/e2e/system_tools/rocprof_compute": [
+        "hw.gpu",
         "layer.runtime",
         "ci.nightly",
         "e2e.stack",
