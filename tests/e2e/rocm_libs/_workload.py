@@ -37,6 +37,11 @@ from dataclasses import dataclass
 HIP_MEM_POOL_ENV = "DEBUG_HIP_MEM_POOL_VMHEAP=0"
 
 
+def hip_mempool_env_vars(prefix: str) -> dict[str, str]:
+    """Turn the ``hip_mempool_env`` prefix (``"K=V"`` or ``""``) into an env dict."""
+    return dict(token.split("=", 1) for token in prefix.split() if "=" in token)
+
+
 @dataclass(frozen=True)
 class WorkloadProfile:
     """A sized invocation of a solver workload.
