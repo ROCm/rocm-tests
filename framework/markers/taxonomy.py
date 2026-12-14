@@ -22,11 +22,11 @@ MARKER_SCHEMA: dict[str, set[str]] = {
     # CI gate membership (REQUIRED)
     "ci": {"pr", "nightly", "weekly"},
     # ROCm stack layer under test (REQUIRED)
-    "layer": {"driver", "runtime", "math_lib"},
+    "layer": {"driver", "runtime", "math_lib", "debug_stack"},
     # Expected duration (optional but strongly recommended)
     "runtime": {"fast", "medium", "soak"},
     # Target platform (optional)
-    "os": {"linux", "windows"},
+    "os": {"linux", "windows", "both"},
     # Scenario type (optional)
     "e2e": {"stack", "multinode"},
     # Persistent GPU configuration or host driver changes (optional)
@@ -200,6 +200,18 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # GROMACS HIP MPI functional suite: third-party build of UCX, Open MPI, and
+    # GROMACS with GMX_GPU=HIP, then ctest. layer.math_lib: the library's own
+    # HIP kernels are the thing validated. ci.weekly: the dependency build plus
+    # ctest exceeds the 30 min nightly threshold — runtime.soak pairs with
+    # ci.weekly per taxonomy. The build uses apt, so the test skips non-Debian.
+    "tests/e2e/hpc/gromacs": [
+        "hw.gpu",
+        "layer.math_lib",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # RAJA HIP unit suite (raja_ut): third-party CMake build of LLNL/RAJA with
     # ENABLE_HIP, then ctest. layer.math_lib: the library's own HIP kernels are
     # the thing validated. ci.weekly: clone + full ctest exceeds the 30 min
@@ -296,6 +308,14 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # GPU robustness tests exercise long-running runtime stability scenarios.
+    "tests/e2e/robustness": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     "tests/e2e/hip_directed": [
         "hw.gpu",
         "layer.runtime",
@@ -348,6 +368,17 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # rocm-cli system tool: validates that `rocm examine`'s AMD GPU detection
+    # and KFD driver-state reporting are consistent with the amd-smi/lsmod
+    # reference state. rocm-cli is a standalone tool, not part of any ROCm
+    # package.
+    "tests/e2e/system_tools/rocm_cli": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # ROCm Validation Suite modules: each test drives one RVS module against its
     # own conf and asserts on the verdicts RVS reports. Every module qualifies
     # the whole node, hence multi_gpu rather than the system_tools default.
@@ -377,6 +408,25 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.multi_gpu",
         "layer.runtime",
         "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # roc-optiq GUI profiling tool validation: headless Dear ImGui binary under Xvfb,
+    # exercises tooltip descriptions and column-label correctness in the Table View UI.
+    # Requires a real GPU for rocprof-compute profile + analyze; nightly cadence.
+    "tests/e2e/roc_optiq": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # Profiler impact and fidelity (rocprofv3, rocprofiler-sdk, torch.profiler, Triton Proton): records
+    # complete, application unharmed. Weekly by default; single-GPU unprivileged cases opt in to ci.nightly.
+    "tests/e2e/profiler": [
+        "hw.gpu",
+        "layer.debug_stack",
+        "ci.weekly",
         "e2e.stack",
         "os.linux",
     ],

@@ -23,6 +23,17 @@ THE SOFTWARE.
 #include <iostream>
 #include <vector>
 
+// Exits 1 on a failed call; the process exit releases the hipBLASLt objects.
+#define CHECK_HIPBLASLT(call)                                                  \
+  do {                                                                         \
+    const hipblasStatus_t status_ = (call);                                    \
+    if (status_ != HIPBLAS_STATUS_SUCCESS) {                                   \
+      std::cerr << "ERROR: " #call " failed with status " << status_           \
+                << std::endl;                                                  \
+      return 1;                                                                \
+    }                                                                          \
+  } while (0)
+
 int main() {
   hipblasLtHandle_t handle;
   hipblasLtMatmulDesc_t matmulDesc;
@@ -31,54 +42,68 @@ int main() {
   std::vector<hipblasLtMatmulHeuristicResult_t> heuristicResults(128);
 
   // Initialize hipBLASLt handle
-  hipblasLtCreate(&handle);
+  CHECK_HIPBLASLT(hipblasLtCreate(&handle));
 
   // Create matrix multiplication descriptor
-  hipblasLtMatmulDescCreate(&matmulDesc, HIPBLAS_COMPUTE_32F, HIP_R_32F);
+  CHECK_HIPBLASLT(
+      hipblasLtMatmulDescCreate(&matmulDesc, HIPBLAS_COMPUTE_32F, HIP_R_32F));
 
   hipblasOperation_t transA = HIPBLAS_OP_N;
-  hipblasLtMatmulDescSetAttribute(matmulDesc, HIPBLASLT_MATMUL_DESC_TRANSA,
-                                  &transA, sizeof(transA));
+  CHECK_HIPBLASLT(hipblasLtMatmulDescSetAttribute(
+      matmulDesc, HIPBLASLT_MATMUL_DESC_TRANSA, &transA, sizeof(transA)));
   hipblasOperation_t transB = HIPBLAS_OP_N;
-  hipblasLtMatmulDescSetAttribute(matmulDesc, HIPBLASLT_MATMUL_DESC_TRANSB,
-                                  &transB, sizeof(transB));
+  CHECK_HIPBLASLT(hipblasLtMatmulDescSetAttribute(
+      matmulDesc, HIPBLASLT_MATMUL_DESC_TRANSB, &transB, sizeof(transB)));
   hipblasLtEpilogue_t epilogue = HIPBLASLT_EPILOGUE_DEFAULT;
-  hipblasLtMatmulDescSetAttribute(matmulDesc, HIPBLASLT_MATMUL_DESC_EPILOGUE,
-                                  &epilogue, sizeof(epilogue));
+  CHECK_HIPBLASLT(hipblasLtMatmulDescSetAttribute(
+      matmulDesc, HIPBLASLT_MATMUL_DESC_EPILOGUE, &epilogue, sizeof(epilogue)));
 
   // Create matrix layouts - M=2304, N=4096, K=768
-  hipblasLtMatrixLayoutCreate(&ADesc, HIP_R_32F, 2304, 768, 2304);
-  hipblasLtMatrixLayoutCreate(&BDesc, HIP_R_32F, 768, 4096, 768);
-  hipblasLtMatrixLayoutCreate(&CDesc, HIP_R_32F, 2304, 4096, 2304);
-  hipblasLtMatrixLayoutCreate(&DDesc, HIP_R_32F, 2304, 4096, 2304);
+  CHECK_HIPBLASLT(
+      hipblasLtMatrixLayoutCreate(&ADesc, HIP_R_32F, 2304, 768, 2304));
+  CHECK_HIPBLASLT(
+      hipblasLtMatrixLayoutCreate(&BDesc, HIP_R_32F, 768, 4096, 768));
+  CHECK_HIPBLASLT(
+      hipblasLtMatrixLayoutCreate(&CDesc, HIP_R_32F, 2304, 4096, 2304));
+  CHECK_HIPBLASLT(
+      hipblasLtMatrixLayoutCreate(&DDesc, HIP_R_32F, 2304, 4096, 2304));
 
   // Create preference handle
-  hipblasLtMatmulPreferenceCreate(&preference);
+  CHECK_HIPBLASLT(hipblasLtMatmulPreferenceCreate(&preference));
   size_t max_workspace_bytes = 4194304;
-  hipblasLtMatmulPreferenceSetAttribute(
+  CHECK_HIPBLASLT(hipblasLtMatmulPreferenceSetAttribute(
       preference, HIPBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES,
-      &max_workspace_bytes, sizeof(max_workspace_bytes));
+      &max_workspace_bytes, sizeof(max_workspace_bytes)));
 
   // Request 128 algorithms
   int returnedAlgoCount = 0;
-  hipblasLtMatmulAlgoGetHeuristic(handle, matmulDesc, ADesc, BDesc, CDesc,
-                                  DDesc, preference, 128,
-                                  heuristicResults.data(), &returnedAlgoCount);
+  CHECK_HIPBLASLT(hipblasLtMatmulAlgoGetHeuristic(
+      handle, matmulDesc, ADesc, BDesc, CDesc, DDesc, preference, 128,
+      heuristicResults.data(), &returnedAlgoCount));
 
   std::cout << "Number of algorithms returned: " << returnedAlgoCount
             << std::endl;
+  if (returnedAlgoCount <= 0) {
+    std::cerr << "ERROR: hipblasLtMatmulAlgoGetHeuristic returned no algorithms"
+              << std::endl;
+    return 1;
+  }
+
+  int stateFailures = 0;
+  int workspaceViolations = 0;
   for (int i = 0; i < returnedAlgoCount; i++) {
     if (heuristicResults[i].state != HIPBLAS_STATUS_SUCCESS) {
-      std::cout << "Algorithm " << i << " failed with status "
+      ++stateFailures;
+      std::cerr << "ERROR: Algorithm " << i << " failed with status "
                 << heuristicResults[i].state << std::endl;
       continue;
     }
     if (heuristicResults[i].workspaceSize > max_workspace_bytes) {
-      std::cout << "Algorithm " << i << " workspace size "
+      ++workspaceViolations;
+      std::cerr << "ERROR: Algorithm " << i << " workspace size "
                 << heuristicResults[i].workspaceSize
                 << " exceeds max_workspace_bytes " << max_workspace_bytes
                 << std::endl;
-      continue;
     }
   }
 
@@ -91,5 +116,15 @@ int main() {
   hipblasLtMatmulDescDestroy(matmulDesc);
   hipblasLtDestroy(handle);
 
+  if (stateFailures > 0 || workspaceViolations > 0) {
+    std::cerr << "ERROR: " << returnedAlgoCount
+              << " algorithms returned: " << stateFailures << " failed, "
+              << workspaceViolations << " over the workspace limit"
+              << std::endl;
+    return 1;
+  }
+  std::cout << "PASS: All " << returnedAlgoCount
+            << " returned algorithms respect workspace limit "
+            << max_workspace_bytes << " bytes." << std::endl;
   return 0;
 }

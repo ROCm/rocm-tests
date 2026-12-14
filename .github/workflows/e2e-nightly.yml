@@ -159,7 +159,9 @@ jobs:
       artifact_source:  ${{ inputs.artifact_source || 'multi_arch_release.yml' }}
       include_dev:      ${{ inputs.include_dev || true }}
       run_id:           ${{ needs.setup_matrix.outputs.run_id || '' }}
-      target_available: ${{ matrix.target.target_available || 'true' }}
+      target_available:           ${{ matrix.target.target_available || 'true' }}
+      pytest_session_timeout_mins: 180
+      pytest_job_timeout_mins: 200  # 180 min session budget + 20 min job overhead
 
   report:
     name: "Nightly Test Summary — ${{ needs.setup_matrix.outputs.run_id || inputs.artifact_source || 'latest-release' }}"
