@@ -134,8 +134,7 @@ def test_kernel_selection_table_validation(
     work_dir_q = shlex.quote(work_dir)
     mkdir_result = target_executor.run(f"mkdir -p {work_dir_q}", timeout=15.0)
     assert mkdir_result.ok, (
-        f"roc_optiq: failed to create work directory (exit={mkdir_result.exit_code}):\n"
-        f"{mkdir_result.stderr[:500]}"
+        f"roc_optiq: failed to create work directory (exit={mkdir_result.exit_code}):\n" f"{mkdir_result.stderr[:500]}"
     )
 
     # --- Build the HIP profile target app ---
@@ -172,10 +171,7 @@ def test_kernel_selection_table_validation(
     # teardown) and blank lines, keeping only TEST output, step tables, and
     # the OVERALL summary.
     debug_line_re = re.compile(r"\[roc-optiq-log\]")
-    filtered_lines = [
-        line for line in stdout.splitlines()
-        if line.strip() and not debug_line_re.search(line)
-    ]
+    filtered_lines = [line for line in stdout.splitlines() if line.strip() and not debug_line_re.search(line)]
     logger.info(
         "roc-optiq-tests results:\n%s",
         "\n".join(filtered_lines),
@@ -215,7 +211,4 @@ def test_kernel_selection_table_validation(
         f"stdout (last 3000 chars):\n{stdout[-3000:]}"
     )
 
-    logger.info(
-        "roc_optiq: OVERALL PASS — all Step A/B/C/D/E/F/G/H/I/J/K Kernel Selection "
-        "Table validations passed"
-    )
+    logger.info("roc_optiq: OVERALL PASS — all Step A/B/C/D/E/F/G/H/I/J/K Kernel Selection " "Table validations passed")
