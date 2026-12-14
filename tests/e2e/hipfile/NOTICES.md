@@ -34,6 +34,8 @@ fetched source can change when the branch moves; set the variable to a tag or
 commit SHA for a reproducible build. The fixture also asserts that the upstream
 license file is present in the checkout.
 
+- **Used by:** `tests/e2e/hipfile/conftest.py` (the `hipfile_install_prefix` fixture
+  triggers the clone and build)
 - **Copyright:** Copyright (C) Advanced Micro Devices, Inc.
 - **License:** MIT License
 - **Upstream repository:** https://github.com/ROCm/rocm-systems (projects/hipfile)

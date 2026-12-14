@@ -9,11 +9,13 @@ install prefix, then the system test binary is built against it. The suite is
 skipped when no writable directory on an NVMe ext4 mount is found (``<mount>/<user>`` if it
 exists, else the mount root; ``ROCM_TEST_HIPFILE_NVME_PATH`` overrides auto-detection;
 ``<mount>/<user>`` is never created) or when the kernel UAPI headers lack ``STATX_DIOALIGN`` (Linux 6.1+).
+KFD AIS support is checked on the execution node in ``hipfile_env``, not on the build node.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+import logging
 import os
 import pathlib
 import shlex
@@ -22,6 +24,7 @@ import subprocess
 import pytest
 
 from framework.builder.binary_builder import find_rocm_clangpp
+from framework.executors.local_executor import run_cmd_get_stdout_stderr
 from tests.e2e.hipfile._constants import (
     BINARY_NAME,
     HIPFILE_MONOREPO_URL,
@@ -30,6 +33,8 @@ from tests.e2e.hipfile._constants import (
     NVME_PATH_ENV,
     SRC_DIR,
 )
+
+logger = logging.getLogger(__name__)
 
 _SUBDIR = "hipfile"
 _STATX_HEADER = "/usr/include/linux/stat.h"
@@ -52,11 +57,27 @@ def _node_path(cmake_executor, compiler_build_dir: str, *parts: str) -> str:
     return str(path.resolve())
 
 
+def _run_on_node(cmake_executor, cmd: str, timeout: float = 60.0) -> tuple[bool, str]:
+    """Run a shell command on the build node; return ``(exited_0, stdout)``.
+
+    Goes through ``cmake_executor`` when a remote node builds, else through the framework's local
+    runner, so baremetal and remote nodes share one path. A probe that hangs (for example ``findmnt``
+    on a stalled mount) is reported as a failed probe instead of raising.
+    """
+    try:
+        if cmake_executor is not None:
+            result = cmake_executor.run(cmd, timeout=timeout)
+            return result.ok, result.stdout
+        exit_code, out, _ = run_cmd_get_stdout_stderr("bash", "-c", cmd, quiet=True, timeout=timeout)
+        return exit_code == 0, out
+    except (subprocess.TimeoutExpired, TimeoutError):
+        logger.warning("build-node probe timed out after %ss: %s", timeout, cmd[:200])
+        return False, ""
+
+
 def _sh(cmake_executor, cmd: str, timeout: float = 60.0) -> bool:
     """Run a shell command on the build node; return True when it exits 0."""
-    if cmake_executor is not None:
-        return cmake_executor.run(cmd, timeout=timeout).ok
-    return subprocess.run(["bash", "-c", cmd], capture_output=True, timeout=timeout, check=False).returncode == 0
+    return _run_on_node(cmake_executor, cmd, timeout)[0]
 
 
 # First directory on an ext4 NVMe mount that the current user can write to: an existing
@@ -84,13 +105,8 @@ _AIS_CAPABLE_CMD = (
 
 def _detect_nvme_mount(cmake_executor) -> str:
     """Return the first writable NVMe ext4 directory (``<mount>/<user>`` or the mount root) on the build node, or ''."""
-    if cmake_executor is not None:
-        result = cmake_executor.run(_DETECT_NVME_CMD, timeout=30.0)
-        out = result.stdout if result.ok else ""
-    else:
-        proc = subprocess.run(["bash", "-c", _DETECT_NVME_CMD], capture_output=True, text=True, timeout=30, check=False)
-        out = proc.stdout if proc.returncode == 0 else ""
-    return out.strip().replace(r"\x20", " ")
+    ok, out = _run_on_node(cmake_executor, _DETECT_NVME_CMD, timeout=30.0)
+    return out.strip().replace(r" ", " ") if ok else ""
 
 
 @pytest.fixture(scope="session")
@@ -106,18 +122,8 @@ def hipfile_nvme_path(cmake_executor) -> str:
 
 
 @pytest.fixture(scope="session")
-def hipfile_ais_ready(cmake_executor) -> None:
-    """Skip the whole suite, before any build, when KFD does not advertise AIS (capability & 0x40)."""
-    if not _sh(cmake_executor, _AIS_CAPABLE_CMD, timeout=30.0):
-        pytest.skip(
-            "KFD AIS not initialized on this node (capability & 0x40) - run `sudo ais-check`; skipping hipFile suite"
-        )
-
-
-@pytest.fixture(scope="session")
 def hipfile_install_prefix(
-    hipfile_ais_ready: None,  # requested first so a node without AIS skips before the build
-    hipfile_nvme_path: str,  # then a missing mount skips before the build
+    hipfile_nvme_path: str,  # a missing mount skips before the build
     rock_dir: str,
     compiler_build_dir: str,
     framework_config,
@@ -208,7 +214,13 @@ def hipfile_env(
     hipfile_system_test_binary: str,
     hipfile_nvme_path: str,
 ) -> HipfileEnv:
-    """Resolve the run environment; fail fast when the NVMe mount is missing on the node."""
+    """Resolve the run environment; skip when KFD AIS is absent and fail when the NVMe mount is missing on the node."""
+    ais = target_executor.run(f"bash -c {shlex.quote(_AIS_CAPABLE_CMD)}", timeout=30.0)
+    if not ais.ok:
+        pytest.skip(
+            "KFD AIS not initialized on the execution node (capability & 0x40) - run `sudo ais-check`; "
+            "skipping hipFile suite"
+        )
     check = target_executor.run(f"test -d {shlex.quote(hipfile_nvme_path)}", timeout=30.0)
     if not check.ok:
         pytest.fail(f"NVMe mount {hipfile_nvme_path} is not a directory on the target node")
