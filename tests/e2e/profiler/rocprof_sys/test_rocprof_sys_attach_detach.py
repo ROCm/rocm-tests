@@ -140,6 +140,11 @@ def _elevation_plan(executor) -> tuple[str, bool]:
     return "", False
 
 
+def _attach_denied(stdout: str, sessions: dict) -> bool:
+    """True when the attach script hit the ptrace permission error and no session attached."""
+    return bool(_PTRACE_DENIED_RE.search(stdout)) and not any(session.attached for session in sessions.values())
+
+
 def _run_attach(executor, rock_dir: str, attach_env: dict, priv: str):
     """Run the two-session attach script once with a fresh output root and return ``(result, sessions)``."""
     root = f"/tmp/rocprof-sys-attach-{uuid.uuid4().hex[:12]}"
@@ -181,9 +186,18 @@ def test_attach_detach_live_attach(
         "LD_LIBRARY_PATH": ld_path["LD_LIBRARY_PATH"],
     }
     result, sessions = _run_attach(target_executor, rock_dir, attach_env, priv)
-    if can_retry_with_sudo and _PTRACE_DENIED_RE.search(result.stdout) and not sessions[1].attached:
+    if can_retry_with_sudo and _attach_denied(result.stdout, sessions):
         logger.info("unprivileged attach denied by ptrace; retrying the attach script with sudo -n")
-        result, sessions = _run_attach(target_executor, rock_dir, attach_env, "sudo -n")
+        priv = "sudo -n"
+        result, sessions = _run_attach(target_executor, rock_dir, attach_env, priv)
+    if _attach_denied(result.stdout, sessions):
+        route = priv or "unprivileged"
+        reason = (
+            f"rocprof-sys-attach was denied ptrace access on the {route} route (EPERM); this environment does not "
+            "allow attaching to a sibling process. Needs kernel.yama.ptrace_scope=0 or CAP_SYS_PTRACE."
+        )
+        logger.warning("SKIP test_attach_detach_live_attach: %s", reason)
+        pytest.skip(reason)
 
     seen: set[str] = set()
     for n, session in sessions.items():
