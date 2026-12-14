@@ -39,6 +39,9 @@ def dmesg_lines():
     return None
 
 
+BOUNDARY_CONTEXT = 20  # lines before the boundary that must also match
+
+
 class KernelLogWatch:
     """Collect kernel log lines matching KERNEL_PATTERNS that appear after start()."""
 
@@ -58,11 +61,29 @@ class KernelLogWatch:
         if self.before is None:
             return []
         after = dmesg_lines() or []
-        last = self.before[-1] if self.before else None
-        idx = len(after) - 1 - after[::-1].index(last) if last in after else -1
-        first_new = idx + 1
-        new = after[first_new:]
+        new = self._after_boundary(after)
         return [ln for ln in new if self.patterns.search(ln)] if matching else new
+
+    def _after_boundary(self, after):
+        """The lines of `after` that were not in the log at start().
+
+        The boundary is the last line seen at start(). The same text can appear again later
+        (repeated driver messages), so a copy is chosen by the lines before it. If that still
+        does not pick exactly one copy, the earliest one is used: a line can then be reported
+        twice, but a new line is never dropped.
+        """
+        if not self.before:
+            return after
+        last = self.before[-1]
+        cands = [i for i, ln in enumerate(after) if ln == last]
+        if not cands:
+            return after  # the boundary has rolled out of the log buffer: report everything
+        if len(cands) > 1:
+            tail = self.before[-BOUNDARY_CONTEXT:]
+            k = len(tail)
+            matched = [i for i in cands if i >= k - 1 and after[i - k + 1 : i + 1] == tail]
+            cands = matched if len(matched) == 1 else cands[:1]
+        return after[cands[0] + 1 :]
 
 
 def aer_counters():

@@ -742,8 +742,10 @@ class Registered:
         return self
 
     def __exit__(self, *exc):
-        handle_deregister(self.fh)
-        os.close(self.fd)
+        try:
+            handle_deregister(self.fh)
+        finally:
+            os.close(self.fd)
 
 
 class DeviceBuffer:
@@ -771,13 +773,17 @@ class DeviceBuffer:
 
     def close(self):
         if self.ptr:
-            if self.registered:
-                buf_deregister(self.ptr)
-            if self.kind == "host":
-                hip.host_free(self.ptr)
-            else:
-                hip.free(self.ptr)
-            self.ptr = None
+            ptr, self.ptr = self.ptr, None
+            try:
+                if self.registered:
+                    self.registered = False
+                    buf_deregister(ptr)
+            finally:
+                # free the memory even if the deregister failed, or it stays allocated
+                if self.kind == "host":
+                    hip.host_free(ptr)
+                else:
+                    hip.free(ptr)
 
     def __enter__(self):
         return self
