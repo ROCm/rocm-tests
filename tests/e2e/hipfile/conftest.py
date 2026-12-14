@@ -9,7 +9,7 @@ install prefix, then the system test binary is built against it. The suite is
 skipped when no writable directory on an NVMe ext4 mount is found (``<mount>/<user>`` if it
 exists, else the mount root; ``ROCM_TEST_HIPFILE_NVME_PATH`` overrides auto-detection;
 ``<mount>/<user>`` is never created) or when the kernel UAPI headers lack ``STATX_DIOALIGN`` (Linux 6.1+).
-KFD AIS support is checked on the execution node in ``hipfile_env``, not on the build node.
+KFD AIS support and the NVMe directory are resolved on the execution node (``target_executor``), not on the build node.
 """
 
 from __future__ import annotations
@@ -57,21 +57,22 @@ def _node_path(cmake_executor, compiler_build_dir: str, *parts: str) -> str:
     return str(path.resolve())
 
 
-def _run_on_node(cmake_executor, cmd: str, timeout: float = 60.0) -> tuple[bool, str]:
-    """Run a shell command on the build node; return ``(exited_0, stdout)``.
+def _run_on_node(executor, cmd: str, timeout: float = 60.0) -> tuple[bool, str]:
+    """Run a shell command on a node; return ``(exited_0, stdout)``.
 
-    Goes through ``cmake_executor`` when a remote node builds, else through the framework's local
-    runner, so baremetal and remote nodes share one path. A probe that hangs (for example ``findmnt``
-    on a stalled mount) is reported as a failed probe instead of raising.
+    Goes through ``executor`` (``cmake_executor`` for the build node, ``target_executor`` for the
+    execution node) when one is given, else through the framework's local runner, so baremetal and
+    remote nodes share one path. A probe that hangs (for example ``findmnt`` on a stalled mount) is
+    reported as a failed probe instead of raising.
     """
     try:
-        if cmake_executor is not None:
-            result = cmake_executor.run(cmd, timeout=timeout)
+        if executor is not None:
+            result = executor.run(cmd, timeout=timeout)
             return result.ok, result.stdout
         exit_code, out, _ = run_cmd_get_stdout_stderr("bash", "-c", cmd, quiet=True, timeout=timeout)
         return exit_code == 0, out
     except (subprocess.TimeoutExpired, TimeoutError):
-        logger.warning("build-node probe timed out after %ss: %s", timeout, cmd[:200])
+        logger.warning("node probe timed out after %ss: %s", timeout, cmd[:200])
         return False, ""
 
 
@@ -103,27 +104,26 @@ _AIS_CAPABLE_CMD = (
 )
 
 
-def _detect_nvme_mount(cmake_executor) -> str:
-    """Return the first writable NVMe ext4 directory (``<mount>/<user>`` or the mount root) on the build node, or ''."""
-    ok, out = _run_on_node(cmake_executor, _DETECT_NVME_CMD, timeout=30.0)
+def _detect_nvme_mount(executor) -> str:
+    """Return the first writable NVMe ext4 directory (``<mount>/<user>`` or the mount root) on the node, or ''."""
+    ok, out = _run_on_node(executor, f"bash -c {shlex.quote(_DETECT_NVME_CMD)}", timeout=30.0)
     return out.strip().replace(r" ", " ") if ok else ""
 
 
-@pytest.fixture(scope="session")
-def hipfile_nvme_path(cmake_executor) -> str:
-    """Return the NVMe ext4 test directory: env override first, else auto-detected; skip when none."""
-    path = os.environ.get(NVME_PATH_ENV, "").strip() or _detect_nvme_mount(cmake_executor)
+@pytest.fixture
+def hipfile_nvme_path(target_executor) -> str:
+    """Return the NVMe ext4 directory on the execution node (env override, else auto-detected); skip if none."""
+    path = os.environ.get(NVME_PATH_ENV, "").strip() or _detect_nvme_mount(target_executor)
     if not path:
         pytest.skip(
-            f"No writable NVMe ext4 mount found - mount one, create a writable <mount>/$USER directory "
-            f"on it, or set {NVME_PATH_ENV} for the hipFile system tests"
+            f"No writable NVMe ext4 mount found on the execution node - mount one, create a writable "
+            f"<mount>/$USER directory on it, or set {NVME_PATH_ENV} for the hipFile system tests"
         )
     return path
 
 
 @pytest.fixture(scope="session")
 def hipfile_install_prefix(
-    hipfile_nvme_path: str,  # a missing mount skips before the build
     rock_dir: str,
     compiler_build_dir: str,
     framework_config,
@@ -171,6 +171,7 @@ def hipfile_install_prefix(
         target="install",
         label="hipfile",
         extra_cmake_args=[
+            f"-DROCM_PATH={rocm_path}",  # upstream hipFile CMake must resolve the same ROCm as clang++
             f"-DCMAKE_C_COMPILER={clang_str}",
             "-DCMAKE_HIP_PLATFORM=amd",
             f"-DCMAKE_CXX_FLAGS=-isystem {statx_hdr}",
