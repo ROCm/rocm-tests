@@ -558,6 +558,7 @@ history_depth      = 5
 |---|---|---|
 | `pre-commit.yml` | Every PR | No — DryRun tests, lint, marker lint, MkDocs strict build |
 | `e2e-nightly.yml` | UTC 03:00 daily + `workflow_dispatch` | Yes — `gfx942` or `amdgpu_family` input |
+| `e2e-tier.yml` | `workflow_dispatch` | Yes — one runner, one `--tier` (inputs: `source_repo`, `run_id`, `runs_on`, `tier`, target arch) |
 
 ---
 

@@ -188,6 +188,7 @@ rocm-tests/
 ├── .github/workflows/                  # CI/CD — all workflows auto-triggered, no manual run needed
 │   ├── pre-commit.yml                  # DryRun tests, lint, marker lint, MkDocs strict build
 │   ├── e2e-nightly.yml                 # Full E2E across GPU cluster (gfx942, gfx1100, …)
+│   ├── e2e-tier.yml                    # One --tier on one runner (manual dispatch)
 │   └── docs.yml                        # Marker reference + test catalog → deploy docs site
 │
 ├── rocm-test.toml                      # Primary config file (overrides code defaults; no secrets here)
@@ -242,6 +243,7 @@ flowchart TD
 |---|---|---|---|
 | `pre-commit.yml` | Every pull request | No | DryRun tests, ruff, bandit, marker lint, MkDocs strict build |
 | `e2e-nightly.yml` | Scheduled cron 02:00 UTC | Yes | Full E2E matrix across GPU cluster (gfx942, gfx1100, …) |
+| `e2e-tier.yml` | Manual (`workflow_dispatch`) | Yes | One `--tier` selection on a single runner; no matrix or ClickHouse upload |
 | `security-scan.yml` | Every pull request | No | Bandit SAST + pip-audit CVE scan (WIP) |
 | `docs.yml` | Merge to main | No | Auto-generate marker reference + test catalog → deploy docs (WIP) |
 

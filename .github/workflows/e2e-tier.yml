@@ -1,0 +1,134 @@
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+#
+# e2e-tier workflow — run one CI tier (pytest --tier) on one runner.
+#
+# Layer structure:
+#   [<name> — tier <tier>]                      (single e2e-tests.yml call)
+#   [Tier Test Summary — <tier> — <run_id>]
+#
+# Unlike e2e-nightly.yml there is no testplan.ini matrix, runner-availability
+# poll or ClickHouse upload: the target is given directly through the inputs.
+#
+# Inputs:
+#   source_repo — ROCm/rockrel or ROCm/TheRock
+#   run_id      — ROCm/rockrel build run id (required for rockrel). Ignored for
+#                 ROCm/TheRock, which installs the latest release.
+#   runs_on     — runner label
+#   tier        — pytest --tier value: a tier plus every smaller tier
+#                 (quick < standard < comprehensive < full). A plain tier also
+#                 selects rl.<tier> / rs.<tier> tests; rl.<tier> / rs.<tier>
+#                 selects only that component. No -m filter is applied.
+#   name, artifact_group, gpu_arch, compiler_gpu_arch
+#               — target description passed to e2e-tests.yml (see testplan.ini
+#                 for the values of each known runner).
+
+name: ROCm Tier Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_repo:
+        description: 'GitHub repo to pull artifacts from'
+        type: choice
+        options:
+          - ROCm/rockrel
+          - ROCm/TheRock
+        default: ROCm/rockrel
+
+      run_id:
+        description: 'ROCm/rockrel build run id (required for rockrel; ignored for TheRock)'
+        type: string
+        default: ''
+
+      runs_on:
+        description: 'Runner label (see runs_on in testplan.ini)'
+        type: string
+        default: linux-gfx942-1gpu-ossci-rocm
+
+      tier:
+        description: 'pytest --tier: CI tier plus every smaller tier (rl.<tier>/rs.<tier> for one component only)'
+        type: choice
+        options:
+          - quick
+          - standard
+          - comprehensive
+          - full
+          - rl.quick
+          - rl.standard
+          - rl.comprehensive
+          - rl.full
+          - rs.quick
+          - rs.standard
+          - rs.comprehensive
+          - rs.full
+        default: standard
+
+      name:
+        description: 'Platform display name'
+        type: string
+        default: linux-gfx94x-MI325
+
+      artifact_group:
+        description: 'TheRock artifact group (e.g. gfx94X-dcgpu, gfx950-dcgpu)'
+        type: string
+        default: gfx94X-dcgpu
+
+      gpu_arch:
+        description: 'TheRock artifact family name for --amdgpu-targets (e.g. gfx942, gfx110X-all)'
+        type: string
+        default: gfx942
+
+      compiler_gpu_arch:
+        description: 'Concrete LLVM chip for --gpu-arch / hipcc when gpu_arch is a family alias (e.g. gfx1100). Defaults to gpu_arch.'
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  e2e_tier:
+    name: "${{ inputs.name }} — tier ${{ inputs.tier }}"
+    uses: ./.github/workflows/e2e-tests.yml
+    with:
+      name:               ${{ inputs.name }}
+      runs_on:            ${{ inputs.runs_on }}
+      artifact_group:     ${{ inputs.artifact_group }}
+      gpu_arch:           ${{ inputs.gpu_arch }}
+      compiler_gpu_arch:  ${{ inputs.compiler_gpu_arch }}
+      tier:               ${{ inputs.tier }}
+      source_repo:        ${{ inputs.source_repo }}
+      run_id:             ${{ inputs.run_id }}
+      include_dev:        true
+      target_available:   'true'
+      pytest_session_timeout_mins: 180
+      pytest_job_timeout_mins: 200  # 180 min session budget + 20 min job overhead
+
+  report:
+    name: "Tier Test Summary — ${{ inputs.tier }} — ${{ inputs.run_id || inputs.source_repo }}"
+    needs: [e2e_tier]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout CI scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: .github/scripts/**
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      - name: Download all platform counts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+        with:
+          pattern: test-counts-*
+          path: all-counts
+          merge-multiple: false
+
+      - name: Build master summary table
+        env:
+          MODE: aggregate
+          RUN_ID: ${{ inputs.run_id || 'latest-release' }}
+          COUNTS_DIR: all-counts
+        run: python3 .github/scripts/write_step_summary.py

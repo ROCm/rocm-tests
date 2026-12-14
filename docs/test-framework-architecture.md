@@ -1012,6 +1012,7 @@ pytest tests/e2e/hip_runtime/ --collect-only -q --no-gpu
 |---|---|---|---|
 | `pre-commit.yml` | Every pull request | No | `black --check`, `ruff check`, `mypy --show-error-codes`, `pylint --fail-under=9.5` |
 | `e2e-nightly.yml` | UTC 03:00 daily; `workflow_call`; `workflow_dispatch` | Yes (`gfx90a` default; `amdgpu_family` input) | Checkout rocm-tests + TheRock; install TheRock artifacts; install system packages (`pciutils`, `kmod`, `libdrm-amdgpu1`); load `amdgpu` module; `pytest tests/e2e/compiler/test_llvm.py tests/e2e/hwq_heuristic/ --rock-dir=... --html=nightly_report.html`; upload HTML report + artifacts (30-day retention) |
+| `e2e-tier.yml` | `workflow_dispatch` | Yes (one runner; `runs_on`, `artifact_group`, `gpu_arch` inputs, MI325 default) | Calls `e2e-tests.yml` with `--tier=<tier>` (default `standard`) and no `-m` filter, then writes the aggregate step summary |
 
 **Nightly `amdgpu_family` input:** pass via `workflow_dispatch` with `amdgpu_family: gfx942` to target a specific GPU architecture. Defaults to `gfx90a`.
 
