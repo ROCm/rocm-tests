@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import os
 import pathlib
+import shlex
 
 import pytest
 
@@ -145,6 +146,46 @@ def ld_path(rock_dir: str) -> dict:  # pylint: disable=redefined-outer-name
     existing = os.environ.get("LD_LIBRARY_PATH", "")
     lib_path = f"{rock_dir}/lib:{existing}" if existing else f"{rock_dir}/lib"
     return {"LD_LIBRARY_PATH": lib_path}
+
+
+@pytest.fixture(scope="session")
+def binary_cmd(rock_dir: str, ld_path: dict):
+    """Return a factory that builds the shell command to run a test binary.
+
+    ``binary_cmd(binary, args="", env=None, cwd=None)`` hides the shell syntax
+    difference between platforms, so tests do not branch on ``os.name``:
+
+    - Linux: ``[cd <cwd> &&] env LD_LIBRARY_PATH=... [K=V ...] <binary> <args>``
+    - Windows (cmd.exe): ``[cd /d "<cwd>" &&] set "PATH=<rock_dir>\\bin;%PATH%" [&& set "K=V" ...]``
+      ``&& "<binary>" <args>``
+
+    The Windows form puts the SDK ``bin`` folder on ``PATH`` so the library DLLs
+    are found; ``LD_LIBRARY_PATH`` has no meaning there.
+    """
+
+    def _make(
+        binary: str,
+        args: str = "",
+        env: dict[str, str] | None = None,
+        cwd: str | None = None,
+    ) -> str:
+        extra = dict(env or {})
+        suffix = f" {args}" if args else ""
+        if os.name == "nt":
+            steps = [f'set "PATH={rock_dir}\\bin;%PATH%"']
+            steps += [f'set "{key}={value}"' for key, value in extra.items()]
+            steps.append(f'"{binary}"{suffix}')
+            if cwd:
+                steps.insert(0, f'cd /d "{cwd}"')
+            return " && ".join(steps)
+        assignments = " ".join(
+            [f"LD_LIBRARY_PATH={shlex.quote(ld_path['LD_LIBRARY_PATH'])}"]
+            + [f"{k}={shlex.quote(str(v))}" for k, v in extra.items()]
+        )
+        command = f"env {assignments} {shlex.quote(binary)}{suffix}"
+        return f"cd {shlex.quote(cwd)} && {command}" if cwd else command
+
+    return _make
 
 
 @pytest.fixture(scope="session")

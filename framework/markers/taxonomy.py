@@ -117,6 +117,17 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # hipstdpar zero-size allocation. Same dimensions as the compiler profile;
+    # registered on this directory so the suite does not depend on the parent
+    # prefix. runtime.* stays on each test: the header checks are fast and the
+    # probe runs are medium.
+    "tests/e2e/compiler/hipstdpar": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     "tests/e2e/hwq_heuristic": [
         "hw.gpu",
         "layer.runtime",
@@ -378,6 +389,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # Orochi's unit suite uses the Windows premake/MSBuild toolchain and tests
+    # the ROCm runtime DLLs loaded by its GPU-backed HIP unit tests.
+    "tests/e2e/system_tools/orochi": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.windows",
+    ],
     # rocm-cli system tool: validates that `rocm examine`'s AMD GPU detection
     # and KFD driver-state reporting are consistent with the amd-smi/lsmod
     # reference state. rocm-cli is a standalone tool, not part of any ROCm
@@ -394,6 +414,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     # the whole node, hence multi_gpu rather than the system_tools default.
     "tests/e2e/system_tools/rvs": [
         "hw.multi_gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # rocprof-compute roofline HTML stable-frame check: profiles two kernels and
+    # verifies both reports share one machine-fixed decade-aligned frame.
+    "tests/e2e/system_tools/rocprof_compute": [
+        "hw.gpu",
         "layer.runtime",
         "ci.nightly",
         "e2e.stack",
