@@ -26,7 +26,7 @@ MARKER_SCHEMA: dict[str, set[str]] = {
     # Expected duration (optional but strongly recommended)
     "runtime": {"fast", "medium", "soak"},
     # Target platform (optional)
-    "os": {"linux", "windows"},
+    "os": {"linux", "windows", "both"},
     # Scenario type (optional)
     "e2e": {"stack", "multinode"},
     # Persistent GPU configuration or host driver changes (optional)
@@ -384,6 +384,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     # the whole node, hence multi_gpu rather than the system_tools default.
     "tests/e2e/system_tools/rvs": [
         "hw.multi_gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # rocprof-compute roofline HTML stable-frame check: profiles two kernels and
+    # verifies both reports share one machine-fixed decade-aligned frame.
+    "tests/e2e/system_tools/rocprof_compute": [
+        "hw.gpu",
         "layer.runtime",
         "ci.nightly",
         "e2e.stack",
