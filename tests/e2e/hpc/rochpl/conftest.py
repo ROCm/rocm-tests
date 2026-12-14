@@ -28,18 +28,22 @@ import logging
 import os
 import pathlib
 import re
+import shutil
 
 import pytest
 
 from framework.executors.background_process import _blocking_stream_run
+from tests.common.hpc import build_hpc_env_prefix, ensure_mpi_runtime
 
 logger = logging.getLogger(__name__)
 
 # Upstream AMD ROCm High-Performance Linpack benchmark.
 _ROCHPL_URL = "https://github.com/ROCm/rocHPL"
-# Track "main" by default; pin a known-good branch/tag/commit with ROCHPL_REF
-# when reproducibility is required.
-_DEFAULT_ROCHPL_REF = "main"
+# Pin to v7.1.0 -- the latest stable release (Sep 2026), validated with ROCm 10.x.
+# "main" has a regression where HPL_pdlamch returns eps=0 on gfx942/gfx950 with
+# ROCm 10.3, making every residual check produce inf. Override with ROCHPL_REF env
+# var when a different ref is needed.
+_DEFAULT_ROCHPL_REF = "v7.1.0"
 _ROCHPL_REF = os.environ.get("ROCHPL_REF", _DEFAULT_ROCHPL_REF)
 
 # install.sh drops the launcher wrapper here on success -- used for idempotency.
@@ -106,25 +110,54 @@ def _run_build_step(cmd: str, *, cmake_executor, timeout: float, label: str, log
         )
 
 
+def _patch_rochpl_cmake_arch(rochpl_dir, gpu_arch: str, cmake_executor) -> None:
+    """Patch rocHPL's CMakeLists.txt after clone to inject a GPU arch fallback.
+
+    ROCMCheckTargetIds populates DEFAULT_AMDGPU_TARGETS via rocm_agent_enumerator.
+    When no GPU is visible at cmake configure time the variable is empty and cmake
+    fails with "HIP_ARCHITECTURES is empty for target rochpl". install.sh has no
+    --gpu-arch flag and wipes build/ before cmake runs, so patching the source
+    CMakeLists.txt is the only reliable injection point.
+    The patch is idempotent: guarded by a marker comment.
+    """
+    cmake_file = f"{rochpl_dir}/CMakeLists.txt"
+    marker = "# rocm-tests gpu-arch override"
+    override = (
+        f"\n{marker}\n" f"if(NOT DEFAULT_AMDGPU_TARGETS)\n" f'  set(DEFAULT_AMDGPU_TARGETS "{gpu_arch}")\n' f"endif()\n"
+    )
+    if cmake_executor is None:
+        with open(cmake_file) as fh:
+            content = fh.read()
+        if marker not in content:
+            content = content.replace(
+                "set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES",
+                override + "set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES",
+            )
+            with open(cmake_file, "w") as fh:
+                fh.write(content)
+            logger.info("rocHPL: patched CMakeLists.txt with DEFAULT_AMDGPU_TARGETS=%s", gpu_arch)
+    else:
+        probe = cmake_executor.run(f"grep -q '{marker}' {cmake_file}", timeout=15.0)
+        if not probe.ok:
+            sed_cmd = (
+                f"sed -i 's|set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES"
+                f"|{marker}\\n"
+                f"if(NOT DEFAULT_AMDGPU_TARGETS)\\n"
+                f'  set(DEFAULT_AMDGPU_TARGETS \\"{gpu_arch}\\")\\n'
+                f"endif()\\n"
+                f"set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES|' {cmake_file}"
+            )
+            cmake_executor.run(sed_cmd, timeout=15.0)
+            logger.info("rocHPL: patched CMakeLists.txt (remote) with DEFAULT_AMDGPU_TARGETS=%s", gpu_arch)
+
+
 @pytest.fixture(scope="session")
 def rochpl_mpi_runtime(external_build):
-    """Return an ``MpiRuntime`` (launcher + build/run env) for the rocHPL suite.
-
-    Discovery is read-only first (system ``mpirun`` / known OpenMPI prefixes);
-    when no MPI is present we provision a private OpenMPI under the framework
-    build dir so the test never depends on global package state or on any
-    site-specific, hardcoded OpenMPI install path.  ``mpirun_rochpl`` links
-    against and re-invokes this same launcher at run time.
-    """
-    runtime = external_build.detect_mpi_runtime()
-    if runtime is not None:
-        logger.info("rocHPL: using discovered MPI runtime at %s", runtime.launcher)
-        return runtime
+    """Return an ``MpiRuntime`` (launcher + build/run env) for the rocHPL suite."""
     version = (
         os.environ.get("ROCM_TEST_ROCHPL_OPENMPI_VERSION") or os.environ.get("OPENMPI_VERSION") or _OPENMPI_VERSION
     )
-    logger.info("rocHPL: no MPI runtime found; provisioning OpenMPI %s", version)
-    return external_build.provision_openmpi_runtime(version=version)
+    return ensure_mpi_runtime(external_build, executor=None, version=version)
 
 
 @pytest.fixture(scope="session")
@@ -176,18 +209,10 @@ def rochpl_build(
 
         # --- MPI + ROCm build environment (never via os.environ) -------------
         mpi_home = rochpl_mpi_runtime.env.get("MPI_HOME", "")
-        mpi_bin = os.path.dirname(rochpl_mpi_runtime.launcher)
-        mpi_lib = rochpl_mpi_runtime.env.get("LD_LIBRARY_PATH", "")
-        # rocHPL's install.sh sets ``PATH=$PATH:$ROCM_PATH/bin`` and its CMake finds
-        # the HIP compiler through ROCm's HIP cmake package via ``ROCM_PATH`` (the
-        # script accepts no compiler flag). So ``ROCM_PATH`` + ``$ROCM_PATH/bin`` on
-        # PATH is all the build needs -- no separate LLVM ``bin`` entry is required
-        # (this also matches the run-time env in test_rochpl.py).
-        env_prefix = (
-            f"ROCM_PATH={rocm_path} "
-            f"PATH={mpi_bin}:{rocm_path}/bin:$PATH "
-            f"LD_LIBRARY_PATH={mpi_lib}:{rocm_path}/lib:$LD_LIBRARY_PATH"
-        )
+        # rocHPL's install.sh reads ROCM_PATH/MPI_HOME and prepends mpi bin + rocm bin
+        # to PATH so cmake FindMPI resolves correctly. build_hpc_env_prefix covers this.
+        mpi_home = rochpl_mpi_runtime.env.get("MPI_HOME", "")
+        env_prefix = build_hpc_env_prefix(rocm_path, rochpl_mpi_runtime)
 
         # --- idempotency: skip rebuild when the launcher already exists -------
         if _path_exists(f"{build_dir}/{_BUILD_SENTINEL}", cmake_executor):
@@ -197,6 +222,22 @@ def rochpl_build(
         log_dir = os.path.join(framework_config.framework.artifact_dir, "rochpl")
         os.makedirs(log_dir, exist_ok=True)
 
+        # Remove any stale build tree so CMake starts with a clean slate.
+        # A leftover CMakeCache.txt from a previous ROCm version causes cmake
+        # generate to fail with "HIP_ARCHITECTURES is empty".
+        if cmake_executor is None and os.path.isdir(build_dir):
+            logger.info("rocHPL: removing stale build dir %s before rebuild", build_dir)
+            shutil.rmtree(build_dir)
+        elif cmake_executor is not None:
+            cmake_executor.run(f"rm -rf {build_dir}", timeout=30.0)
+
+        # Patch CMakeLists.txt to inject the GPU arch when DEFAULT_AMDGPU_TARGETS
+        # would otherwise be empty (rocm_agent_enumerator finds no GPU at configure
+        # time). install.sh has no --gpu-arch flag and wipes build/ before cmake runs,
+        # so the only reliable injection point is the source CMakeLists.txt itself.
+        if gpu_arch:
+            _patch_rochpl_cmake_arch(rochpl_dir, gpu_arch, cmake_executor)
+
         # install.sh runs cmake configure + build under the hood. --with-rocm and
         # --with-mpi point it at this session's ROCm and MPI toolchains. Parallelism
         # is not user-configurable: install.sh hardcodes `make -j$(nproc)` internally
@@ -204,7 +245,9 @@ def rochpl_build(
         # user-writable clone (no sudo -- the original build wrapper's sudo/chown/
         # password steps are dropped).
         mpi_arg = f" --with-mpi={mpi_home}" if mpi_home else ""
-        install_cmd = f"cd {rochpl_dir} && env {env_prefix} ./install.sh --with-rocm={rocm_path}{mpi_arg}"
+        # env_prefix already starts with "env "; strip it for embedding in the cd+env shell.
+        env_vars = env_prefix[len("env ") :] if env_prefix.startswith("env ") else env_prefix
+        install_cmd = f"cd {rochpl_dir} && env {env_vars} ./install.sh --with-rocm={rocm_path}{mpi_arg}"
 
         logger.info("rocHPL: building via install.sh (arch=%s, mpi_home=%s)", arch_label, mpi_home or "<unset>")
         _run_build_step(
