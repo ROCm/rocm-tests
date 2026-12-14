@@ -17,33 +17,33 @@ from __future__ import annotations
 # ---------------------------------------------------------------------------
 
 # CI tiers, smallest to largest, and the component prefixes (ci.<component>.<tier>) that scope them.
-# The order drives --bucket: --bucket=<tier> selects that tier and every tier before it
-# (see CI_BUCKETS / ci_bucket_markers). -m always matches ci.* markers literally.
+# The order drives --tier: --tier=<tier> selects that tier and every tier before it
+# (see CI_TIER_CHOICES / ci_tier_markers). -m always matches ci.* markers literally.
 CI_TIERS: tuple[str, ...] = ("quick", "standard", "comprehensive", "full")
 CI_COMPONENTS: dict[str, str] = {
     "rl": "rocm-libraries",
     "rs": "rocm-systems",
 }
 
-# Valid --bucket values: a plain tier or <component>.<tier>.
-CI_BUCKETS: tuple[str, ...] = CI_TIERS + tuple(f"{c}.{t}" for c in CI_COMPONENTS for t in CI_TIERS)
+# Valid --tier values: a plain tier or <component>.<tier>.
+CI_TIER_CHOICES: tuple[str, ...] = CI_TIERS + tuple(f"{c}.{t}" for c in CI_COMPONENTS for t in CI_TIERS)
 
 
-def ci_bucket_markers(bucket: str) -> set[str]:
-    """Return the ci.* marker names selected by ``--bucket``.
+def ci_tier_markers(selection: str) -> set[str]:
+    """Return the ci.* marker names selected by ``--tier``.
 
     Args:
-        bucket: A value from CI_BUCKETS, e.g. ``"standard"`` or ``"rl.comprehensive"``.
+        selection: A value from CI_TIER_CHOICES, e.g. ``"standard"`` or ``"rl.comprehensive"``.
 
     A plain tier covers the plain namespace plus every component namespace; a
-    ``<component>.<tier>`` bucket covers only that component.
+    ``<component>.<tier>`` selection covers only that component.
 
     Returns:
         Marker names for that tier and every smaller tier, e.g. ``"standard"`` →
         ``{"ci.quick", "ci.standard", "ci.rl.quick", "ci.rl.standard", "ci.rs.quick", "ci.rs.standard"}``
         and ``"rl.standard"`` → ``{"ci.rl.quick", "ci.rl.standard"}``.
     """
-    component, _, tier = bucket.rpartition(".")
+    component, _, tier = selection.rpartition(".")
     prefixes = [f"ci.{component}."] if component else ["ci."] + [f"ci.{c}." for c in CI_COMPONENTS]
     tiers = CI_TIERS[: CI_TIERS.index(tier) + 1]
     return {prefix + t for prefix in prefixes for t in tiers}

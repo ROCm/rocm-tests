@@ -37,7 +37,7 @@ control where and when a test runs and power smart GPU scheduling.
 | Dimension | Required | Values |
 |---|---|---|
 | `hw.*` | YES | `gpu`, `multi_gpu`, `cpu_only` |
-| `ci.*` | YES | `quick`, `standard`, `full`, `comprehensive` (`quick`/`standard`/`full` pair with `runtime.fast`/`medium`/`soak`; mismatches are linter warnings. `comprehensive` has no pairing). Component-scoped alternatives: `rl.<tier>` (rocm-libraries) and `rs.<tier>` (rocm-systems), e.g. `ci.rl.quick`; any one satisfies the `ci` requirement, pairs on its tier suffix, and is *not* selected by `-m "ci.<tier>"`. `-m` matches `ci.*` literally; use `--bucket=<tier>` to run a tier plus every smaller tier (`quick` < `standard` < `comprehensive` < `full`), including the matching `rl.<tier>` / `rs.<tier>` tests; `--bucket=rl.<tier>` / `rs.<tier>` selects only that component. `--bucket` is ANDed with `-m`. |
+| `ci.*` | YES | `quick`, `standard`, `full`, `comprehensive` (`quick`/`standard`/`full` pair with `runtime.fast`/`medium`/`soak`; mismatches are linter warnings. `comprehensive` has no pairing). Component-scoped alternatives: `rl.<tier>` (rocm-libraries) and `rs.<tier>` (rocm-systems), e.g. `ci.rl.quick`; any one satisfies the `ci` requirement, pairs on its tier suffix, and is *not* selected by `-m "ci.<tier>"`. `-m` matches `ci.*` literally; use `--tier=<tier>` to run a tier plus every smaller tier (`quick` < `standard` < `comprehensive` < `full`), including the matching `rl.<tier>` / `rs.<tier>` tests; `--tier=rl.<tier>` / `rs.<tier>` selects only that component. `--tier` is ANDed with `-m`. |
 | `layer.*` | YES | `runtime`, `math_lib` |
 | `runtime.*` | no¹ | `fast` (<5 min), `medium` (<30 min), `soak` (hours) |
 | `os.*` | no | `linux` |
@@ -234,10 +234,10 @@ def test_allreduce_two_gpus(target_executor, my_binary):
 pytest tests/e2e/my_feature/ --collect-only -q --no-gpu
 
 # Run against real GPU
-pytest tests/e2e/my_feature/ -m hw.gpu --bucket=comprehensive -v
+pytest tests/e2e/my_feature/ -m hw.gpu --tier=comprehensive -v
 
 # Full nightly matrix for a specific architecture
-pytest tests/e2e/my_feature/ -m hw.gpu --bucket=comprehensive --gpu-arch gfx942 -v
+pytest tests/e2e/my_feature/ -m hw.gpu --tier=comprehensive --gpu-arch gfx942 -v
 ```
 
 **Common pytest flags:**

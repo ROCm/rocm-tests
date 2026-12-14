@@ -41,8 +41,8 @@ on:
         required: false
         type: string
         default: ''
-      bucket:
-        description: 'pytest --bucket: CI tier plus all smaller tiers (quick|standard|comprehensive|full, or rl.<tier>/rs.<tier>)'
+      tier:
+        description: 'pytest --tier: CI tier plus all smaller tiers (quick|standard|comprehensive|full, or rl.<tier>/rs.<tier>)'
         required: false
         type: string
         default: ''
@@ -117,7 +117,7 @@ on:
         required: false
         type: string
         default: ''
-      bucket:
+      tier:
         required: false
         type: string
         default: ''
@@ -345,7 +345,7 @@ jobs:
           # Falls back to gpu_arch for targets where both fields are identical (e.g. gfx942, gfx1151).
           COMPILER_GPU_ARCH: ${{ inputs.compiler_gpu_arch || inputs.gpu_arch }}
           TESTS_FILTERS: ${{ inputs.tests_filters }}
-          BUCKET: ${{ inputs.bucket }}
+          TIER: ${{ inputs.tier }}
           KEYWORD_FILTER: ${{ inputs.keyword_filter }}
           TEST_PATHS_OVERRIDE: ${{ inputs.test_paths_override }}
         run: |
@@ -359,9 +359,9 @@ jobs:
           if [ -n "${TESTS_FILTERS}" ]; then
             MARK_ARGS=(-m "${TESTS_FILTERS}")
           fi
-          BUCKET_ARGS=()
-          if [ -n "${BUCKET}" ]; then
-            BUCKET_ARGS=(--bucket="${BUCKET}")
+          TIER_ARGS=()
+          if [ -n "${TIER}" ]; then
+            TIER_ARGS=(--tier="${TIER}")
           fi
 
           # Use caller-supplied paths when provided (PR selective runs),
@@ -387,7 +387,7 @@ jobs:
             --json-report --json-report-file=test_report.json \
             -v \
             "${MARK_ARGS[@]}" \
-            "${BUCKET_ARGS[@]}" \
+            "${TIER_ARGS[@]}" \
             "${KEYWORD_ARGS[@]}"
 
       - name: Extract test counts

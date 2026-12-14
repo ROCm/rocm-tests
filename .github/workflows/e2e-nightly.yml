@@ -155,7 +155,7 @@ jobs:
       gpu_arch:           ${{ matrix.target.gpu_arch || '' }}
       compiler_gpu_arch:  ${{ matrix.target.compiler_gpu_arch || '' }}
       tests_filters:      ${{ matrix.target.tests_filters || '' }}
-      bucket:             ${{ matrix.target.bucket || '' }}
+      tier:               ${{ matrix.target.tier || '' }}
       source_repo:      ${{ inputs.source_repo || 'ROCm/rockrel' }}
       artifact_source:  ${{ inputs.artifact_source || 'multi_arch_release.yml' }}
       include_dev:      ${{ inputs.include_dev || true }}
