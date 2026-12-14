@@ -24,16 +24,16 @@ Explicit markers:
 import pytest
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.medium
 def test_miopen_np_nts_tensors(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     miopen_np_nts_tensors_binary: str,
 ):
     """Validate MIOpen correctness for non-packed, non-trivially-strided tensor convolution."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} {miopen_np_nts_tensors_binary}",
+        binary_cmd(miopen_np_nts_tensors_binary),
         timeout=600.0,
     )
     assert result.ok, (
