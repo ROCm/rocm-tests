@@ -57,12 +57,12 @@ on:
         type: string
         default: 'latest-release'
       include_dev:
-        description: 'Download _dev archives when using rockrel run_id path'
+        description: 'Download _dev archives when installing by run_id (rockrel, or TheRock with run_id)'
         required: false
         type: boolean
         default: true
       run_id:
-        description: 'Resolved rockrel run_id (empty for TheRock paths)'
+        description: 'rockrel run_id (required for rockrel), or a TheRock CI run_id to install that run instead of artifact_source'
         required: false
         type: string
         default: ''
@@ -285,6 +285,8 @@ jobs:
 
       # ── Install ROCm artifacts ────────────────────────────────────────────
       # source_repo = ROCm/TheRock:
+      #   run_id = <id>                      → --run-id <id> (that CI run's artifacts;
+      #                                          RELEASE_TYPE=ci → therock-ci-artifacts bucket)
       #   artifact_source = "latest-release" → --latest-release (full SDK tarball)
       #   artifact_source = <tag>            → --tag <tag> (specific nightly build)
       # source_repo = ROCm/rockrel:
@@ -321,6 +323,12 @@ jobs:
               --run-github-repo "${SOURCE_REPO}" \
               --run-id "${RUN_ID}" \
               "${COMMON_FLAGS[@]}"
+          elif [ -n "${RUN_ID}" ]; then
+            # TheRock CI run (e.g. multi_arch_ci.yml): artifacts live in the CI bucket.
+            RELEASE_TYPE=ci python3 build_tools/install_rocm_from_artifacts.py \
+              --run-github-repo "${SOURCE_REPO}" \
+              --run-id "${RUN_ID}" \
+              "${COMMON_FLAGS[@]}"
           elif [ "${ARTIFACT_SOURCE:-latest-release}" = "latest-release" ]; then
             RELEASE_TYPE=nightly python3 build_tools/install_rocm_from_artifacts.py \
               --latest-release \
@@ -333,9 +341,13 @@ jobs:
           fi
 
           # Supplement _dev artifacts (headers / CMake / static libs) when requested
-          if [ "${SOURCE_REPO}" = "ROCm/rockrel" ] && \
-             [ "${INCLUDE_DEV}" = "true" ]; then
-            RELEASE_TYPE=nightly python3 build_tools/fetch_artifacts.py \
+          if [ "${SOURCE_REPO}" = "ROCm/rockrel" ]; then
+            DEV_RELEASE_TYPE=nightly
+          else
+            DEV_RELEASE_TYPE=ci
+          fi
+          if [ -n "${RUN_ID}" ] && [ "${INCLUDE_DEV}" = "true" ]; then
+            RELEASE_TYPE="${DEV_RELEASE_TYPE}" python3 build_tools/fetch_artifacts.py \
               --run-id "${RUN_ID}" \
               --run-github-repo "${SOURCE_REPO}" \
               --artifact-group "${ARTIFACT_GROUP}" \

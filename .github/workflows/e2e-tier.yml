@@ -12,8 +12,9 @@
 #
 # Inputs:
 #   source_repo — ROCm/rockrel or ROCm/TheRock
-#   run_id      — ROCm/rockrel build run id (required for rockrel). Ignored for
-#                 ROCm/TheRock, which installs the latest release.
+#   run_id      — build run id in source_repo. Required for ROCm/rockrel. For
+#                 ROCm/TheRock it installs that CI run (e.g. multi_arch_ci.yml);
+#                 leave empty to install the latest TheRock release.
 #   runs_on     — runner label
 #   tier        — pytest --tier value: a tier plus every smaller tier
 #                 (quick < standard < comprehensive < full). A plain tier also
@@ -37,7 +38,7 @@ on:
         default: ROCm/rockrel
 
       run_id:
-        description: 'ROCm/rockrel build run id (required for rockrel; ignored for TheRock)'
+        description: 'Build run id in source_repo (required for rockrel; for TheRock, empty = latest release)'
         type: string
         default: ''
 
