@@ -56,6 +56,7 @@ import time
 
 import pytest
 
+from framework.common import remote_shell
 from framework.common.workspace_layout import REMOTE_WORKSPACE_DIR, category_root
 
 # Platform-specific file locking
@@ -376,9 +377,13 @@ class BinaryBuilder:
             else:
                 remote_include_dirs.append(remote_executor.upload_tree(os.path.abspath(inc_str)))
 
-        mk = remote_executor.run(f"mkdir -p {shlex.quote(remote_out_dir)}")
+        mk = remote_executor.run(remote_shell.mkdir_cmd(remote_executor, remote_out_dir))
         if not mk.ok:
             raise RuntimeError(f"BinaryBuilder remote mkdir failed (exit={mk.exit_code}):\n{mk.stderr}")
+
+        if hipcc is None and rocm_dir is not None:
+            # The node's own path flavor: os.path.join would use this machine's separator.
+            hipcc, rocm_dir = remote_shell.join_path(remote_executor, rocm_dir, "bin", "hipcc"), None
 
         cmd = self._build_cmd(
             hipcc,
@@ -391,7 +396,7 @@ class BinaryBuilder:
             remote_include_dirs,
             extra_flags,
         )
-        result = remote_executor.run(shlex.join(cmd), timeout=timeout)
+        result = remote_executor.run(remote_shell.join_args(remote_executor, cmd), timeout=timeout)
         if not result.ok:
             raise AssertionError(
                 f"Compilation of '{src}' failed on remote host (exit={result.exit_code}).\n"
@@ -625,7 +630,7 @@ def resolve_parallel_jobs(parallel_jobs: int | None = None, remote_executor=None
         return parallel_jobs
     if remote_executor is not None:
         try:
-            res = remote_executor.run("nproc", timeout=30.0)
+            res = remote_executor.run(remote_shell.cpu_count_cmd(remote_executor), timeout=30.0)
             if res.ok and res.stdout.strip().isdigit():
                 return max(1, int(res.stdout.strip()))
         except Exception:  # pragma: no cover - defensive; fall back to a safe default
@@ -650,7 +655,7 @@ def cmake_build(  # noqa: C901
     target: str | None = None,
     tolerate_build_failure: bool = False,
     build_artifact: str | None = None,
-) -> pathlib.Path:
+) -> pathlib.PurePath:
     """Configure and build a cmake project against a TheRock / ROCm install.
 
     Always passes ``-DROCM_PATH`` and ``-DCMAKE_PREFIX_PATH``; the caller is
@@ -680,7 +685,8 @@ def cmake_build(  # noqa: C901
                            mostly succeeded when *tolerate_build_failure* is set.
 
     Returns:
-        ``pathlib.Path`` pointing to the cmake build directory.
+        The cmake build directory: a ``pathlib.Path`` for a local build, a ``PurePosixPath`` for a remote one
+        (so ``str()`` keeps forward slashes whichever OS runs the coordinator).
 
     Raises:
         AssertionError: If cmake exits non-zero in local mode.
@@ -688,6 +694,7 @@ def cmake_build(  # noqa: C901
     """
     _label = label or pathlib.Path(src).name
 
+    build_path: pathlib.PurePath
     if remote_executor is not None:
         # In-tree builds ship sources via *sync_dirs* into the managed remote
         # workspace. External builds usually pass an already-remote source path
@@ -697,15 +704,16 @@ def cmake_build(  # noqa: C901
             src_path_str = remote_executor.remote_path_for(os.path.abspath(src))
             build_dir_str = str(build_dir)
             if build_dir_str.startswith(remote_executor.remote_workspace_root()):
-                build_path = pathlib.Path(build_dir_str)
+                build_path = pathlib.PurePosixPath(build_dir_str)
             else:
-                build_path = pathlib.Path(remote_executor.remote_path_for(os.path.abspath(build_dir)))
+                build_path = pathlib.PurePosixPath(remote_executor.remote_path_for(os.path.abspath(build_dir)))
         else:
             src_path_str = str(src)
-            build_path = pathlib.Path(_remote_abspath(pathlib.Path(build_dir), remote_executor))
+            build_path = pathlib.PurePosixPath(_remote_abspath(build_dir, remote_executor))
         build_path_str = str(build_path)
     else:
-        build_path = pathlib.Path(os.path.abspath(build_dir))
+        local_build_path = pathlib.Path(os.path.abspath(build_dir))
+        build_path = local_build_path
         src_path_str = str(pathlib.Path(src).resolve())
         build_path_str = str(build_path)
 
@@ -738,20 +746,24 @@ def cmake_build(  # noqa: C901
     if remote_executor is not None:
         for d in sync_dirs or []:
             remote_executor.upload_tree(d)
-        mk = remote_executor.run(f"mkdir -p {shlex.quote(build_path_str)}")
+        mk = remote_executor.run(remote_shell.mkdir_cmd(remote_executor, build_path_str))
         if not mk.ok:
             raise RuntimeError(f"{_label} remote mkdir failed (exit={mk.exit_code}):\n{mk.stderr}")
         cfg = remote_executor.run(
-            shlex.join(configure_cmd),
+            remote_shell.join_args(remote_executor, configure_cmd),
             timeout=600.0,
             env_overrides={"ROCM_PATH": rocm_path},
         )
         if not cfg.ok:
             stale_cache = _cmake_cache_mismatch(cfg.stdout + "\n" + cfg.stderr)
             if stale_cache:
-                remote_executor.run(f"rm -rf {shlex.quote(build_path_str)} && mkdir -p {shlex.quote(build_path_str)}")
+                remote_executor.run(
+                    remote_shell.rmtree_cmd(remote_executor, build_path_str)
+                    + " && "
+                    + remote_shell.mkdir_cmd(remote_executor, build_path_str)
+                )
                 cfg = remote_executor.run(
-                    shlex.join(configure_cmd),
+                    remote_shell.join_args(remote_executor, configure_cmd),
                     timeout=600.0,
                     env_overrides={"ROCM_PATH": rocm_path},
                 )
@@ -761,7 +773,7 @@ def cmake_build(  # noqa: C901
                     f"{_label} cmake configure failed on remote host{retry_note} (exit={cfg.exit_code}):\n"
                     f"stdout: {cfg.stdout}\nstderr: {cfg.stderr}"
                 )
-        bld = remote_executor.run(shlex.join(build_cmd), timeout=7200.0, stream=True)
+        bld = remote_executor.run(remote_shell.join_args(remote_executor, build_cmd), timeout=7200.0, stream=True)
         if not bld.ok:
             if (
                 tolerate_build_failure
@@ -781,12 +793,12 @@ def cmake_build(  # noqa: C901
                     f"stdout: {bld.stdout}\nstderr: {bld.stderr}"
                 )
     else:
-        build_path.mkdir(parents=True, exist_ok=True)
+        local_build_path.mkdir(parents=True, exist_ok=True)
         cmake_env = {**os.environ, "ROCM_PATH": rocm_path}
         r = subprocess.run(configure_cmd, capture_output=True, text=True, env=cmake_env)
         if r.returncode != 0 and _cmake_cache_mismatch(r.stdout + "\n" + r.stderr):
-            shutil.rmtree(build_path, ignore_errors=True)
-            build_path.mkdir(parents=True, exist_ok=True)
+            shutil.rmtree(local_build_path, ignore_errors=True)
+            local_build_path.mkdir(parents=True, exist_ok=True)
             r = subprocess.run(configure_cmd, capture_output=True, text=True, env=cmake_env)
         assert r.returncode == 0, f"{_label} cmake configure failed:\n{r.stdout}\n{r.stderr}"
         r = subprocess.run(build_cmd, capture_output=True, text=True, env=cmake_env, timeout=7200.0)
@@ -1498,7 +1510,7 @@ def external_build_lock(build_dir: str, *, timeout: float = 7200.0):
 def _path_is_file(path: str, remote_executor) -> bool:
     """Return True when *path* is a file, transparently for local/remote nodes."""
     if remote_executor is not None:
-        return bool(remote_executor.run(f"test -f {shlex.quote(path)}", timeout=30.0).ok)
+        return bool(remote_executor.run(remote_shell.isfile_cmd(remote_executor, path), timeout=30.0).ok)
     return os.path.isfile(path)
 
 
@@ -1553,11 +1565,14 @@ def source_tree_fingerprint(paths: list[str | os.PathLike]) -> str:
     return digest.hexdigest()[:16]
 
 
-def _fingerprint_path(build_dir: pathlib.Path) -> pathlib.Path:
-    return build_dir / ".cmake_fingerprint"
+_FINGERPRINT_NAME = ".cmake_fingerprint"
 
 
-def read_build_fingerprint(build_dir: pathlib.Path, remote_executor=None) -> dict[str, str] | None:
+def _fingerprint_path(build_dir: str | os.PathLike[str]) -> pathlib.Path:
+    return pathlib.Path(build_dir) / _FINGERPRINT_NAME
+
+
+def read_build_fingerprint(build_dir: str | os.PathLike[str], remote_executor=None) -> dict[str, str] | None:
     """Read the stored two-key fingerprint from *build_dir*.
 
     Args:
@@ -1568,8 +1583,8 @@ def read_build_fingerprint(build_dir: pathlib.Path, remote_executor=None) -> dic
         ``{"structural": "<hex>", "full": "<hex>"}`` dict, or ``None`` when absent or invalid.
     """
     if remote_executor is not None:
-        fp_path = pathlib.Path(_remote_abspath(build_dir, remote_executor)) / ".cmake_fingerprint"
-        result = remote_executor.run(f"cat {shlex.quote(str(fp_path))}", timeout=10.0)
+        remote_fp = posixpath.join(_remote_abspath(build_dir, remote_executor), _FINGERPRINT_NAME)
+        result = remote_executor.run(remote_shell.cat_cmd(remote_executor, remote_fp), timeout=10.0)
         raw = result.stdout.strip() if result.ok else ""
     else:
         fp_path = _fingerprint_path(build_dir)
@@ -1586,7 +1601,7 @@ def read_build_fingerprint(build_dir: pathlib.Path, remote_executor=None) -> dic
 
 
 def write_build_fingerprint(
-    build_dir: pathlib.Path,
+    build_dir: str | os.PathLike[str],
     full: str,
     remote_executor=None,
     *,
@@ -1602,15 +1617,14 @@ def write_build_fingerprint(
     """
     content = json.dumps({"structural": structural if structural is not None else full, "full": full})
     if remote_executor is not None:
-        fp_path = pathlib.Path(_remote_abspath(build_dir, remote_executor)) / ".cmake_fingerprint"
-        remote_executor.run(f"printf %s {shlex.quote(content)} > {shlex.quote(str(fp_path))}", timeout=10.0)
+        remote_fp = posixpath.join(_remote_abspath(build_dir, remote_executor), _FINGERPRINT_NAME)
+        remote_executor.run(remote_shell.write_text_cmd(remote_executor, remote_fp, content), timeout=10.0)
     else:
-        fp_path = _fingerprint_path(build_dir)
-        fp_path.write_text(content)
+        _fingerprint_path(build_dir).write_text(content)
 
 
 def build_cache_action(
-    build_dir: pathlib.Path,
+    build_dir: str | os.PathLike[str],
     structural_fp: str,
     full_fp: str,
     remote_executor=None,
@@ -1634,7 +1648,7 @@ def build_cache_action(
     return "skip"
 
 
-def wipe_build_dir(build_dir: pathlib.Path, remote_executor=None) -> None:
+def wipe_build_dir(build_dir: str | os.PathLike[str], remote_executor=None) -> None:
     """Delete *build_dir* entirely so cmake starts from a clean slate.
 
     Args:
@@ -1642,12 +1656,14 @@ def wipe_build_dir(build_dir: pathlib.Path, remote_executor=None) -> None:
         remote_executor: ``SshExecutor`` for remote deletion, or ``None`` for local.
     """
     if remote_executor is not None:
-        remote_executor.run(f"rm -rf {shlex.quote(_remote_abspath(build_dir, remote_executor))}", timeout=120.0)
+        remote_executor.run(
+            remote_shell.rmtree_cmd(remote_executor, _remote_abspath(build_dir, remote_executor)), timeout=120.0
+        )
     else:
         shutil.rmtree(build_dir, ignore_errors=True)
 
 
-def build_artifact_exists(build_dir: pathlib.Path, artifact: str, remote_executor=None) -> bool:
+def build_artifact_exists(build_dir: str | os.PathLike[str], artifact: str, remote_executor=None) -> bool:
     """Return ``True`` if *artifact* (relative to *build_dir*) exists.
 
     Args:
@@ -1659,10 +1675,9 @@ def build_artifact_exists(build_dir: pathlib.Path, artifact: str, remote_executo
         Whether the artifact file exists.
     """
     if remote_executor is not None:
-        artifact_path = pathlib.Path(_remote_abspath(build_dir, remote_executor)) / artifact
-        return bool(remote_executor.run(f"test -f {shlex.quote(str(artifact_path))}", timeout=15.0).ok)
-    artifact_path = build_dir / artifact
-    return artifact_path.exists()
+        artifact_path = posixpath.join(_remote_abspath(build_dir, remote_executor), artifact)
+        return bool(remote_executor.run(remote_shell.isfile_cmd(remote_executor, artifact_path), timeout=15.0).ok)
+    return (pathlib.Path(build_dir) / artifact).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -1713,14 +1728,14 @@ def assert_binary_exists(path: str, remote_executor=None, label: str = "") -> st
     """
     _name = label or os.path.basename(path)
     if remote_executor is not None:
-        result = remote_executor.run(f"test -f {shlex.quote(path)}", timeout=15.0)
+        result = remote_executor.run(remote_shell.isfile_cmd(remote_executor, path), timeout=15.0)
         assert result.ok, f"{_name}: binary not found at {path} on remote node after build"
     else:
         assert os.path.isfile(path), f"{_name}: binary not found at {path} after build"
     return path
 
 
-def _remote_abspath(rel_path: pathlib.Path, remote_executor, *, category: str = "work") -> str:
+def _remote_abspath(rel_path: str | os.PathLike[str], remote_executor, *, category: str = "work") -> str:
     """Resolve *rel_path* to an absolute path on the remote node.
 
     Relative framework paths are resolved under the managed remote output
@@ -1735,15 +1750,16 @@ def _remote_abspath(rel_path: pathlib.Path, remote_executor, *, category: str = 
     Returns:
         Absolute path string as it would appear on the remote filesystem.
     """
-    path_str = str(rel_path)
+    # as_posix(): on a Windows coordinator str() would render a node's /home/x with backslashes.
+    path_str = pathlib.PurePath(rel_path).as_posix()
     if hasattr(remote_executor, "remote_workspace_root") and path_str.startswith(
         remote_executor.remote_workspace_root()
     ):
         return path_str
     if hasattr(remote_executor, "workspace_path_for"):
         return str(remote_executor.workspace_path_for(path_str, category=category))
-    if rel_path.is_absolute():
+    if pathlib.PurePath(rel_path).is_absolute():
         return path_str
-    result = remote_executor.run("echo $HOME", timeout=10.0)
+    result = remote_executor.run(remote_shell.home_cmd(remote_executor), timeout=10.0)
     remote_home = result.stdout.strip()
-    return f"{remote_home}/{REMOTE_WORKSPACE_DIR}/{category_root(category)}/{rel_path}"
+    return f"{remote_home}/{REMOTE_WORKSPACE_DIR}/{category_root(category)}/{path_str}"

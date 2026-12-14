@@ -38,6 +38,7 @@ import subprocess
 import sys
 from typing import TYPE_CHECKING
 
+from framework.common.remote_shell import powershell_cmd, ps_quote
 from framework.config.loader import FrameworkSection
 from framework.rocm.libs.amd_smi import _to_mb, _unwrap_entries
 
@@ -759,7 +760,7 @@ exit 0
 
 def _powershell_single_quote(value: str) -> str:
     """Return *value* as a PowerShell single-quoted string literal."""
-    return "'" + value.replace("'", "''") + "'"
+    return ps_quote(value)
 
 
 def _parse_hipinfo(raw: str) -> list[GpuInfo]:
@@ -974,7 +975,10 @@ class WindowsGpuDetector(AbstractGpuDetector):
             RuntimeError: If the command exits non-zero.
         """
         if self._ssh is not None:
-            result = self._ssh.run(cmd, timeout=30)
+            # The node's OpenSSH default shell is cmd.exe, which would split PowerShell
+            # pipelines at ``|`` and mangle quotes. -EncodedCommand (base64 UTF-16LE) is
+            # passed through cmd.exe untouched and runs the script in PowerShell.
+            result = self._ssh.run(powershell_cmd(cmd), timeout=30)
             if result.exit_code != 0:
                 raise RuntimeError(f"Remote command failed (rc={result.exit_code}): {result.stderr}")
             if not isinstance(result.stdout, str):

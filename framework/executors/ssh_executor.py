@@ -37,6 +37,7 @@ import time
 import uuid
 
 from framework.common.helpers import ExecutionResult
+from framework.common.remote_shell import PLATFORMS, cmd_env_prefix, is_windows, mkdir_cmd
 from framework.common.workspace_layout import (
     REMOTE_WORKSPACE_DIR,
     is_managed_remote_path,
@@ -516,7 +517,12 @@ class SshExecutor(AbstractExecutor):
         connect_timeout: float = 30.0,
         gpu_indices: list[int] | None = None,
         test_logger: TestLogger | None = None,
+        remote_platform: str | None = None,
     ) -> None:
+        if remote_platform is not None and remote_platform not in PLATFORMS:
+            raise ValueError(f"remote_platform must be one of {PLATFORMS} or None (auto), got {remote_platform!r}")
+        # None = auto-detect on first use; see the ``remote_platform`` property.
+        self._remote_platform: str | None = remote_platform
         self.host = host
         self.user = user or os.getenv("USER", "root")
         self.key_path = os.path.expanduser(key_path) if key_path else None
@@ -541,6 +547,54 @@ class SshExecutor(AbstractExecutor):
         # (e.g. "Authentication (publickey) failed.") that pollute test logs.
         logging.getLogger("paramiko.transport").setLevel(_PARAMIKO_LOG_THRESHOLD)
         logging.getLogger("paramiko.auth").setLevel(_PARAMIKO_LOG_THRESHOLD)
+
+    # ------------------------------------------------------------------
+    # Remote OS
+    # ------------------------------------------------------------------
+
+    # One command that cmd.exe, PowerShell and POSIX shells all answer differently:
+    #   cmd.exe     -> ``Windows_NT$env:OS$OS``
+    #   PowerShell  -> ``%OS%Windows_NT``
+    #   Git Bash    -> ``%OS%:OSWindows_NT``   (Windows exports OS=Windows_NT to it)
+    #   bash/sh     -> ``%OS%:OS``
+    _PLATFORM_PROBE = "echo %OS%$env:OS$OS"
+
+    @property
+    def remote_platform(self) -> str:
+        """The remote node's OS, ``"linux"`` or ``"windows"``.
+
+        Explicit when set at construction; otherwise probed over SSH on first access and
+        cached. A failed probe counts as Linux (the historical default) for that call only
+        and is not cached, so a transient error cannot pin the node's OS.
+        """
+        if self._remote_platform is None:
+            detected = self._detect_remote_platform()
+            if detected is None:
+                return "linux"
+            self._remote_platform = detected
+        return self._remote_platform
+
+    def _detect_remote_platform(self) -> str | None:
+        """Probe the node's OS: ``"windows"`` iff ``Windows_NT`` is in the answer; ``None`` if the probe errors.
+
+        Uses a raw channel, not :meth:`run`, because ``run()`` itself depends on the answer.
+        """
+        timeout = 15.0
+        client = self._connect()
+        try:
+            _, stdout_ch, _ = client.exec_command(self._PLATFORM_PROBE, timeout=timeout)  # nosec B601 — fixed probe
+            stdout_ch.channel.settimeout(timeout)
+            output = stdout_ch.read().decode("utf-8", errors="replace")
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.warning(
+                "SshExecutor[%s] remote OS probe failed (%s); assuming linux. Set OS: in host.yaml to override.",
+                self.session_key,
+                exc,
+            )
+            return None
+        detected = "windows" if "Windows_NT" in output else "linux"
+        logger.info("SshExecutor[%s] remote OS auto-detected: %s", self.session_key, detected)
+        return detected
 
     # ------------------------------------------------------------------
     # Session identity — used by RemoteNodePool for deduplication
@@ -638,13 +692,17 @@ class SshExecutor(AbstractExecutor):
         """Return the remote user's home directory, cached per SSH executor."""
         if self._remote_home:
             return self._remote_home
-        result = self.run("printf '%s' \"$HOME\"", timeout=10.0)
+        windows = is_windows(self)
+        result = self.run("echo %USERPROFILE%" if windows else "printf '%s' \"$HOME\"", timeout=10.0)
         if not result.ok or not result.stdout.strip():
             raise RuntimeError(
                 f"SshExecutor: could not resolve remote HOME on {self.host} "
                 f"(exit={result.exit_code}):\n{result.stderr}"
             )
-        self._remote_home = result.stdout.strip()
+        home = result.stdout.strip()
+        # Keep remote workspace paths in forward-slash form (``C:/Users/ci``): Windows accepts
+        # it, and the posixpath-based workspace helpers then work unchanged.
+        self._remote_home = home.replace("\\", "/") if windows else home
         return self._remote_home
 
     def remote_path_for(self, local_path: str) -> str:
@@ -689,30 +747,31 @@ class SshExecutor(AbstractExecutor):
         if not dirs:
             return
 
-        batch: list[str] = []
-        batch_len = len("mkdir -p")
-        for directory in dirs:
-            quoted = shlex.quote(directory)
-            # Keep each SSH command comfortably below common ARG_MAX limits.
-            if batch and batch_len + len(quoted) + 1 > 24000:
-                result = self.run("mkdir -p " + " ".join(batch), timeout=60.0)
-                if not result.ok:
-                    raise RuntimeError(
-                        f"SshExecutor.upload_tree: remote mkdir failed on {self.host} "
-                        f"(exit={result.exit_code}):\n{result.stderr}"
-                    )
-                batch = []
-                batch_len = len("mkdir -p")
-            batch.append(quoted)
-            batch_len += len(quoted) + 1
+        # Linux: stay well below ARG_MAX. Windows: cmd.exe caps a command line at 8191 chars and
+        # the encoded PowerShell payload is ~2.7x the script, so batch much smaller.
+        limit = 2000 if is_windows(self) else 24000
 
-        if batch:
-            result = self.run("mkdir -p " + " ".join(batch), timeout=60.0)
+        def _flush(batch: list[str]) -> None:
+            result = self.run(mkdir_cmd(self, *batch), timeout=60.0)
             if not result.ok:
                 raise RuntimeError(
                     f"SshExecutor.upload_tree: remote mkdir failed on {self.host} "
                     f"(exit={result.exit_code}):\n{result.stderr}"
                 )
+
+        batch: list[str] = []
+        batch_len = 0
+        for directory in dirs:
+            # Keep each SSH command comfortably below the platform's command-line limit.
+            if batch and batch_len + len(directory) + 3 > limit:
+                _flush(batch)
+                batch = []
+                batch_len = 0
+            batch.append(directory)
+            batch_len += len(directory) + 3
+
+        if batch:
+            _flush(batch)
 
     def upload_tree(self, local_dir: str) -> str:
         """Upload a local directory tree to the remote host at the same absolute path.
@@ -767,6 +826,54 @@ class SshExecutor(AbstractExecutor):
     # AbstractExecutor contract
     # ------------------------------------------------------------------
 
+    _PID_MARKER = "__SSH_PID__"
+
+    def _wrap_command(self, cmd: str, env_overrides: dict | None) -> tuple[str, str]:
+        """Return ``(wrapped_cmd, exports)`` for *cmd* on this node's remote shell.
+
+        Linux: ``bash -c`` wrapper that echoes its PID on stderr before exec-ing the real
+        command, so a timed-out process can be killed instead of orphaned.
+
+        Windows (OpenSSH default shell cmd.exe): no bash and no ``$$``. Variables are set
+        with ``set "K=V" &&`` and the command is sent as-is, so there is no remote PID and
+        a timed-out command is abandoned by closing the channel.
+        """
+        windows = is_windows(self)
+        effective_env: dict = {}
+        # ROCR_VISIBLE_DEVICES is a ROCm-on-Linux variable; it has no effect on Windows nodes.
+        if self.gpu_indices and not windows:
+            effective_env["ROCR_VISIBLE_DEVICES"] = ",".join(str(i) for i in self.gpu_indices)
+        if env_overrides:
+            effective_env.update(env_overrides)
+
+        if windows:
+            exports = cmd_env_prefix(effective_env)
+            return exports + cmd, exports
+
+        exports = ""
+        if effective_env:
+            exports = " ".join(f"export {k}={shlex.quote(str(v))};" for k, v in effective_env.items()) + " "
+        script = f"echo {self._PID_MARKER}$$ >&2; {exports}exec bash -lc {shlex.quote(cmd)}"
+        return f"bash -c {shlex.quote(script)}", exports
+
+    def _read_remote_pid(self, stderr_ch) -> tuple[int | None, list[str]]:
+        """Read the PID marker line from *stderr_ch* (short timeout; fast in practice).
+
+        Returns ``(remote_pid, other_stderr_lines_seen_before_the_marker)``.
+        """
+        remote_pid: int | None = None
+        pid_line_buf: list[str] = []
+        stderr_ch.channel.settimeout(5.0)
+        with contextlib.suppress(Exception):
+            for raw_line in stderr_ch:
+                line = raw_line.decode("utf-8", errors="replace") if isinstance(raw_line, bytes) else raw_line
+                if line.startswith(self._PID_MARKER):
+                    with contextlib.suppress(ValueError):
+                        remote_pid = int(line[len(self._PID_MARKER) :].strip())
+                    break
+                pid_line_buf.append(line)
+        return remote_pid, pid_line_buf
+
     def run(
         self,
         command: str,
@@ -816,44 +923,21 @@ class SshExecutor(AbstractExecutor):
 
         def _inner_run(cmd: str, t: float | None) -> ExecutionResult:
             t_eff = t if t is not None else effective_timeout
-            effective_env: dict = {}
-            if self.gpu_indices:
-                effective_env["ROCR_VISIBLE_DEVICES"] = ",".join(str(i) for i in self.gpu_indices)
-            if env_overrides:
-                effective_env.update(env_overrides)
-
-            exports = ""
-            if effective_env:
-                exports = " ".join(f"export {k}={shlex.quote(str(v))};" for k, v in effective_env.items()) + " "
-
-            # Wrap in a subshell that emits its PID on stderr before exec-ing the
-            # real command.  The PID is captured immediately so we can kill the
-            # remote process on timeout instead of leaving it as an orphan.
-            pid_marker = "__SSH_PID__"
-            script = f"echo {pid_marker}$$ >&2; {exports}exec bash -lc {shlex.quote(cmd)}"
-            wrapped_cmd = f"bash -c {shlex.quote(script)}"
+            wrapped_cmd, exports = self._wrap_command(cmd, env_overrides)
 
             client = self._connect()
             logger.debug("SshExecutor[%s] running: %s%s", self.session_key, exports, cmd)
 
-            remote_pid: int | None = None
             t0 = time.monotonic()
             _, stdout_ch, stderr_ch = client.exec_command(  # nosec B601 — SSH executor by design
                 wrapped_cmd, timeout=t_eff
             )
             stdout_ch.channel.settimeout(t_eff)
 
-            # Read the PID line from stderr first (short timeout; fast in practice).
-            stderr_ch.channel.settimeout(5.0)
+            remote_pid: int | None = None
             pid_line_buf: list[str] = []
-            with contextlib.suppress(Exception):
-                for raw_line in stderr_ch:
-                    line = raw_line.decode("utf-8", errors="replace") if isinstance(raw_line, bytes) else raw_line
-                    if line.startswith(pid_marker):
-                        with contextlib.suppress(ValueError):
-                            remote_pid = int(line[len(pid_marker) :].strip())
-                        break
-                    pid_line_buf.append(line)
+            if not is_windows(self):
+                remote_pid, pid_line_buf = self._read_remote_pid(stderr_ch)
             stderr_ch.channel.settimeout(t_eff)
 
             try:
