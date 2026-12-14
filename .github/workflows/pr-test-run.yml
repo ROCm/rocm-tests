@@ -456,10 +456,11 @@ jobs:
       runs_on:            ${{ matrix.platform.runs_on }}
       artifact_group:     ${{ matrix.platform.artifact_group }}
       gpu_arch:           ${{ matrix.platform.gpu_arch }}
-      # PR runs: nightly-tier GPU tests only.
+      # PR runs: --tier=comprehensive (the nightly tier plus every smaller tier), GPU tests only.
       # The hw.gpu guard prevents cpu_only tests from consuming GPU runner slots.
       # os.linux: no Windows runners are available for PR runs.
-      tests_filters:      "ci.nightly and hw.gpu and os.linux"
+      tier:               "comprehensive"
+      tests_filters:      "hw.gpu and os.linux"
       source_repo:        ROCm/rockrel
       artifact_source:    multi_arch_release.yml
       include_dev:        true

@@ -15,7 +15,7 @@ from framework.builder.binary_builder import BinaryBuilder
 
 pytestmark = [
     pytest.mark.hw.cpu_only,  # type: ignore[attr-defined]
-    pytest.mark.ci.pr,  # type: ignore[attr-defined]
+    pytest.mark.ci.quick,  # type: ignore[attr-defined]
     pytest.mark.layer.runtime,  # type: ignore[attr-defined]
     pytest.mark.runtime.fast,  # type: ignore[attr-defined]
 ]

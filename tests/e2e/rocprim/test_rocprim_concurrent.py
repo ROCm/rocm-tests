@@ -19,7 +19,7 @@ Binary compiled via CMake from:
 GTest suites in the binary:
     SystemMultiStreamTests  — single-GPU concurrency (reduce, sort, scan, event deps)
     MultiGPUHMMTests        — HMM managed-memory across 2 GPUs (requires hw.multi_gpu)
-    SystemStressTests       — longevity/stress (ci.weekly, runtime.soak; see test_rocprim_stress.py)
+    SystemStressTests       — longevity/stress (ci.full, runtime.soak; see test_rocprim_stress.py)
 """
 
 import pytest
@@ -34,6 +34,7 @@ _GPU_FAULT_PATTERNS = [
 ]
 
 
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.medium
 @pytest.mark.retry(count=1)
 def test_rocprim_concurrent(
@@ -82,7 +83,7 @@ def test_rocprim_concurrent(
 @pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count(2)
 @pytest.mark.layer.math_lib
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.e2e.stack
 @pytest.mark.os.linux
 @pytest.mark.runtime.medium

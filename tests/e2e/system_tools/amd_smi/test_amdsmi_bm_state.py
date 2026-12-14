@@ -491,7 +491,7 @@ _POWER_PROFILE = {
 }
 
 
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.gpu_state.mutating
 @pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count("ALL")
@@ -512,7 +512,7 @@ def test_amdsmi_bm_state(target_executor, amd_smi_binary: str, rock_dir: str, ld
     check(target, _Root(target))
 
 
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.gpu_state.mutating
 @pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count("ALL")

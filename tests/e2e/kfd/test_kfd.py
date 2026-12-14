@@ -14,12 +14,13 @@ ways, mirroring the original test's coverage:
     2. test_kfd_full_suite       -- the whole kfdtest suite (the original test's
                                     default ``./run_kfdtest.sh`` behavior).
     3. test_kfd_hmm_svm          -- the HMM/SVM path: KFDSVMRangeTest / KFDSVMEvictTest
-                                    (the original test's ``"HMM"`` case selection).
+                                    (the original test's ``"HMM"`` case selection);
+                                    ci.comprehensive tier.
     4. test_kfd_multi_gpu_parallel -- parallel multi-GPU mode via HSA_TEST_GPUS_NUM
                                     (the original test's ``--hsa_test_gpus_num`` option).
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/kfd/:
-    hw.gpu, layer.driver, ci.nightly, e2e.stack, os.linux
+    hw.gpu, layer.driver, ci.comprehensive, e2e.stack, os.linux
 Per-function overrides below adjust hw.* / ci.* / runtime.* where needed.
 
 """
@@ -118,7 +119,7 @@ def test_kfd_smoke(
     assert "KFD" in result.stdout, f"kfdtest listed no KFD test suites:\n{result.stdout[:2000]}"
 
 
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.soak
 def test_kfd_full_suite(
     target_executor,
@@ -129,7 +130,7 @@ def test_kfd_full_suite(
 
     The complete KFD suite exercises memory, queue, event, topology and eviction
     paths. On high-GPU-count hosts the sweep visits every GPU node sequentially
-    and can exceed 60 min; weekly/soak with a 2-hour wall-clock ceiling leaves
+    and can exceed 60 min; ci.full/soak with a 2-hour wall-clock ceiling leaves
     headroom without masking genuine hangs.
     """
     ld = ld_path["LD_LIBRARY_PATH"]
@@ -140,7 +141,7 @@ def test_kfd_full_suite(
     _assert_gtest_passed(result, "kfdtest full suite")
 
 
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.soak
 def test_kfd_hmm_svm(
     target_executor,
@@ -151,7 +152,7 @@ def test_kfd_hmm_svm(
 
     Mirrors the original test's ``"HMM"`` case. The SVM eviction suite sweeps
     every GPU node and can exceed 30 min on high-GPU-count hosts, so it is
-    weekly/soak with a 2-hour ceiling.
+    ci.full/soak with a 2-hour ceiling.
     """
     ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(
@@ -163,7 +164,7 @@ def test_kfd_hmm_svm(
 
 @pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count(2)
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.soak
 def test_kfd_multi_gpu_parallel(
     target_executor,
@@ -175,7 +176,7 @@ def test_kfd_multi_gpu_parallel(
 
     Mirrors the original test's ``--hsa_test_gpus_num`` option. GPU count is bound
     to the GPUs the framework acquired (``requested_gpu_count``). On multi-GPU hosts
-    the full sweep can exceed 1 hour, so it is weekly/soak with a 2-hour ceiling.
+    the full sweep can exceed 1 hour, so it is ci.full/soak with a 2-hour ceiling.
     """
     if requested_gpu_count < 2:
         pytest.skip("kfdtest parallel multi-GPU mode requires at least 2 acquired GPUs")

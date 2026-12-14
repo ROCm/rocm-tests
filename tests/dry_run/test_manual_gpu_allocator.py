@@ -4,7 +4,7 @@
 """
 test_manual_gpu_allocator.py -- DryRun tests for the manual_gpu_allocator fixture.
 
-All tests run without GPU hardware (--no-gpu / hw.cpu_only, ci.pr).
+All tests run without GPU hardware (--no-gpu / hw.cpu_only, ci.quick).
 """
 
 import pytest
@@ -15,7 +15,7 @@ import pytest
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_dry_run_available_gpus(manual_gpu_allocator):
@@ -33,7 +33,7 @@ def test_dry_run_available_gpus(manual_gpu_allocator):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_dry_run_pin_context_manager(manual_gpu_allocator):
@@ -51,7 +51,7 @@ def test_dry_run_pin_context_manager(manual_gpu_allocator):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_dry_run_acquire_release(manual_gpu_allocator):
@@ -71,7 +71,7 @@ def test_dry_run_acquire_release(manual_gpu_allocator):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_dry_run_double_release_noop(manual_gpu_allocator):
@@ -89,7 +89,7 @@ def test_dry_run_double_release_noop(manual_gpu_allocator):
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_dry_run_no_leak_with_pin(manual_gpu_allocator):

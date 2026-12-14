@@ -45,7 +45,7 @@ pytest.register_assert_rewrite("framework.plugins.os_deps_plugin")
 
 
 def _mark_getattr(self: MarkDecorator, name: str) -> MarkDecorator:
-    """Enable @pytest.mark.dim.val dotted syntax (e.g. @pytest.mark.ci.pr).
+    """Enable @pytest.mark.dim.val dotted syntax (e.g. @pytest.mark.ci.quick).
 
     pytest 7+ removed MarkDecorator.__getattr__, so `pytest.mark.ci` returns a
     MarkDecorator and `.pr` raises AttributeError. This restores the behaviour

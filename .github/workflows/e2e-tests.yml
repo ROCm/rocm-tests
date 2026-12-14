@@ -37,9 +37,15 @@ on:
         type: string
         default: ''
       tests_filters:
-        description: 'pytest -m filter expression (e.g. "ci.nightly and hw.gpu")'
-        required: true
+        description: 'pytest -m filter expression (e.g. "hw.gpu"); ci.* markers match literally'
+        required: false
         type: string
+        default: ''
+      tier:
+        description: 'pytest --tier: CI tier plus all smaller tiers (quick|standard|comprehensive|full, or rl.<tier>/rs.<tier>)'
+        required: false
+        type: string
+        default: ''
       source_repo:
         description: 'GitHub repo to pull artifacts from (ROCm/TheRock or ROCm/rockrel)'
         required: false
@@ -132,8 +138,13 @@ on:
         type: string
         default: ''
       tests_filters:
-        required: true
+        required: false
         type: string
+        default: ''
+      tier:
+        required: false
+        type: string
+        default: ''
       source_repo:
         required: false
         type: string
@@ -373,6 +384,7 @@ jobs:
           # Falls back to gpu_arch for targets where both fields are identical (e.g. gfx942, gfx1151).
           COMPILER_GPU_ARCH: ${{ inputs.compiler_gpu_arch || inputs.gpu_arch }}
           TESTS_FILTERS: ${{ inputs.tests_filters }}
+          TIER: ${{ inputs.tier }}
           KEYWORD_FILTER: ${{ inputs.keyword_filter }}
           TEST_PATHS_OVERRIDE: ${{ inputs.test_paths_override }}
           # Session budget in minutes: total wall time across ALL tests (PR runs only).
@@ -392,6 +404,14 @@ jobs:
           KEYWORD_ARGS=()
           if [ -n "${KEYWORD_FILTER}" ]; then
             KEYWORD_ARGS=(-k "${KEYWORD_FILTER}")
+          fi
+          MARK_ARGS=()
+          if [ -n "${TESTS_FILTERS}" ]; then
+            MARK_ARGS=(-m "${TESTS_FILTERS}")
+          fi
+          TIER_ARGS=()
+          if [ -n "${TIER}" ]; then
+            TIER_ARGS=(--tier="${TIER}")
           fi
 
           # Timeout arguments — only active for PR runs (both values are 0 for nightly).
@@ -442,7 +462,8 @@ jobs:
             --md-report-show-duration --tb=short \
             --json-report --json-report-file=test_report.json \
             -v \
-            -m "${TESTS_FILTERS}" \
+            "${MARK_ARGS[@]}" \
+            "${TIER_ARGS[@]}" \
             "${KEYWORD_ARGS[@]}" \
             "${TIMEOUT_ARGS[@]}"
 

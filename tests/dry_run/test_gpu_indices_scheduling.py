@@ -5,7 +5,7 @@
 test_gpu_indices_scheduling.py -- Unit tests for DynamicScheduler gpu_indices handling.
 
 Verifies xdist_group assignment, sort-order normalization, and the gpu_count
-conflict guard.  No GPU hardware required (hw.cpu_only, ci.pr).
+conflict guard.  No GPU hardware required (hw.cpu_only, ci.quick).
 """
 
 import pytest
@@ -57,7 +57,7 @@ class _FakePool:
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_gpu_indices_group_assigned():
@@ -73,7 +73,7 @@ def test_gpu_indices_group_assigned():
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_gpu_indices_sort_normalization():
@@ -93,7 +93,7 @@ def test_gpu_indices_sort_normalization():
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_single_gpu_indices_gets_own_group():
@@ -107,7 +107,7 @@ def test_single_gpu_indices_gets_own_group():
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_gpu_indices_conflict_with_gpu_count_fails():
@@ -125,7 +125,7 @@ def test_gpu_indices_conflict_with_gpu_count_fails():
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_no_group_for_plain_single_gpu():
@@ -137,7 +137,7 @@ def test_no_group_for_plain_single_gpu():
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_gpu_indices_bare_int_fails():
@@ -149,7 +149,7 @@ def test_gpu_indices_bare_int_fails():
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_gpu_indices_empty_list_fails():
@@ -161,7 +161,7 @@ def test_gpu_indices_empty_list_fails():
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_gpu_indices_with_multi_gpu_fails():
@@ -179,7 +179,7 @@ def test_gpu_indices_with_multi_gpu_fails():
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_compute_partition_module_shares_xdist_group():
@@ -209,7 +209,7 @@ def test_compute_partition_module_shares_xdist_group():
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_compute_partition_modules_share_group_on_one_node():
@@ -233,7 +233,7 @@ def test_compute_partition_modules_share_group_on_one_node():
 
 
 @pytest.mark.hw.cpu_only
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_compute_partition_modules_get_separate_groups():

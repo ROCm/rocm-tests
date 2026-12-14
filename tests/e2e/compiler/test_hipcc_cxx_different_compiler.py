@@ -17,7 +17,7 @@ Validates:
     2. ``hip_test_cxx`` (the plain CXX target) does the same.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/compiler/:
-    hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
+    hw.gpu, layer.runtime, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers:
     runtime.fast

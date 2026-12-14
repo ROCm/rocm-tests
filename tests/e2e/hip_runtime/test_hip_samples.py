@@ -194,7 +194,7 @@ def _run_full_sample(target_executor, ld_path: dict, rock_dir: str, sample: _Ful
             assert not faults, f"{what}: GPU page fault in the kernel log:\n" + "\n".join(faults[:10])
 
 
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize("hip_full_sample", _FULL_SAMPLES, ids=[s.path for s in _FULL_SAMPLES], indirect=True)
 def test_hip_samples_full(hip_full_sample: tuple[_FullSample, str], target_executor, ld_path: dict, rock_dir: str):
@@ -202,7 +202,7 @@ def test_hip_samples_full(hip_full_sample: tuple[_FullSample, str], target_execu
     _run_full_sample(target_executor, ld_path, rock_dir, *hip_full_sample)
 
 
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count(2)
 @pytest.mark.runtime.medium
@@ -216,7 +216,7 @@ def test_hip_samples_full_multi_gpu(
     _run_full_sample(target_executor, ld_path, rock_dir, *hip_full_sample)
 
 
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.fast
 def test_hip_samples_full_fault_scan(target_executor):
     """Report whether the full samples' GPU-fault scan can read the kernel log; skip with the reason if not."""

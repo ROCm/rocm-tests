@@ -78,7 +78,7 @@ def cpu_executor(framework_config, request) -> Generator[CpuExecutor, None, None
     Example::
 
         @pytest.mark.hw.cpu_only
-        @pytest.mark.ci.pr
+        @pytest.mark.ci.quick
         @pytest.mark.layer.runtime
         @pytest.mark.runtime.fast
         def test_rocm_smi_version(cpu_executor):
@@ -123,7 +123,7 @@ def container_executor(request) -> ContainerExecutor:
     Example::
 
         @pytest.mark.hw.gpu
-        @pytest.mark.ci.nightly
+        @pytest.mark.ci.standard
         @pytest.mark.layer.ml_framework
         @pytest.mark.container_image("rocm/pytorch:6.3")
         def test_pytorch_hip_version(container_executor):

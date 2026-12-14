@@ -15,8 +15,8 @@ Binary compiled via CMake from:
 Binary output location:
     output/test-binaries/rocprim/build/rocprim_tests
 
-Markers declared explicitly (override CATEGORY_PROFILES ci.nightly injection):
-    hw.gpu, layer.math_lib, ci.weekly, e2e.stack, os.linux, runtime.soak
+Markers declared explicitly (override CATEGORY_PROFILES ci.comprehensive injection):
+    hw.gpu, layer.math_lib, ci.full, e2e.stack, os.linux, runtime.soak
 
 GTest cases in SystemStressTests:
     MaximumMemoryPressure_100Percent
@@ -37,7 +37,7 @@ _GPU_FAULT_PATTERNS = [
 
 @pytest.mark.hw.gpu
 @pytest.mark.layer.math_lib
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.e2e.stack
 @pytest.mark.os.linux
 @pytest.mark.runtime.soak
@@ -60,8 +60,8 @@ def test_rocprim_stress(
     - ``LinearScaling_DataSize``: sweeps data size from small to large and
       asserts linear scaling of wall time.
 
-    Excluded from nightly (``ci.nightly``) because individual cases can exceed
-    2 minutes; scheduled in the weekly CI gate (``ci.weekly``, ``runtime.soak``).
+    Excluded from nightly (``ci.comprehensive``) because individual cases can exceed
+    2 minutes; scheduled in the weekly CI gate (``ci.full``, ``runtime.soak``).
     """
     ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(

@@ -16,11 +16,49 @@ from __future__ import annotations
 # Marker taxonomy
 # ---------------------------------------------------------------------------
 
+# CI tiers, smallest to largest, and the component prefixes (ci.<component>.<tier>) that scope them.
+# The order drives --tier: --tier=<tier> selects that tier and every tier before it
+# (see CI_TIER_CHOICES / ci_tier_markers). -m always matches ci.* markers literally.
+CI_TIERS: tuple[str, ...] = ("quick", "standard", "comprehensive", "full")
+CI_COMPONENTS: dict[str, str] = {
+    "rl": "rocm-libraries",
+    "rs": "rocm-systems",
+}
+
+# Valid --tier values: a plain tier or <component>.<tier>.
+CI_TIER_CHOICES: tuple[str, ...] = CI_TIERS + tuple(f"{c}.{t}" for c in CI_COMPONENTS for t in CI_TIERS)
+
+
+def ci_tier_markers(selection: str) -> set[str]:
+    """Return the ci.* marker names selected by ``--tier``.
+
+    Args:
+        selection: A value from CI_TIER_CHOICES, e.g. ``"standard"`` or ``"rl.comprehensive"``.
+
+    A plain tier covers the plain namespace plus every component namespace; a
+    ``<component>.<tier>`` selection covers only that component.
+
+    Returns:
+        Marker names for that tier and every smaller tier, e.g. ``"standard"`` →
+        ``{"ci.quick", "ci.standard", "ci.rl.quick", "ci.rl.standard", "ci.rs.quick", "ci.rs.standard"}``
+        and ``"rl.standard"`` → ``{"ci.rl.quick", "ci.rl.standard"}``.
+    """
+    component, _, tier = selection.rpartition(".")
+    prefixes = [f"ci.{component}."] if component else ["ci."] + [f"ci.{c}." for c in CI_COMPONENTS]
+    tiers = CI_TIERS[: CI_TIERS.index(tier) + 1]
+    return {prefix + t for prefix in prefixes for t in tiers}
+
+
 MARKER_SCHEMA: dict[str, set[str]] = {
     # Hardware requirement (REQUIRED)
     "hw": {"gpu", "multi_gpu", "cpu_only"},
-    # CI gate membership (REQUIRED)
-    "ci": {"pr", "nightly", "weekly"},
+    # CI tier membership (REQUIRED). quick/standard/full pair with runtime.fast/medium/soak;
+    # comprehensive is a separately scheduled extended-coverage tier with no runtime pairing.
+    # rl.<tier> (rocm-libraries) / rs.<tier> (rocm-systems) are component-scoped alternatives to
+    # the plain tier: any one of them satisfies the required ci dimension, and a test marked only
+    # ci.rl.quick is NOT selected by -m "ci.quick".
+    "ci": {"quick", "standard", "full", "comprehensive"}
+    | {f"{component}.{tier}" for component in CI_COMPONENTS for tier in CI_TIERS},
     # ROCm stack layer under test (REQUIRED)
     "layer": {"driver", "runtime", "math_lib", "debug_stack"},
     # Expected duration (optional but strongly recommended)
@@ -59,11 +97,20 @@ PARAMETRIC_MARKERS: dict[str, str] = {
     ),
 }
 
-# Duration guidance (informational — not enforced programmatically)
+# Expected runtime.* → ci.* pairing. MarkerLinter emits a warning (not an error) on mismatch.
+# The check uses the tier suffix, so ci.rl.quick / ci.rs.quick pair like ci.quick. Tiers absent
+# from the right-hand side (comprehensive) are exempt.
+RUNTIME_CI_PAIRING: dict[str, str] = {
+    "fast": "quick",
+    "medium": "standard",
+    "soak": "full",
+}
+
+# Duration guidance (informational)
 DURATION_GUIDANCE: dict[str, str] = {
-    "fast": "< 5 minutes    — use with ci.pr",
-    "medium": "< 30 minutes   — use with ci.nightly",
-    "soak": "hours          — use with ci.weekly",
+    "fast": "< 5 minutes    — use with ci.quick",
+    "medium": "< 30 minutes   — use with ci.standard",
+    "soak": "hours          — use with ci.full",
 }
 
 # ---------------------------------------------------------------------------
@@ -113,7 +160,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/compiler": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -124,28 +171,28 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/compiler/hipstdpar": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/hwq_heuristic": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/hipblaslt": [
         "hw.gpu",
         "layer.math_lib",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/hip_runtime": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -155,7 +202,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/media": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -165,7 +212,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/kfd": [
         "hw.gpu",
         "layer.driver",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -174,14 +221,14 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/rccl": [
         "hw.multi_gpu",
         "layer.math_lib",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/rocm_libs": [
         "hw.gpu",
         "layer.math_lib",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -191,7 +238,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/hpc/quda": [
         "hw.multi_gpu",
         "layer.math_lib",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -202,35 +249,35 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     # -fgpu-rdc codegen path (a runtime/toolchain capability); Kokkos is only the
     # vehicle that drives RDC compilation, not the compute-under-test (contrast
     # QUDA/UCX, where the library's own numerics are the thing validated).
-    # ci.weekly: VERBOSE build (~6 min) + full ctest suite (~50 min) exceeds the
-    # 30 min nightly threshold — runtime.soak pairs with ci.weekly per taxonomy.
+    # ci.full: VERBOSE build (~6 min) + full ctest suite (~50 min) exceeds the
+    # 30 min ci.standard threshold — runtime.soak pairs with ci.full per taxonomy.
     "tests/e2e/hpc/kokkos": [
         "hw.gpu",
         "layer.runtime",
-        "ci.weekly",
+        "ci.full",
         "e2e.stack",
         "os.linux",
     ],
     # GROMACS HIP MPI functional suite: third-party build of UCX, Open MPI, and
     # GROMACS with GMX_GPU=HIP, then ctest. layer.math_lib: the library's own
-    # HIP kernels are the thing validated. ci.weekly: the dependency build plus
+    # HIP kernels are the thing validated. ci.full: the dependency build plus
     # ctest exceeds the 30 min nightly threshold — runtime.soak pairs with
-    # ci.weekly per taxonomy. The build uses apt, so the test skips non-Debian.
+    # ci.full per taxonomy. The build uses apt, so the test skips non-Debian.
     "tests/e2e/hpc/gromacs": [
         "hw.gpu",
         "layer.math_lib",
-        "ci.weekly",
+        "ci.full",
         "e2e.stack",
         "os.linux",
     ],
     # RAJA HIP unit suite (raja_ut): third-party CMake build of LLNL/RAJA with
     # ENABLE_HIP, then ctest. layer.math_lib: the library's own HIP kernels are
-    # the thing validated. ci.weekly: clone + full ctest exceeds the 30 min
-    # nightly threshold — runtime.soak pairs with ci.weekly per taxonomy.
+    # the thing validated. ci.full: clone + full ctest exceeds the 30 min
+    # ci.standard threshold — runtime.soak pairs with ci.full per taxonomy.
     "tests/e2e/hpc/raja": [
         "hw.gpu",
         "layer.math_lib",
-        "ci.weekly",
+        "ci.full",
         "e2e.stack",
         "os.linux",
     ],
@@ -241,28 +288,28 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/hpc/rochpl": [
         "hw.multi_gpu",
         "layer.math_lib",
-        "ci.weekly",
+        "ci.full",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/rocprim": [
         "hw.gpu",
         "layer.math_lib",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/rocsolver": [
         "hw.gpu",
         "layer.math_lib",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/rocwmma": [
         "hw.gpu",
         "layer.math_lib",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -271,7 +318,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/recovery/criu": [
         "hw.gpu",
         "layer.runtime",
-        "ci.weekly",
+        "ci.full",
         "e2e.stack",
         "os.linux",
     ],
@@ -281,21 +328,21 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/ml_frameworks/torchvision": [
         "hw.multi_gpu",
         "layer.math_lib",
-        "ci.weekly",
+        "ci.full",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/miopen": [
         "hw.gpu",
         "layer.math_lib",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/rocm_examples": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -306,7 +353,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/system_tools/amd_smi": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -315,7 +362,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/system_tools/amd_smi/events": [
         "hw.gpu",
         "layer.runtime",
-        "ci.weekly",
+        "ci.full",
         "e2e.stack",
         "os.linux",
     ],
@@ -323,14 +370,14 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/robustness": [
         "hw.gpu",
         "layer.runtime",
-        "ci.weekly",
+        "ci.full",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/hip_directed": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -339,7 +386,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/ml_frameworks/apex": [
         "hw.multi_gpu",
         "layer.math_lib",
-        "ci.weekly",
+        "ci.full",
         "e2e.stack",
         "os.linux",
     ],
@@ -347,7 +394,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/hpc/ucx": [
         "hw.gpu",
         "layer.math_lib",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -357,7 +404,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/system_tools/cmake_path_verifier": [
         "hw.cpu_only",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -366,7 +413,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/ck": [
         "hw.gpu",
         "layer.math_lib",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -375,7 +422,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/system_tools/rocm_agent_enumerator": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -384,7 +431,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/system_tools/orochi": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.windows",
     ],
@@ -395,7 +442,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/system_tools/rocm_cli": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -405,7 +452,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/system_tools/rvs": [
         "hw.multi_gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -414,7 +461,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/system_tools/rocprof_compute": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -422,21 +469,21 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/system_tools": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/ucc": [
         "hw.multi_gpu",
         "layer.math_lib",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
     "tests/e2e/gpu_monitored": [
         "hw.multi_gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
@@ -446,16 +493,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/roc_optiq": [
         "hw.gpu",
         "layer.runtime",
-        "ci.nightly",
+        "ci.comprehensive",
         "e2e.stack",
         "os.linux",
     ],
     # Profiler impact and fidelity (rocprofv3, rocprofiler-sdk, torch.profiler, Triton Proton): records
-    # complete, application unharmed. Weekly by default; single-GPU unprivileged cases opt in to ci.nightly.
+    # complete, application unharmed. ci.full by default; single-GPU unprivileged cases opt in to ci.comprehensive.
     "tests/e2e/profiler": [
         "hw.gpu",
         "layer.debug_stack",
-        "ci.weekly",
+        "ci.full",
         "e2e.stack",
         "os.linux",
     ],

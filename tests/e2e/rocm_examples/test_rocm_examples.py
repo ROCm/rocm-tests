@@ -88,6 +88,7 @@ def _partition_ctest_failures(out: str) -> tuple[list[str], list[str]]:
     return not_available, real_failures
 
 
+@pytest.mark.ci.full
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize(("category", "pattern"), _CATEGORIES, ids=[c[0] for c in _CATEGORIES])
 def test_rocm_examples(
@@ -111,7 +112,7 @@ def test_rocm_examples(
     )
 
 
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.medium
 def test_rocm_examples_full(target_executor, ld_path: dict, rock_dir: str, rocm_examples_full_build_dir: str):
     """Run every rocm-examples CTest test, RPP examples included.

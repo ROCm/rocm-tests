@@ -342,7 +342,7 @@ def _run_suite(  # noqa: C901  # pylint: disable=too-many-locals,too-many-branch
 
 
 @pytest.mark.hw.gpu
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize(("duration", "vram"), [(60, 0), (600, 60)])
@@ -362,7 +362,7 @@ def test_hip_multiprocess_app(target_executor, ld_path: dict, rock_mps_binary: s
 
 
 @pytest.mark.hw.gpu
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.soak
 @pytest.mark.parametrize(("duration", "vram"), [(3600, 50), (86400, 60)])
@@ -390,8 +390,8 @@ def test_hip_multiprocess_app_soak(
 @pytest.mark.parametrize(
     ("duration", "vram"),
     [
-        pytest.param(600, 0, marks=pytest.mark.ci.weekly),
-        pytest.param(600, 60, marks=pytest.mark.ci.weekly),
+        pytest.param(600, 0, marks=pytest.mark.ci.full),
+        pytest.param(600, 60, marks=pytest.mark.ci.full),
     ],
 )
 def test_hip_multiprocess_all_gpus(
@@ -413,7 +413,7 @@ def test_hip_multiprocess_all_gpus(
 
 
 @pytest.mark.hw.multi_gpu
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.soak
 @pytest.mark.gpu_count(8)
@@ -442,10 +442,10 @@ def test_hip_multiprocess_all_gpus_soak(
 @pytest.mark.parametrize(
     ("role_a", "role_b", "vram"),
     [
-        pytest.param("compute", "compiler", 0, marks=pytest.mark.ci.weekly, id="compute-compiler"),
-        pytest.param("memory_mover", "library", 60, marks=pytest.mark.ci.weekly, id="memory_mover-library"),
-        pytest.param("compute", "monitor", 0, marks=pytest.mark.ci.weekly, id="compute-monitor"),
-        pytest.param("compute", "profiler", 0, marks=pytest.mark.ci.weekly, id="compute-profiler"),
+        pytest.param("compute", "compiler", 0, marks=pytest.mark.ci.full, id="compute-compiler"),
+        pytest.param("memory_mover", "library", 60, marks=pytest.mark.ci.full, id="memory_mover-library"),
+        pytest.param("compute", "monitor", 0, marks=pytest.mark.ci.full, id="compute-monitor"),
+        pytest.param("compute", "profiler", 0, marks=pytest.mark.ci.full, id="compute-profiler"),
     ],
 )
 def test_hip_multiprocess_role_pair(
@@ -468,7 +468,7 @@ def test_hip_multiprocess_role_pair(
 
 
 @pytest.mark.hw.gpu
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize(("role", "vram"), _SINGLE_ROLES, ids=[r for r, _ in _SINGLE_ROLES])
@@ -490,7 +490,7 @@ def test_hip_multiprocess_single_role(
 
 
 @pytest.mark.hw.gpu
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.layer.runtime
 @pytest.mark.runtime.fast
 def test_hip_multiprocess_ipc(target_executor, ld_path: dict, rock_mps_binary: str, run_ctx, request):

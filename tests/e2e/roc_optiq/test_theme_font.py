@@ -16,14 +16,14 @@ Pass criteria: binary exits 0 AND the OVERALL row in the C++ summary table
 reports PASS (Step A, B, C all PASS).
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/roc_optiq/:
-    hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
+    hw.gpu, layer.runtime, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers:
     runtime.medium
 
 Run command:
     pytest tests/e2e/roc_optiq/test_theme_font.py -v --gpu-arch <gfxid> \\
-        -m "hw.gpu and ci.nightly"
+        -m hw.gpu --tier=comprehensive
 """
 
 from __future__ import annotations

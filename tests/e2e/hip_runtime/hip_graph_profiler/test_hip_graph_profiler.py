@@ -39,7 +39,7 @@ def _run(target_executor, torch_python: str, ld_path: dict, script_name: str, ti
     )
 
 
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.runtime.medium
 def test_graph_profiling(require_torch, torch_python: str, target_executor, ld_path: dict):
     """Graph replay completion and profiler trace integrity — Tier-1."""
@@ -52,6 +52,7 @@ def test_fusion_toggles(require_torch, torch_python: str, target_executor, ld_pa
     _run(target_executor, torch_python, ld_path, "fusion_toggles.py", timeout=600)
 
 
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.soak
 def test_high_freq_capture(require_torch, torch_python: str, target_executor, ld_path: dict):
     """Repeated capture+release cycles must not hang or exhaust GPU resources."""
@@ -64,6 +65,7 @@ def test_signal_dependency_stress(require_torch, torch_python: str, target_execu
     _run(target_executor, torch_python, ld_path, "signal_dependency_stress.py", timeout=1200)
 
 
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.medium
 def test_batch_backend_variants(require_torch, torch_python: str, target_executor, ld_path: dict):
     """Graph replay across batch sizes and attention backends must complete under profiling."""
@@ -76,7 +78,7 @@ def test_capture_abort_watchdog(require_torch, torch_python: str, target_executo
     _run(target_executor, torch_python, ld_path, "capture_abort_watchdog.py", timeout=600)
 
 
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.soak
 def test_e2e_pipeline(require_torch, torch_python: str, target_executor, ld_path: dict):
     """Full capture-warmup-profile-replay pipeline at 1B-param scale — Tier-1."""

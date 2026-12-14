@@ -64,7 +64,7 @@ def test_concurrent_distributed_collectives(
 
 
 @pytest.mark.gpu_count(2)
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.soak
 def test_concurrent_distributed_collectives_weekly(
     target_executor,

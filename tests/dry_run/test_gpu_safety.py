@@ -17,7 +17,7 @@ import yaml
 
 pytestmark = [
     pytest.mark.hw.cpu_only,  # type: ignore[attr-defined]
-    pytest.mark.ci.pr,  # type: ignore[attr-defined]
+    pytest.mark.ci.quick,  # type: ignore[attr-defined]
     pytest.mark.layer.runtime,  # type: ignore[attr-defined]
     pytest.mark.runtime.fast,  # type: ignore[attr-defined]
 ]
@@ -26,7 +26,7 @@ _TEST_SOURCE = """
 import pytest
 
 mutating = getattr(pytest.mark, "gpu_state.mutating")
-pytestmark = getattr(pytest.mark, "ci.nightly")
+pytestmark = getattr(pytest.mark, "ci.standard")
 
 @pytest.fixture
 def mutation_fixture(request):
@@ -59,7 +59,7 @@ def test_read_only():
         ("skip", ["test_sample.py::test_mutating"], 0, 1),
         (None, ["test_sample.py::test_mutating"], 0, 1),
         ("skip", ["test_sample.py", "-k", "mutating"], 0, 3),
-        ("skip", ["test_sample.py", "-m", "ci.nightly"], 1, 3),
+        ("skip", ["test_sample.py", "-m", "ci.standard"], 1, 3),
         ("skip", ["test_sample.py", "-m", "gpu_state.mutating"], 0, 3),
         ("skip", ["test_module.py"], 0, 1),
         ("allow", ["test_sample.py"], 4, 0),
@@ -207,5 +207,5 @@ def test_safety_skips_keep_allure_labels(tmp_path):
     assert "GPU/driver state mutations are disabled" in skipped["statusDetails"]["message"]
     assert {"name": "tag", "value": "gpu_state.mutating"} in skipped["labels"]
     for entry in results:
-        assert {"name": "feature", "value": "ci.nightly"} in entry["labels"]
+        assert {"name": "feature", "value": "ci.standard"} in entry["labels"]
     assert by_name["test_read_only"]["status"] == "passed"

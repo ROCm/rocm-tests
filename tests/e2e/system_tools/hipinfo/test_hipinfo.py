@@ -14,7 +14,7 @@ Validates:
     3. hipInfo.exe produces non-empty output.
 
 Markers:
-    hw.gpu, ci.pr, layer.runtime, os.windows, runtime.fast
+    hw.gpu, ci.quick, layer.runtime, os.windows, runtime.fast
 
 Platform:
     Windows-only test. Automatically skipped on Linux via os.windows marker
@@ -40,7 +40,7 @@ _REQUIRED_KEYS = [
 
 
 @pytest.mark.hw.gpu
-@pytest.mark.ci.nightly
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.os.windows
 @pytest.mark.runtime.fast

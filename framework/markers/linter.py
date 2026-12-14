@@ -15,7 +15,7 @@ import ast
 from dataclasses import dataclass
 import pathlib
 
-from framework.markers.taxonomy import CATEGORY_PROFILES, MARKER_SCHEMA, REQUIRED_DIMENSIONS
+from framework.markers.taxonomy import CATEGORY_PROFILES, MARKER_SCHEMA, REQUIRED_DIMENSIONS, RUNTIME_CI_PAIRING
 
 
 @dataclass
@@ -27,12 +27,14 @@ class MarkerViolation:
         function:   Name of the test function with the violation.
         line:       Line number of the function definition.
         message:    Human-readable description of the violation.
+        severity:   ``"error"`` (fails lint) or ``"warning"`` (advisory, e.g. runtime/ci pairing).
     """
 
     file: str
     function: str
     line: int
     message: str
+    severity: str = "error"
 
 
 class MarkerLinter:
@@ -70,8 +72,12 @@ class MarkerLinter:
             if not isinstance(node, ast.FunctionDef) or not node.name.startswith("test_"):
                 continue
             func_markers = self._extract_markers(node)
-            # Merge all sources; set eliminates duplicates while preserving coverage
-            effective = list(set(inherited) | set(module_marks) | set(func_markers))
+            # Mirror markers_plugin: a profile marker applies only when the module/function
+            # markers do not already cover that dimension.
+            explicit = set(module_marks) | set(func_markers)
+            covered = {m.split(".", 1)[0] for m in explicit if "." in m}
+            profile = {m for m in inherited if m.split(".", 1)[0] not in covered}
+            effective = list(explicit | profile)
             violations.extend(self._check_markers(path, node.name, node.lineno, effective))
         return violations
 
@@ -100,7 +106,7 @@ class MarkerLinter:
 
         Handles the common form::
 
-            pytestmark = [pytest.mark.ci.nightly, pytest.mark.hw.gpu]
+            pytestmark = [pytest.mark.ci.standard, pytest.mark.hw.gpu]
 
         Args:
             tree: Parsed AST of the test module.
@@ -195,6 +201,37 @@ class MarkerLinter:
                         )
                     )
 
+        violations.extend(self._check_runtime_ci_pairing(file, func, line, dim_values))
+        return violations
+
+    @staticmethod
+    def _check_runtime_ci_pairing(
+        file: str, func: str, line: int, dim_values: dict[str, list[str]]
+    ) -> list[MarkerViolation]:
+        """Warn when runtime.* and ci.* deviate from RUNTIME_CI_PAIRING.
+
+        Component-scoped tiers (``ci.rl.*`` / ``ci.rs.*``) are checked on their tier suffix.
+        Tiers outside the pairing (e.g. ``comprehensive``) are exempt.
+        """
+        ci_vals = set(dim_values.get("ci", []))
+        # ci.rl.quick / ci.rs.quick → tier "quick"
+        tiers = {val.rsplit(".", 1)[-1] for val in ci_vals}
+        if not tiers or not tiers <= set(RUNTIME_CI_PAIRING.values()):
+            return []
+        violations: list[MarkerViolation] = []
+        for runtime in dim_values.get("runtime", []):
+            expected = RUNTIME_CI_PAIRING.get(runtime)
+            if expected and expected not in tiers:
+                found = ", ".join(f"ci.{v}" for v in sorted(ci_vals))
+                violations.append(
+                    MarkerViolation(
+                        file=file,
+                        function=func,
+                        line=line,
+                        message=f"runtime.{runtime} usually pairs with ci.{expected}; found {found}",
+                        severity="warning",
+                    )
+                )
         return violations
 
     @staticmethod
@@ -209,5 +246,5 @@ class MarkerLinter:
         """
         lines = []
         for v in violations:
-            lines.append(f"  {v.file}:{v.line}  {v.function}()  — {v.message}")
+            lines.append(f"  [{v.severity}] {v.file}:{v.line}  {v.function}()  — {v.message}")
         return "\n".join(lines)

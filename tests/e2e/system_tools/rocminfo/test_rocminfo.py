@@ -14,7 +14,7 @@ Runs ``rocminfo`` on an AMD GPU node and validates the reported agent topology:
 - An L2 cache size is printed for at least every GPU agent.
 - rocminfo GPU count matches the system GPU availability.
 
-hw.gpu, ci.nightly, layer.runtime, and os.linux are auto-injected via CATEGORY_PROFILES.
+hw.gpu, layer.runtime, and os.linux are auto-injected via CATEGORY_PROFILES; ci.quick is set per function.
 Only runtime.fast must be declared explicitly.
 """
 
@@ -96,6 +96,7 @@ def _evaluate(agents: list[dict], l2_sizes: list[str], sys_gpu_count: int | None
     return checks, gpu_type
 
 
+@pytest.mark.ci.quick  # type: ignore[attr-defined]
 @pytest.mark.runtime.fast  # type: ignore[attr-defined]
 def test_rocminfo(target_executor, rock_dir):  # pylint: disable=too-many-locals
     """Validate rocminfo agent enumeration on an AMD GPU node."""

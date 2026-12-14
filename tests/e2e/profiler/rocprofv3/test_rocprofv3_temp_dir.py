@@ -11,7 +11,7 @@ read-only directory, or ``/tmp`` on a shared host once another user's run has cr
 The workload is ``src/trace_work.cpp``, built once per session by the ``trace_workload`` fixture.
 
 Markers: the tests/e2e/profiler profile supplies hw.gpu, layer.debug_stack, e2e.stack and os.linux. The test
-declares ci.nightly (one GPU, a few seconds per case) and runtime.fast.
+declares ci.comprehensive (one GPU, a few seconds per case) and runtime.fast.
 """
 
 from __future__ import annotations
@@ -65,7 +65,7 @@ def _trace(target_executor, rocprofv3, binary, ld_path, root, cwd_kind, env=""):
     return result, int((rows.stdout or "0").strip() or 0)
 
 
-@pytest.mark.ci.nightly
+@pytest.mark.ci.comprehensive
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("cwd_kind", _CASES)
 def test_rocprofv3_cwd_temp_dir(target_executor, rocprofv3: str, trace_workload: str, ld_path: dict, cwd_kind: str):

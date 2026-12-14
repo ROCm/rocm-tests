@@ -32,7 +32,7 @@ Intentional deviations from interactive/manual usage of this reproducer:
       to that behavior (default "1": such a cell still fails).
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/compiler/:
-    layer.runtime, ci.nightly, e2e.stack, os.linux
+    layer.runtime, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers:
     hw.cpu_only (overrides profile hw.gpu), os.both (overrides profile os.linux),

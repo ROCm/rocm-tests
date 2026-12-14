@@ -510,7 +510,7 @@ _MONITOR = {
 }
 
 
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize("subtest", sorted(_MONITOR))
 def test_amdsmi_bm_monitor(target_executor, amd_smi_binary: str, ld_path: dict, gpu_arch: str | None, subtest: str):
@@ -824,7 +824,7 @@ _WEEKLY_CROSSCHECKS = {"AMDSMI_metric_c", "AMDSMI_metric_P"}
 @pytest.mark.parametrize(
     "subtest",
     [
-        pytest.param(name, marks=pytest.mark.ci.weekly) if name in _WEEKLY_CROSSCHECKS else name
+        pytest.param(name, marks=pytest.mark.ci.full) if name in _WEEKLY_CROSSCHECKS else name
         for name in sorted(_CROSSCHECKS)
     ],
 )
@@ -1143,7 +1143,7 @@ _MONITOR_WORKLOAD = {
 }
 
 
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.medium
 @pytest.mark.parametrize("subtest", sorted(_MONITOR_WORKLOAD))
 def test_amdsmi_bm_monitor_workload(
@@ -1232,7 +1232,7 @@ def _assert_flat_process_row(target_executor, amd_smi: str, ld_path: dict, subte
     )
 
 
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("subtest", sorted(_WORKLOAD_VIEWS))
 def test_amdsmi_bm_workload_views(

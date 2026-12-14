@@ -7,7 +7,7 @@ Two sources are built at C++11, C++14, C++17, and C++20. Each binary must exit 0
 ``array.hip`` is the LLVM test-suite sample, vendored so the test does not clone llvm-test-suite.
 ``array_kernels.hip`` is the AMD device-code sample.
 
-Directory profile ``tests/e2e/compiler`` injects ``hw.gpu``, ``layer.runtime``, ``ci.nightly``, ``e2e.stack``, and
+Directory profile ``tests/e2e/compiler`` injects ``hw.gpu``, ``layer.runtime``, ``ci.comprehensive``, ``e2e.stack``, and
 ``os.linux``. ``runtime.*`` is declared on the test.
 """
 

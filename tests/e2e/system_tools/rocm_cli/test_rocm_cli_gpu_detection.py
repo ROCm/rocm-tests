@@ -18,7 +18,7 @@ Validates:
        `amdkfd_loaded` field when no standalone amdkfd module is loaded.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/system_tools/rocm_cli/:
-    hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
+    hw.gpu, layer.runtime, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers:
     runtime.fast

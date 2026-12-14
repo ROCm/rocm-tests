@@ -15,7 +15,7 @@ Pass criteria:
 - When roofline.csv has a device row the HTML must not display the fallback
   "benchmark ceilings unavailable" subtitle.
 
-hw.gpu, ci.nightly, layer.runtime, e2e.stack, and os.linux are auto-injected
+hw.gpu, ci.comprehensive, layer.runtime, e2e.stack, and os.linux are auto-injected
 via CATEGORY_PROFILES. Only runtime.medium must be declared explicitly.
 """
 

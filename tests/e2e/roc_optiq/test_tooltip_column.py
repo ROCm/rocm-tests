@@ -17,14 +17,14 @@ Pass criteria: binary exits 0 AND all four step tables are present in stdout AND
 each of STEP A/B/C/D reports PASS.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/roc_optiq/:
-    hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
+    hw.gpu, layer.runtime, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers:
     runtime.medium
 
 Run command:
     pytest tests/e2e/roc_optiq/test_tooltip_column.py -v --gpu-arch gfx942 \\
-        -m "hw.gpu and ci.nightly"
+        -m hw.gpu --tier=comprehensive
 """
 
 from __future__ import annotations

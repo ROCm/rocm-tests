@@ -13,11 +13,11 @@ Validates:
 Override producers via ROCM_TEST_MSQH_THREADS / ROCM_TEST_MSQH_STREAMS (1..127).
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/hip_runtime/:
-    hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
+    hw.gpu, layer.runtime, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers:
     runtime.soak
-    ci.weekly  (overrides profile ci.nightly; soak must not use ci.pr)
+    ci.full  (overrides profile ci.comprehensive; soak must not use ci.quick)
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ _MAX_SECONDS = int(os.environ.get("ROCM_TEST_MULTI_STREAM_QUEUE_HANG_MAX_SECONDS
 
 
 @pytest.mark.runtime.soak
-@pytest.mark.ci.weekly
+@pytest.mark.ci.full
 def test_multi_stream_queue_hang(
     target_executor,
     ld_path: dict,

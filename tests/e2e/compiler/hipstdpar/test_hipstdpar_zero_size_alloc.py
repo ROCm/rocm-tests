@@ -14,7 +14,7 @@ Validates:
        interposition and never fails with ENOMEM (v1 and v0).
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/compiler/hipstdpar/:
-    hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
+    hw.gpu, layer.runtime, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers:
     runtime.fast, runtime.medium

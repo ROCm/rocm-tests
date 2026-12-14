@@ -19,7 +19,7 @@ The ``xnack-off`` cases skip on an APU (MI300A) and on a host booted with ``amdg
 where XNACK is on without ``HSA_XNACK``.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/hip_runtime/:
-    hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
+    hw.gpu, layer.runtime, ci.comprehensive, e2e.stack, os.linux
 
 Explicit markers:
     runtime.fast

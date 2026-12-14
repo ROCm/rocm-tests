@@ -9,7 +9,7 @@ Validates:
     2. ENV vars (ROCM_TEST_*) override file-based defaults.
     3. new_run_context() returns a unique RunContext per call.
 
-Markers: ci.pr, layer.runtime, hw.cpu_only, runtime.fast, os.linux
+Markers: ci.quick, layer.runtime, hw.cpu_only, runtime.fast, os.linux
 """
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ import pytest
 from framework.config.loader import FrameworkConfig, load_config
 
 
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.hw.cpu_only
 @pytest.mark.runtime.fast
@@ -47,7 +47,7 @@ class TestConfigLoaderDefaults:
         assert "allure" in cfg.reporting.allure_results_dir
 
 
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.hw.cpu_only
 @pytest.mark.runtime.fast
@@ -74,7 +74,7 @@ class TestEnvVarOverrides:
         assert str(actual) == env_val or actual == type(actual)(env_val)
 
 
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.hw.cpu_only
 @pytest.mark.runtime.fast
@@ -99,7 +99,7 @@ class TestRunContext:
 
 
 # Standalone marker form (for compatibility with marker linter)
-@pytest.mark.ci.pr
+@pytest.mark.ci.quick
 @pytest.mark.layer.runtime
 @pytest.mark.hw.cpu_only
 @pytest.mark.runtime.fast

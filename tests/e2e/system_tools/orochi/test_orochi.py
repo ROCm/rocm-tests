@@ -9,7 +9,7 @@ Orochi against the ROCm install under test (see conftest.py) and runs its own
 unit test suite, asserting that every test passes.
 
 Markers:
-    CATEGORY_PROFILES injects hw.gpu, ci.nightly, layer.runtime, e2e.stack,
+    CATEGORY_PROFILES injects hw.gpu, ci.comprehensive, layer.runtime, e2e.stack,
     and os.windows. runtime.medium is declared on the test.
 """
 
