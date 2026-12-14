@@ -3,8 +3,9 @@
 """ROCm tarball install sanity: every shipped tool runs from the tarball tree.
 
 Passes when the tarball (if downloaded) has the expected layout, no tool fails
-its version probe or samples, and at least one tool passes. Tools absent from
-the tree are reported but do not fail the test.
+a sample command or the version-output rule, and at least one tool passes.
+The version probe's exit code is not checked. Reported but not failing:
+tools absent from the tree, ldd gaps, and amd-smi packaging checks.
 """
 
 import pytest

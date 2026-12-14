@@ -3,9 +3,10 @@
 """ROCm pip install sanity: every shipped tool runs from the pip-installed tree.
 
 Passes when the base ``rocm`` wheels installed (if installed fresh), no tool
-fails its version probe or samples, and at least one tool passes. Device-wheel
-gaps and tools absent from the tree are reported but do not fail the test;
-tools wheels never ship (tests, benches, RDC) count as SKIP.
+fails a sample command or the version-output rule, and at least one tool
+passes. The version probe's exit code is not checked. Reported but not
+failing: device-wheel gaps, tools absent from the tree, ldd gaps, and amd-smi
+packaging checks. Tools wheels never ship (tests, benches, RDC) count as SKIP.
 """
 
 import logging
