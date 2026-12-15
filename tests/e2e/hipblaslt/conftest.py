@@ -429,17 +429,27 @@ def _any_tensile_lib_present(candidates: list[str], cmake_executor) -> bool:
 
 @pytest.fixture(scope="session")
 def hipblaslt_heuristic_gpu_arch(gpu_arch: str | None, rock_dir: str, cmake_executor) -> str | None:
-    """Return ``--gpu-arch``, else the arch of GPU 0 from ``offload-arch``; ``None`` if no GPU is found."""
+    """Return ``--gpu-arch``, else the arch of GPU 0 from ``offload-arch``; ``None`` if no GPU is found.
+
+    Fails if ``offload-arch`` is in neither ``lib/llvm/bin`` (TheRock) nor ``llvm/bin`` (classic ROCm).
+    """
     if gpu_arch:
         return gpu_arch
-    tool = os.path.join(rock_dir, "lib", "llvm", "bin", "offload-arch")
+    name = "offload-arch" + (".exe" if os.name == "nt" else "")
+    candidates = [os.path.join(rock_dir, *parts, name) for parts in (("lib", "llvm", "bin"), ("llvm", "bin"))]
+    if cmake_executor is None:
+        tool = next((path for path in candidates if os.path.isfile(path)), None)
+    else:
+        tool = next((path for path in candidates if cmake_executor.run(f"test -x {shlex.quote(path)}").ok), None)
+    if tool is None:
+        pytest.fail(f"offload-arch not found (tried {', '.join(candidates)}); pass --gpu-arch or fix --rock-dir")
     if cmake_executor is None:
         try:
             out = subprocess.run([tool], capture_output=True, text=True, timeout=120, check=False).stdout
         except (OSError, subprocess.TimeoutExpired):
             out = ""
     else:
-        out = cmake_executor.run(f'"{tool}"').stdout or ""
+        out = cmake_executor.run(shlex.quote(tool)).stdout or ""
     found = _GFX_RE.search(out)
     return found.group(0) if found else None
 
