@@ -383,3 +383,43 @@ def hipblas_samples_bin_dir(
 
     logger.info("hipBLAS samples built at %s", staging_dir)
     return staging_dir
+
+
+# ---------------------------------------------------------------------------
+# gemm_column_major_oob (hipBLASLt GEMM bounds regression, gfx1201 only)
+# ---------------------------------------------------------------------------
+_GEMM_OOB_SRC = "tests/e2e/rocm_libs/src/gemm_column_major_oob"
+_GEMM_OOB_ARCH = "gfx1201"
+
+
+@pytest.fixture(scope="session")
+def gemm_column_major_oob_arch(gpu_arch: str | None, node_pool, require_gpu_arch_for) -> str:
+    """Return the GPU arch for the column-major GEMM bounds test; skip unless it is gfx1201.
+
+    Falls back to the first GPU in the node pool when ``--gpu-arch`` is not passed.
+    """
+    resolved = gpu_arch
+    if not resolved and node_pool:
+        with contextlib.suppress(StopIteration, AttributeError):
+            resolved = next(iter(node_pool.gpus)).arch
+    if not resolved:
+        require_gpu_arch_for("rocm_libs/gemm_column_major_oob")
+    if resolved != _GEMM_OOB_ARCH:
+        pytest.skip(f"gemm_column_major_oob requires {_GEMM_OOB_ARCH}, got {resolved}")
+    return str(resolved)
+
+
+@pytest.fixture(scope="session")
+def gemm_column_major_oob_binary(gemm_column_major_oob_arch: str, cmake_build_dir, built_binary) -> str:
+    """Compile and return the hipBLASLt column-major GEMM bounds binary."""
+    build_dir = cmake_build_dir(
+        src=_GEMM_OOB_SRC,
+        subdir="rocm_libs/gemm_column_major_oob",
+        gpu_arch=gemm_column_major_oob_arch,
+        label="rocm_libs/gemm_column_major_oob",
+        compiler_mode="optional_cxx_hip",
+        sync_dirs=[_GEMM_OOB_SRC],
+        artifact="gemm_column_major_oob",
+        target="gemm_column_major_oob",
+    )
+    return str(built_binary(os.path.join(build_dir, "gemm_column_major_oob"), "gemm_column_major_oob"))
