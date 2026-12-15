@@ -12,6 +12,8 @@ only the required target rather than compiling unrelated HIP runtime binaries:
   (HIP kernel code; requires ``--gpu-arch`` so ``-DGPU_ARCH`` can be forwarded).
 - ``_split_barrier_stress_build_dir`` — builds ``split_barrier_stress``
   (standalone cooperative-groups stress sample; requires ``--gpu-arch``).
+- ``_cgroup_memory_exhaustion_build_dir`` — builds ``cgroup_memory_exhaustion_workload``
+  (HIP submission under a saturated memory cgroup; requires ``--gpu-arch``).
 - ``_multi_stream_queue_hang_build_dir`` — builds ``multi_stream_queue_hang``
   (host HIP memset/stream soak binary; no ``--gpu-arch`` required).
 - ``_ipc_module_load_build_dir``  — builds ``ipc_alltoall_module_load``,
@@ -39,6 +41,7 @@ Build output layout::
     output/test-binaries/hip_runtime/host_build/hip_invalid_codeobject_load_test
     output/test-binaries/hip_runtime/stream_build/multi_stream_serialization
     output/test-binaries/hip_runtime/split_barrier_stress/split_barrier_stress
+    output/test-binaries/hip_runtime/cgroup_memory_exhaustion/cgroup_memory_exhaustion_workload
     output/test-binaries/hip_runtime/multi_stream_queue_hang/multi_stream_queue_hang
     output/test-binaries/hip_runtime/ipc_module_load/ipc_alltoall_module_load
     output/test-binaries/hip_runtime/ipc_module_load/ipc_dup_import_module_load
@@ -55,6 +58,7 @@ Build output layout::
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 import os
 import pathlib
@@ -68,6 +72,13 @@ from tests.e2e.hip_directed.conftest import _resolve_rocm_systems_ref
 logger = logging.getLogger(__name__)
 _SRC_DIR = "tests/e2e/hip_runtime/src"
 _SPLIT_BARRIER_SRC_DIR = "tests/e2e/hip_runtime/src/split_barrier_stress"
+_CGROUP_MEM_SRC_DIR = "tests/e2e/hip_runtime/src/cgroup_memory_exhaustion"
+_CGROUP_MEM_NAME = "cgroup_memory_exhaustion_gpu_hang"
+_CGROUP_V1_MEMORY_ROOT = "/sys/fs/cgroup/memory"
+_CGROUP_V1_UNLIMITED = 9223372036854771712
+_CGROUP_V2_ROOT = "/sys/fs/cgroup"
+_CGROUP_MEM_LIMIT_BYTES = 32 * 1024**3
+_CGROUP_MEM_MIN_AVAILABLE_KIB = _CGROUP_MEM_LIMIT_BYTES // 1024
 _MULTI_STREAM_QUEUE_HANG_SRC_DIR = "tests/e2e/hip_runtime/src/multi_stream_queue_hang"
 _IPC_MODULE_LOAD_SRC_DIR = "tests/e2e/hip_runtime/src/ipc_module_load"
 _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
@@ -519,3 +530,92 @@ def mixbench_hip_binary(cmake_build_dir, _mixbench_repo: str, built_binary) -> s
         label="hip_runtime/mixbench",
     )
     return built_binary(os.path.join(build_dir, "mixbench-hip"), "mixbench-hip")
+
+
+@pytest.fixture(scope="session")
+def _cgroup_memory_exhaustion_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
+    """Build ``cgroup_memory_exhaustion_workload`` (HIP kernel code; requires ``--gpu-arch``)."""
+    require_gpu_arch_for("hip_runtime/cgroup_memory_exhaustion")
+    return cmake_build_dir(
+        src=_CGROUP_MEM_SRC_DIR,
+        subdir="hip_runtime/cgroup_memory_exhaustion",
+        gpu_arch=gpu_arch,
+        compiler_mode="optional_cxx_hip",
+        label="hip_runtime/cgroup_memory_exhaustion",
+        sync_dirs=[_CGROUP_MEM_SRC_DIR],
+        artifact="cgroup_memory_exhaustion_workload",
+        target="cgroup_memory_exhaustion_workload",
+    )
+
+
+@pytest.fixture(scope="session")
+def cgroup_memory_exhaustion_binary(_cgroup_memory_exhaustion_build_dir: str, built_binary) -> str:
+    """Compiled ``cgroup_memory_exhaustion_workload`` binary path."""
+    return built_binary(
+        os.path.join(_cgroup_memory_exhaustion_build_dir, "cgroup_memory_exhaustion_workload"),
+        "cgroup_memory_exhaustion_workload",
+    )
+
+
+@dataclass(frozen=True)
+class MemoryCgroup:
+    """Memory cgroup layout of the node: where the child cgroup goes and which files cap it."""
+
+    version: str
+    path: str
+    limit_files: tuple[str, ...]
+    limit_values: tuple[str, ...]
+    unlimited_values: tuple[str, ...]
+
+
+@pytest.fixture
+def memory_cgroup_host(target_executor) -> MemoryCgroup:
+    """Skip unless the node offers passwordless sudo, a writable cgroup v1/v2 memory controller and enough free RAM.
+
+    Returns the layout for the hierarchy found: v1 caps memory+swap together, v2 caps memory and
+    sets ``memory.swap.max=0`` so swap cannot keep usage below the cap.
+    """
+    sudo = target_executor.run("sudo -n true", timeout=30.0)
+    if not sudo.ok:
+        pytest.skip("passwordless sudo is not available on this node")
+    fstype = target_executor.run("stat -fc %T /sys/fs/cgroup", timeout=30.0)
+    limit = str(_CGROUP_MEM_LIMIT_BYTES)
+    if fstype.ok and fstype.stdout.strip() == "cgroup2fs":
+        root = _CGROUP_V2_ROOT
+        layout = MemoryCgroup(
+            version="v2",
+            path=f"{root}/{_CGROUP_MEM_NAME}",
+            limit_files=("memory.max", "memory.swap.max"),
+            limit_values=(limit, "0"),
+            unlimited_values=("max", "max"),
+        )
+        # A child only gets memory.max when the memory controller is delegated from the root.
+        delegated = target_executor.run(f"grep -qw memory {root}/cgroup.subtree_control", timeout=30.0)
+        if not delegated.ok:
+            pytest.skip(f"memory controller is not enabled in {root}/cgroup.subtree_control")
+        writable = target_executor.run(f"sudo -n test -w {root}/cgroup.subtree_control", timeout=30.0)
+    else:
+        root = _CGROUP_V1_MEMORY_ROOT
+        layout = MemoryCgroup(
+            version="v1",
+            path=f"{root}/{_CGROUP_MEM_NAME}",
+            limit_files=("memory.limit_in_bytes", "memory.memsw.limit_in_bytes"),
+            limit_values=(limit, limit),
+            unlimited_values=(str(_CGROUP_V1_UNLIMITED),) * 2,
+        )
+        controller = target_executor.run(f"test -r {root}/memory.limit_in_bytes", timeout=30.0)
+        if not controller.ok:
+            pytest.skip(f"no cgroup v1 memory controller at {root} and /sys/fs/cgroup is not cgroup v2")
+        writable = target_executor.run(f"sudo -n test -w {root}/memory.limit_in_bytes", timeout=30.0)
+        # The fill can only reach the 32 GiB cap if no parent limit is tighter.
+        parent = target_executor.run(f"cat {root}/memory.limit_in_bytes", timeout=30.0)
+        parent_limit = int(parent.stdout.strip()) if parent.ok and parent.stdout.strip().isdigit() else 0
+        if 0 < parent_limit < _CGROUP_MEM_LIMIT_BYTES:
+            pytest.skip(f"parent memory cgroup limit {parent_limit} B is below the 32 GiB cap; fill cannot reach it")
+    if not writable.ok:
+        pytest.skip(f"cgroup {layout.version} memory hierarchy at {root} is not writable (read-only mount?)")
+    meminfo = target_executor.run("awk '/^MemAvailable:/ {print $2}' /proc/meminfo", timeout=30.0)
+    available_kib = int(meminfo.stdout.strip() or 0) if meminfo.ok else 0
+    if available_kib < _CGROUP_MEM_MIN_AVAILABLE_KIB:
+        pytest.skip(f"needs >= 32 GiB available host RAM (MemAvailable={available_kib} KiB)")
+    return layout
