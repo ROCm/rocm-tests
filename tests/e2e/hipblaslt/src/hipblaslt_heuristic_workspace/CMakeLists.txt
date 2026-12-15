@@ -19,62 +19,11 @@ endif()
 # directly. The Linux build below is unchanged.
 if(CMAKE_HOST_WIN32)
   project(hipblaslt_heuristic_workspace LANGUAGES NONE)
-
-  find_program(HIPCC hipcc HINTS "${ROCM_PATH}/bin" REQUIRED)
   if(NOT EXISTS "${ROCM_PATH}/include/hipblaslt/hipblaslt.h")
     message(FATAL_ERROR "hipBLASLt headers not found under ${ROCM_PATH}/include.")
   endif()
-
-  # The import library is hipblaslt.lib or libhipblaslt.dll.a, depending on the
-  # build. Link it by full path.
-  find_file(_hipblaslt_lib NAMES hipblaslt.lib libhipblaslt.dll.a
-            HINTS "${ROCM_PATH}/lib" NO_DEFAULT_PATH)
-  if(NOT _hipblaslt_lib)
-    message(FATAL_ERROR "hipblaslt import library not found in ${ROCM_PATH}/lib.")
-  endif()
-
-  # Some installs keep the device bitcode where clang does not look by default.
-  foreach(_cand IN ITEMS
-          "${ROCM_PATH}/lib/llvm/amdgcn/bitcode"
-          "${ROCM_PATH}/llvm/amdgcn/bitcode"
-          "${ROCM_PATH}/amdgcn/bitcode"
-          "${ROCM_PATH}/lib/amdgcn/bitcode")
-    if(EXISTS "${_cand}")
-      set(_bitcode "${_cand}")
-      break()
-    endif()
-  endforeach()
-  if(NOT _bitcode)
-    message(FATAL_ERROR "Could not find ROCm device bitcode (amdgcn/bitcode) under ${ROCM_PATH}.")
-  endif()
-
-  set(_src "${CMAKE_CURRENT_SOURCE_DIR}/hipblaslt_heuristic_workspace.hip")
-  set(_exe "${CMAKE_CURRENT_BINARY_DIR}/hipblaslt-heuristic-test.exe")
-  # "-x hip" applies to every file after it, so the library goes after "-x none".
-  add_custom_command(
-    OUTPUT "${_exe}"
-    COMMAND "${HIPCC}" -O2 --offload-arch=${GPU_ARCH}
-            "--rocm-path=${ROCM_PATH}" "--rocm-device-lib-path=${_bitcode}"
-            "-I${ROCM_PATH}/include"
-            -x hip "${_src}"
-            -x none "${_hipblaslt_lib}"
-            -o "${_exe}"
-    DEPENDS "${_src}"
-    COMMENT "Building hipblaslt-heuristic-test with hipcc for ${GPU_ARCH}"
-    VERBATIM)
-  add_custom_target(hipblaslt-heuristic-test ALL DEPENDS "${_exe}")
-
-  # Windows loads the exe folder and System32 before PATH. Put the SDK runtime
-  # DLLs next to the exe so a different HIP runtime in System32 is not loaded.
-  file(GLOB _rt_dlls "${ROCM_PATH}/bin/amdhip64*.dll" "${ROCM_PATH}/bin/amd_comgr*.dll")
-  if(NOT _rt_dlls)
-    message(WARNING "No amdhip64*.dll or amd_comgr*.dll found in ${ROCM_PATH}/bin.")
-  endif()
-  foreach(_dll ${_rt_dlls})
-    add_custom_command(TARGET hipblaslt-heuristic-test POST_BUILD
-      COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_dll}" "${CMAKE_CURRENT_BINARY_DIR}"
-      VERBATIM)
-  endforeach()
+  include(hipcc_windows)
+  rocm_win_hipcc_exe(hipblaslt-heuristic-test hipblaslt_heuristic_workspace.hip LIBS hipblaslt)
   return()
 endif()
 

@@ -12,8 +12,8 @@
 /scan_tools/          @ROCm/rocm-tests-admin
 
 # Testcases
-/tests/               @ROCm/rocm-tests-write
+/tests/               @ROCm/rocm-tests-review
 /tests/common/        @ROCm/rocm-tests-framework
 
 # Documents
-/docs/                @ROCm/rocm-tests-write
+/docs/                @ROCm/rocm-tests-review

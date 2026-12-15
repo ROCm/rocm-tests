@@ -29,10 +29,11 @@ import pytest
 _RUN_TIMEOUT = 600 * 60.0
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.medium
 def test_miopen_np_nts_tensors(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     miopen_np_nts_tensors_binary: tuple[str | None, str],
 ):
     """Validate MIOpen correctness for non-packed, non-trivially-strided tensor convolution."""
@@ -40,8 +41,7 @@ def test_miopen_np_nts_tensors(
     if binary is None:
         pytest.fail(f"miopen_np_nts_tensors build failed: {build_error}", pytrace=False)
 
-    ld = ld_path["LD_LIBRARY_PATH"]
-    result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {binary}", timeout=_RUN_TIMEOUT)
+    result = target_executor.run(binary_cmd(binary), timeout=_RUN_TIMEOUT)
     output = (result.stdout or "") + (result.stderr or "")
     detail = f"exit={result.exit_code}\n{output[:3000]}"
 
