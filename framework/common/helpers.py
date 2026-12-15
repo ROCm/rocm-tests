@@ -9,6 +9,7 @@ Provides:
     Outcome               -- Enum of all possible test outcomes.
     executor_log_path     -- Per-test executor log path helper (creates + truncates).
     executor_log_file     -- Per-test executor log path helper (pure, no I/O side-effects).
+    windows_shell_command -- Join ``cd``/``set`` steps and a command into one cmd.exe line.
     gpu_monitor_log_path  -- Per-test GPU monitor log path helper.
 
 These are importable from both framework modules and test files:
@@ -32,6 +33,37 @@ def _safe_artifact_name(name: str) -> str:
     safe = re.sub(r"[^A-Za-z0-9._=-]+", "_", name)
     safe = re.sub(r"_+", "_", safe).strip("._")
     return safe or "test"
+
+
+def windows_shell_command(
+    core: str,
+    env: dict[str, str] | None = None,
+    cwd: str | None = None,
+    path_prefix: str | None = None,
+) -> str:
+    """Join ``cd``, ``set`` steps and *core* into one cmd.exe command line.
+
+    cmd.exe has no ``env`` command, so the environment is set with ``set "K=V"``
+    steps chained with ``&&`` before the command. This is the one place that form
+    is built; the run-command fixtures and the gtest helper both use it.
+
+    Args:
+        core:        The command to run, already quoted for cmd.exe.
+        env:         Variables to set, in the given order.
+        cwd:         Working directory (``cd /d`` is added first).
+        path_prefix: Folder to put first on ``PATH``, so the SDK DLLs are found.
+
+    Returns:
+        A single command line to hand to cmd.exe.
+    """
+    steps = []
+    if cwd:
+        steps.append(f'cd /d "{cwd}"')
+    if path_prefix:
+        steps.append(f'set "PATH={path_prefix};%PATH%"')
+    steps.extend(f'set "{key}={value}"' for key, value in (env or {}).items())
+    steps.append(core)
+    return " && ".join(steps)
 
 
 @dataclass(frozen=True)

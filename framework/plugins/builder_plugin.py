@@ -41,6 +41,7 @@ from framework.builder.binary_builder import (
     wipe_build_dir,
     write_build_fingerprint,
 )
+from framework.common.helpers import windows_shell_command
 from framework.common.workspace_layout import local_external_clone_dest
 
 logger = logging.getLogger(__name__)
@@ -172,12 +173,7 @@ def binary_cmd(rock_dir: str, ld_path: dict):
         extra = dict(env or {})
         suffix = f" {args}" if args else ""
         if os.name == "nt":
-            steps = [f'set "PATH={rock_dir}\\bin;%PATH%"']
-            steps += [f'set "{key}={value}"' for key, value in extra.items()]
-            steps.append(f'"{binary}"{suffix}')
-            if cwd:
-                steps.insert(0, f'cd /d "{cwd}"')
-            return " && ".join(steps)
+            return windows_shell_command(f'"{binary}"{suffix}', extra, cwd, path_prefix=f"{rock_dir}\\bin")
         assignments = " ".join(
             [f"LD_LIBRARY_PATH={shlex.quote(ld_path['LD_LIBRARY_PATH'])}"]
             + [f"{k}={shlex.quote(str(v))}" for k, v in extra.items()]
