@@ -30,6 +30,7 @@ import shlex
 
 import pytest
 
+from framework.rocm.libs.stack import get_rocm_version
 from tests.e2e.rocm_libs._workload import HIP_MEM_POOL_ENV
 
 logger = logging.getLogger(__name__)
@@ -88,21 +89,13 @@ def rocblas_library_guard(rock_dir: str, cmake_executor) -> None:
     check_rocblas_library(rock_dir, remote=cmake_executor is not None, cmake_executor=cmake_executor)
 
 
-def _rocm_major_minor(executor, rock_dir: str) -> str:
-    """``<major>.<minor>`` from ``<rock_dir>/.info/version-*`` or ``.info/version``; "" if absent."""
-    info = shlex.quote(f"{rock_dir}/.info")
-    result = executor.run(f'for f in {info}/version-* {info}/version; do [ -f "$f" ] && {{ cat "$f"; break; }}; done')
-    version = (result.stdout or "").strip().split("-", 1)[0]
-    return ".".join(version.split(".")[:2]) if version else ""
-
-
 def _rocblas_sample_dir_candidates(executor, rock_dir: str) -> list[str]:
     """Folders that can hold the rocBLAS samples, in search order.
 
     ``<rock_dir>/bin``; for a TheRock wheel (``_rocm_sdk_devel``) the sibling
     ``_rocm_sdk_core/bin`` and ``_rocm_sdk_libraries*/bin``; then
-    ``/opt/rocm/core-<major.minor>/bin`` of this install only, so another
-    version's samples are never picked up.
+    ``<rock_dir>/core-<major.minor>/bin`` for this install's version only, so
+    another version's samples are never picked up.
     """
     rock = rock_dir.rstrip("/")
     dirs = [f"{rock}/bin"]
@@ -111,9 +104,10 @@ def _rocblas_sample_dir_candidates(executor, rock_dir: str) -> list[str]:
         dirs.append(f"{parent}/_rocm_sdk_core/bin")
         listed = executor.run(f"ls -d {shlex.quote(parent)}/_rocm_sdk_libraries*/bin 2>/dev/null")
         dirs.extend(sorted((listed.stdout or "").split()))
-    major_minor = _rocm_major_minor(executor, rock)
+    version = (get_rocm_version(executor, rock) or "").split("-", 1)[0]
+    major_minor = ".".join(version.split(".")[:2])
     if major_minor:
-        dirs.append(f"/opt/rocm/core-{major_minor}/bin")
+        dirs.append(f"{rock}/core-{major_minor}/bin")
     return list(dict.fromkeys(dirs))
 
 

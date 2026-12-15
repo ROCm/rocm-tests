@@ -24,6 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import logging
 import re
+import shlex
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -51,17 +52,27 @@ class RocmStackSummary:
     device_count: int = 0
 
 
-def get_rocm_version(executor: AbstractExecutor) -> str | None:
+def get_rocm_version(executor: AbstractExecutor, rock_dir: str | None = None) -> str | None:
     """Detect the installed ROCm release version string.
 
-    Tries ``/opt/rocm/.info/version``, then ``rocminfo``, then ``hipconfig``.
+    With ``rock_dir``, tries that install's ``.info/version-*`` and
+    ``.info/version`` first. Then ``/opt/rocm/.info/version``, then
+    ``rocminfo``, then ``hipconfig``.
 
     Args:
         executor: Any executor with a ``.run()`` method.
+        rock_dir: ROCm install root to read the version from first, if given.
 
     Returns:
         Version string (e.g. ``"6.3.0"``), or None if not detectable.
     """
+    if rock_dir:
+        info = shlex.quote(f"{rock_dir.rstrip('/')}/.info")
+        files = f"{info}/version-* {info}/version"
+        result = executor.run(f'for f in {files}; do [ -f "$f" ] && {{ cat "$f"; break; }}; done')
+        if result.ok and result.stdout.strip():
+            return result.stdout.strip()
+
     # Strategy 1: version file (most reliable, exists in ROCm >= 5.0)
     result = executor.run("cat /opt/rocm/.info/version 2>/dev/null")
     if result.ok and result.stdout.strip():
