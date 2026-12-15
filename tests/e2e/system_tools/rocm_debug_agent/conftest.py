@@ -160,10 +160,18 @@ def debug_agent_runner(rock_dir: str, cmake_executor):
     return _resolve
 
 
+# WSL: a Microsoft kernel, or the /dev/dxg virtual GPU without /dev/kfd.
+# A missing /dev/kfd alone is a driver failure, not WSL.
+_WSL_PROBE = "uname -r && if [ -e /dev/dxg ] && [ ! -e /dev/kfd ]; then echo dxg-only; fi"
+
+
 def _is_wsl(target_executor) -> bool:
-    result = target_executor.run("cat /proc/version", timeout=15.0)
-    version = (result.stdout or "").lower()
-    return "microsoft" in version or "wsl" in version
+    result = target_executor.run(_WSL_PROBE, timeout=15.0)
+    if not result.ok:
+        detail = (result.stderr or result.stdout or "").strip()
+        pytest.fail(f"could not probe the target for WSL ({_WSL_PROBE!r}): {detail}")
+    out = (result.stdout or "").lower()
+    return "microsoft" in out or "dxg-only" in out
 
 
 @pytest.fixture

@@ -31,7 +31,7 @@ from framework.plugins.os_deps_plugin import OS_DEPS
 def test_rocm_debug_agent(debug_agent_output) -> None:
     """The rocm-debug-agent self-test must pass and must not core-dump."""
     runner, text = debug_agent_output
-    assert "core dumped" not in text, f"rocm-debug-agent dumped core:\n{text[-2000:]}"
+    assert "core dumped" not in text.lower(), f"rocm-debug-agent dumped core:\n{text[-2000:]}"
     assert any(
         marker in text for marker in runner.pass_markers
     ), f"missing pass marker {runner.pass_markers}:\n{text[-2000:]}"
