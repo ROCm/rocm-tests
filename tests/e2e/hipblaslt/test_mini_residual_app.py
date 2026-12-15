@@ -28,22 +28,21 @@ _RUNS = [
 ]
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("args", _RUNS)
 def test_mini_residual_app(
     target_executor,
-    ld_path: dict,
-    tensile_lib_path: str,
+    hipblaslt_cmd,
     mini_residual_app_binary: str,
     gpu_arch: str | None,
     args: str,
 ):
     """Validate hipBLASLt GEMM beta-path zero invariant (FP8/BF16)."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     if not args and (gpu_arch or "").startswith(_APU_ARCH_PREFIX):
         args = _APU_ARGS
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} HIPBLASLT_TENSILE_LIBPATH={tensile_lib_path} {mini_residual_app_binary} {args}",
+        hipblaslt_cmd(mini_residual_app_binary, args),
         timeout=600.0,
     )
     assert result.ok, (

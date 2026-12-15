@@ -3,6 +3,8 @@
 
 """Fixtures for the MIOpen driver test area."""
 
+import os
+
 import pytest
 
 
@@ -17,8 +19,12 @@ def require_miopen_driver(rock_dir: str, target_executor) -> None:
     remote (SSH) executors — the binary lives on the execution node, which is
     not the controller host in remote-node mode.
     """
-    driver = f"{rock_dir}/bin/MIOpenDriver"
-    result = target_executor.run(f"test -x {driver}")
+    if os.name == "nt":
+        driver = os.path.join(rock_dir, "bin", "MIOpenDriver.exe")
+        result = target_executor.run(f'if exist "{driver}" (exit /b 0) else (exit /b 1)')
+    else:
+        driver = f"{rock_dir}/bin/MIOpenDriver"
+        result = target_executor.run(f"test -x {driver}")
     if not result.ok:
         pytest.fail(
             f"MIOpenDriver not found or not executable at {driver}. "
