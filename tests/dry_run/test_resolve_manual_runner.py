@@ -11,13 +11,13 @@ import pytest
 pytestmark = [
     pytest.mark.hw.cpu_only,  # type: ignore[attr-defined]
     pytest.mark.ci.pr,  # type: ignore[attr-defined]
-    pytest.mark.layer.debug_stack,  # type: ignore[attr-defined]
+    pytest.mark.layer.runtime,  # type: ignore[attr-defined]
     pytest.mark.runtime.fast,  # type: ignore[attr-defined]
 ]
 
 
 def _load_module():
-    module_path = Path(__file__).resolve().parents[1] / "resolve_manual_runner.py"
+    module_path = Path(__file__).resolve().parents[2] / ".github" / "scripts" / "resolve_manual_runner.py"
     spec = importlib.util.spec_from_file_location("resolve_manual_runner", module_path)
     if spec is None or spec.loader is None:
         raise RuntimeError(f"Unable to load module from {module_path}")
@@ -95,10 +95,7 @@ def test_arch_family_override_clears_stale_compiler_arch(resolver, stub_testplan
     values = resolver.resolve(
         stub_testplan,
         "linux-gfx1100-gpu-rocm-devops-qa",
-        overrides={
-            **_blank_overrides(),
-            "gpu_arch": "gfx1151",
-        },
+        overrides={**_blank_overrides(), "gpu_arch": "gfx1151"},
     )
 
     assert values["gpu_arch"] == "gfx1151"
@@ -124,6 +121,21 @@ def test_user_override_takes_precedence(resolver, stub_testplan: Path):
     assert values["artifact_group"] == "custom_artifacts"
     assert values["tests_filters"] == "hw.gpu and ci.weekly"
     assert values["extra_docker_args"] == "--ulimit memlock=-1:-1"
+
+
+def test_explicit_compiler_override_takes_precedence_over_arch_reset(resolver, stub_testplan: Path):
+    values = resolver.resolve(
+        stub_testplan,
+        "linux-gfx1100-gpu-rocm-devops-qa",
+        overrides={
+            **_blank_overrides(),
+            "gpu_arch": "gfx1151",
+            "compiler_gpu_arch": "gfx1201",
+        },
+    )
+
+    assert values["gpu_arch"] == "gfx1151"
+    assert values["compiler_gpu_arch"] == "gfx1201"
 
 
 def test_missing_required_field_raises_value_error(resolver, tmp_path: Path):
