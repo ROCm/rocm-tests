@@ -10,7 +10,7 @@ import shlex
 
 import pytest
 
-_ROCSOLVER_BENCH_BINARY = "rocsolver-bench"
+_ROCSOLVER_BENCH_BINARY = "rocsolver-bench" + (".exe" if os.name == "nt" else "")
 
 
 @pytest.fixture(scope="session")
