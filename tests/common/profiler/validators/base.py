@@ -15,23 +15,30 @@ Replaces the legacy ``BaseValidator`` / ``FailureContext`` pair. Differences tha
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 import os
 from typing import Any
 
 from tests.common.profiler.verdict import BLOCKED, Finding, Verdict
 
 # The visibility variables are here because a multi-GPU failure is undiagnosable without knowing which devices the
-# test exposed to the workload.
+# test exposed to the workload; the hipFile and attach variables because a hipFile or attach failure is undiagnosable
+# without them. One list for every suite: a variable a suite never sets is simply left out of its report.
 IMPORTANT_ENV_KEYS = (
     "ROCM_PATH",
     "PATH",
     "LD_LIBRARY_PATH",
     "HIP_DEVICE_LIB_PATH",
+    "ROCM_DEVICE_LIB_PATH",
     "LD_PRELOAD",
     "HIP_PLATFORM",
     "HIP_VISIBLE_DEVICES",
     "ROCR_VISIBLE_DEVICES",
+    "HIPFILE_TEST_DIR",
+    "HIPFILE_ALLOW_COMPAT_MODE",
+    "ROCP_TOOL_ATTACH",
+    "ROCPROF_ATTACH_TOOL_LIBRARY",
 )
 
 PANDAS_HINT = "pip install 'pandas>=2.2,<4' (the profiler validators read tables with it)"
@@ -131,6 +138,78 @@ def options_to_validate(option_keys: Iterable[str]) -> list[str]:
     return options
 
 
+@dataclass
+class FailureReport:
+    """What a failed command leaves for the reader: phase, command, directory, environment, exit status, output tail.
+
+    Tool-agnostic (rocprofv3, rocprof-sys-*, rocprof-compute or the workload alone). ``format_report`` is the text that
+    goes into a Finding's detail, so a failure reads the same in every suite.
+    """
+
+    phase: str
+    command: str = ""
+    cwd: str = ""
+    env: dict[str, Any] = field(default_factory=dict)
+    return_code: int | None = None
+    output_tail: str = ""
+    errors: list[str] = field(default_factory=list)
+
+    @classmethod
+    def from_run(
+        cls,
+        phase: str,
+        command: str,
+        return_code: int | None,
+        output: str = "",
+        *,
+        cwd: str = "",
+        env: Mapping[str, Any] | None = None,
+        tail_chars: int = 500,
+    ) -> FailureReport:
+        """A report of one finished command: *env* is filtered to :data:`IMPORTANT_ENV_KEYS` (overlaid on the process
+        environment), the output is cut to its last *tail_chars* characters."""
+        return cls(
+            phase=phase,
+            command=command,
+            cwd=cwd,
+            env=effective_env(env),
+            return_code=return_code,
+            output_tail=(output or "")[-tail_chars:],
+        )
+
+    def add_error(self, message: str) -> None:
+        self.errors.append(message)
+
+    @staticmethod
+    def summarize_errors(errors: Sequence[str]) -> str:
+        """The first error, with the count of the others."""
+        if not errors:
+            return ""
+        return f"{errors[0]} (+{len(errors) - 1} more)" if len(errors) > 1 else errors[0]
+
+    def format_report(self) -> str:
+        lines = [f"Phase: {self.phase}"]
+        if self.command:
+            lines.append(f"Command: {self.command}")
+        if self.cwd:
+            lines.append(f"Cwd: {self.cwd}")
+        if self.env:
+            lines.append("Env: " + ", ".join(f"{k}={v}" for k, v in self.env.items()))
+        if self.return_code is not None:
+            lines.append(f"Exit code: {self.return_code}")
+        if self.output_tail:
+            lines.append("Output (last lines):")
+            lines.extend(f"  | {line}" for line in self.output_tail.splitlines())
+        if self.errors:
+            lines.append("Errors:")
+            lines.extend(f"  - {err}" for err in self.errors)
+        return "\n".join(lines)
+
+    def finding(self, where: str, check: str = "command exit", known: str | None = None) -> Finding:
+        """The report as a Finding (detail = the formatted report)."""
+        return Finding(where, check, self.format_report(), known)
+
+
 class Checks:
     """Collector of one validation pass: counts passes, records each failure as a Finding.
 
@@ -194,6 +273,13 @@ class Checks:
             return self.check(name, False, detail, known)
         except Exception as exc:  # a broken check is a finding, not a crash of the validator
             return self.check(name, False, f"check raised {type(exc).__name__}: {exc}", known)
+
+    def execution_failed(self, report: FailureReport, check: str = "command exit", known: str | None = None) -> bool:
+        """Record a failed command (always a failure) with its report as the evidence; returns False."""
+        if known is not None and known not in self._known:
+            raise KeyError(f"check {check!r}: known-defect key {known!r} is not in this validator's table")
+        self.findings.append(report.finding(self.where, self._label(check), known))
+        return False
 
     def verdict(self, **kw: Any) -> Verdict:
         """PASS without findings, FAIL with them; *kw* goes to the Verdict (reason, evidence, metrics)."""
