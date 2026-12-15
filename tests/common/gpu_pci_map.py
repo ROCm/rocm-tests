@@ -155,7 +155,8 @@ _SYSFS_PCI_ID_CMD = (
 # report N/A for a caller outside the render group, while lspci and PCI sysfs
 # still answer.
 # lspci is matched on the textual class names because numeric class filters miss
-# parts that enumerate as "Display controller".
+# parts that enumerate as "Display controller". It lists only vendor 1002, because
+# "AMD" also names CPU-side devices (vendor 1022) that can come after the GPUs.
 _DETECTION_METHODS: tuple[tuple[str, str, re.Pattern, str], ...] = (
     (
         "amd-smi",
@@ -177,7 +178,7 @@ _DETECTION_METHODS: tuple[tuple[str, str, re.Pattern, str], ...] = (
     ),
     (
         "lspci",
-        "lspci -nn -v 2>/dev/null | grep -iE 'vga|display|accelerators' | grep -i amd | tail -n 1",
+        "lspci -nn -d 1002: -v 2>/dev/null | grep -iE 'vga|display|accelerators' | tail -n 1",
         re.compile(
             r"\[(?:[0-9a-fA-F]{4}):(?P<DID>[0-9a-fA-F]{4})\](?:.*?rev (?P<RID>[0-9a-fA-F]+))?",
             re.IGNORECASE,
