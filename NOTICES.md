@@ -15,6 +15,19 @@ notices below are provided for attribution.
 The MIT License text is reproduced at the repository link above.
 No CoralGemm source files are committed to this repository.
 
+## Orochi
+
+- **Repository:** https://github.com/GPUOpen-LibrariesAndSDKs/Orochi.git
+- **License:** MIT
+- **Copyright (c):** 2022 Advanced Micro Devices, Inc.
+- **Used by:** `tests/e2e/system_tools/orochi/` (cloned at runtime; see the
+  `orochi_scripts_dir` fixture in `tests/e2e/system_tools/orochi/conftest.py`).
+
+The Orochi sources are fetched and built during test execution to validate
+runtime dynamic loading behavior against the ROCm install under test. No Orochi
+source files are redistributed as part of this repository; only the pytest
+harness is checked in here.
+
 ## HeCBench
 
 - Used by: `tests/e2e/compiler/hecbench/` (cloned at runtime; see the
@@ -58,6 +71,42 @@ sources — it is built and executed as a standalone external binary at test tim
 
 Neither PyFR nor the test-case mesh and configuration are redistributed as part of this
 repository; only the pytest harness is checked in here.
+
+## ROCmValidationSuite (RVS)
+
+- Used by: `tests/common/rvs/installer.py` and `tests/e2e/system_tools/rvs/conftest.py`
+  (cloned at test runtime; see `build_rvs_from_source` in `tests/common/rvs/installer.py`).
+- Upstream: https://github.com/ROCm/ROCmValidationSuite
+- License: MIT (see the `LICENSE` file in the upstream repository).
+- Copyright (c) 2018-2025 Advanced Micro Devices, Inc. All rights reserved.
+
+The ROCmValidationSuite sources are fetched during test execution, built with CMake,
+and run on AMD GPU hardware. No RVS source is redistributed as part of this repository;
+only the pytest harness is checked in here.
+
+## rocm-systems / libhsakmt (kfdtest)
+
+- Used by: `tests/common/kfd/installer.py` and `tests/e2e/kfd/conftest.py`
+  (sparse-cloned at test runtime; see `build_kfdtest_binary` in `tests/common/kfd/installer.py`).
+- Upstream: https://github.com/ROCm/rocm-systems (sparse subtree: `projects/rocr-runtime/libhsakmt`)
+- License: MIT (see `LICENSE.md` in the upstream repository).
+- Copyright (c) 2016 Advanced Micro Devices, Inc. All rights reserved.
+
+The libhsakmt/kfdtest sources are fetched during test execution, built with CMake,
+and run on AMD GPU hardware. No kfdtest source is redistributed as part of this
+repository; only the pytest harness is checked in here.
+
+## rocHPL
+
+- Used by: `tests/e2e/hpc/rochpl/conftest.py` (cloned at test runtime; see `_ROCHPL_URL` in
+  `tests/e2e/hpc/rochpl/conftest.py`).
+- Upstream: https://github.com/ROCm/rocHPL
+- License: MIT (see the `LICENSE` file in the upstream repository).
+- Copyright (c) Advanced Micro Devices, Inc.
+
+The rocHPL sources are fetched during test execution, built via its `install.sh` wrapper
+against an MPI runtime and rocBLAS, and run on AMD GPU hardware. No rocHPL source is
+redistributed as part of this repository; only the pytest harness is checked in here.
 
 ## ROCm Libraries (hipBLAS samples)
 
