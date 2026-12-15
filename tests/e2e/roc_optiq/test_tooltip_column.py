@@ -177,7 +177,9 @@ def _ensure_profile_app(target_executor, work_dir: str, rocm_dir: str, build_tim
         f"projects/rocprofiler-compute/sample 2>/dev/null && "
         f"git -C {shlex.quote(work_dir + '/rocm-systems-sparse')} checkout 2>/dev/null && "
         f"cp {shlex.quote(work_dir + '/rocm-systems-sparse/projects/rocprofiler-compute/sample/occupancy.hip')} "
-        f"{occ_src_q} 2>/dev/null"
+        f"{occ_src_q} 2>/dev/null && "
+        f"cp {shlex.quote(work_dir + '/rocm-systems-sparse/projects/rocprofiler-compute/sample/common.h')} "
+        f"{shlex.quote(work_dir + '/common.h')} 2>/dev/null || true"
     )
     clone_result = target_executor.run(clone_cmd, timeout=120.0)
 
