@@ -169,8 +169,10 @@ if access_path.is_file():
             "    // Bar chart columns: set of column indices with bar charts enabled\n"
             "    size_t BarChartColumnCount() const { return v.m_bar_chart_columns.size(); }\n"
             "    bool   IsBarChartColumn(int col) const { return v.m_bar_chart_columns.count(col) > 0; }\n"
-            "    void   AddBarChartColumn(int col) { const_cast<KernelMetricTable&>(v).m_bar_chart_columns.insert(col); }\n"
-            "    void   RemoveBarChartColumn(int col) { const_cast<KernelMetricTable&>(v).m_bar_chart_columns.erase(col); }\n"
+            "    void   AddBarChartColumn(int col)"
+            " { const_cast<KernelMetricTable&>(v).m_bar_chart_columns.insert(col); }\n"
+            "    void   RemoveBarChartColumn(int col)"
+            " { const_cast<KernelMetricTable&>(v).m_bar_chart_columns.erase(col); }\n"
             "    void   ClearBarChartColumns() { const_cast<KernelMetricTable&>(v).m_bar_chart_columns.clear(); }\n"
             "    // Copy context menu target: row/column of last right-click\n"
             "    int    CellMenuRow()    const { return v.m_cell_menu.row; }\n"
@@ -394,6 +396,31 @@ if notification_manager_path.is_file():
     else:
         print("notification_manager.h: friend already present")
 
+# ── rocprofvis_compute_roofline.h — add friend struct RooflineTestPeer ────────
+roofline_h_path = repo_root / "src" / "view" / "src" / "compute" / "rocprofvis_compute_roofline.h"
+if roofline_h_path.is_file():
+    content = roofline_h_path.read_text(encoding="utf-8")
+    if "friend struct RooflineTestPeer" not in content:
+        friend_declaration = "\n    friend struct RooflineTestPeer;"
+        friend_added = False
+        # Anchor on DataProvider& m_data_provider which is the last private member
+        anchor = "    DataProvider&    m_data_provider;"
+        if anchor in content:
+            content = content.replace(anchor, anchor + "\n" + friend_declaration, 1)
+            friend_added = True
+            print("rocprofvis_compute_roofline.h: added friend RooflineTestPeer (anchor)")
+        if not friend_added:
+            # Fallback: insert before closing }; of the Roofline class
+            class_close = re.search(r"(\n\};)\s*\n\s*\}\s*//\s*namespace View", content)
+            if class_close:
+                content = content[:class_close.start(1)] + friend_declaration + content[class_close.start(1):]
+                friend_added = True
+                print("rocprofvis_compute_roofline.h: added friend RooflineTestPeer (fallback)")
+        if friend_added:
+            roofline_h_path.write_text(content, encoding="utf-8")
+    else:
+        print("rocprofvis_compute_roofline.h: friend already present")
+
 # ── test_main.cpp ─────────────────────────────────────────────────────────────
 test_main_path = repo_root / "src" / "app" / "test" / "test_main.cpp"
 if test_main_path.is_file():
@@ -464,6 +491,8 @@ if app_tests_path.is_file():
         ("compute_table_view_full_coverage", "RegisterComputeTableViewTests"),
         ("compute_summary_sol_table_test", "RegisterSummarySolTableTests"),
         ("compute_kernel_sol_table_test", "RegisterKernelSolTableTests"),
+        ("compute_kernel_selection_table_test", "RegisterKernelSelectionTableTests"),
+        ("compute_kernel_roofline_test", "RegisterKernelRooflineTests"),
     ]:
         stub_include_line = f'#include "{stub_stem}.h"'
         if register_func not in content:
@@ -491,10 +520,14 @@ if cmake_lists_path.is_file():
         "compute_table_view_full_coverage",
         "compute_summary_sol_table_test",
         "compute_kernel_sol_table_test",
+        "compute_kernel_selection_table_test",
+        "compute_kernel_roofline_test",
     ]:
         stub_cpp_cmake_ref = f"src/app/test/{stub_stem}.cpp"
         if stub_cpp_cmake_ref not in content:
             cmake_anchors_to_try = [
+                "src/app/test/compute_kernel_roofline_test.cpp)",
+                "src/app/test/compute_kernel_selection_table_test.cpp)",
                 "src/app/test/compute_kernel_sol_table_test.cpp)",
                 "src/app/test/compute_summary_sol_table_test.cpp)",
                 "src/app/test/compute_theme_font_scaling_test.cpp)",
@@ -576,7 +609,9 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
         echo "roc_optiq: patching upstream headers"
         {patch_script_heredoc}
 
-        # ── cmake ─────────────────────────────────────────────────────────────
+        # ── cmake (always rebuild to pick up stub/patch changes) ─────────────
+        echo "roc_optiq: removing stale build dir {build_dir_str}"
+        rm -rf {shlex.quote(build_dir_str)}
         mkdir -p {shlex.quote(build_dir_str)}
         echo "roc_optiq: cmake configure"
         cmake \\
