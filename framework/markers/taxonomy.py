@@ -388,6 +388,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # Orochi's unit suite uses the Windows premake/MSBuild toolchain and tests
+    # the ROCm runtime DLLs loaded by its GPU-backed HIP unit tests.
+    "tests/e2e/system_tools/orochi": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.windows",
+    ],
     # rocm-cli system tool: validates that `rocm examine`'s AMD GPU detection
     # and KFD driver-state reporting are consistent with the amd-smi/lsmod
     # reference state. rocm-cli is a standalone tool, not part of any ROCm
