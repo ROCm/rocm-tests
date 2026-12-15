@@ -28,9 +28,9 @@ __OS_DEPS__ = OS_DEPS({"apt": "gfortran", "dnf": "gcc-gfortran", "yum": "gcc-gfo
 # ---------------------------------------------------------------------------
 # Sample binary definitions: (binary_name, pass_token, fail_token)
 #
-# Tokens are regexes searched in stdout + stderr. Samples that report a
-# relative error carry a fail_token and also fail on a crash (see
-# _crash_reason); the others pass on the pass_token alone.
+# Every sample must exit 0. Tokens are regexes searched in stdout + stderr.
+# Samples that report a relative error carry a fail_token and also fail on
+# crash text (see _crash_reason).
 # ---------------------------------------------------------------------------
 
 _SAMPLES: list[tuple[str, str, str | None]] = [
@@ -66,7 +66,7 @@ _CRASH_TEXT = ("core dumped", "Aborted", "Segmentation fault", "No such file or 
 
 
 def _crash_reason(exit_code: int, output: str) -> str | None:
-    """Return why the run counts as a crash, or None. Other non-zero exits are not crashes."""
+    """Return why the run counts as a crash, or None."""
     if exit_code in _CRASH_EXIT_CODES:
         return f"exit {exit_code} ({_CRASH_EXIT_CODES[exit_code]})"
     for text in _CRASH_TEXT:
@@ -89,7 +89,7 @@ def test_hipblas_sample(
     pass_token: str,
     fail_token: str | None,
 ):
-    """Run a single hipBLAS sample binary and check its output for the pass token."""
+    """Run a single hipBLAS sample binary; it must exit 0 and print its pass token."""
     ld = ld_path["LD_LIBRARY_PATH"]
     binary = os.path.join(hipblas_samples_bin_dir, binary_name)
     result = target_executor.run(
@@ -98,8 +98,9 @@ def test_hipblas_sample(
     )
     output = (result.stdout or "") + (result.stderr or "")
     details = f"exit={result.exit_code}\noutput:\n{output[:2000]}"
+    crash = _crash_reason(result.exit_code, output)
+    assert result.exit_code == 0, f"{binary_name}: {crash or 'non-zero exit'}; {details}"
     assert re.search(pass_token, output), f"{binary_name}: expected '{pass_token}' in output; {details}"
     if fail_token is not None:
         assert not re.search(fail_token, output), f"{binary_name}: failure token '{fail_token}' found; {details}"
-        crash = _crash_reason(result.exit_code, output)
         assert crash is None, f"{binary_name}: {crash}; {details}"
