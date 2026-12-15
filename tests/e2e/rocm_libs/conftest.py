@@ -35,6 +35,9 @@ logger = logging.getLogger(__name__)
 
 _CORE_SRC = "tests/e2e/rocm_libs/src"
 
+# Windows binaries carry an .exe suffix; the CMake target name does not.
+_EXE = ".exe" if os.name == "nt" else ""
+
 # ---------------------------------------------------------------------------
 # hipBLAS samples — sparse clone of ROCm/rocm-libraries
 # ---------------------------------------------------------------------------
@@ -58,6 +61,11 @@ def check_rocblas_library(rock_dir: str, remote: bool = False, cmake_executor=No
         f"rocBLAS library not found under {rock_dir}/lib — "
         "ensure the rocblas artifact was downloaded and extracted correctly."
     )
+    if os.name == "nt" and not remote:
+        # Windows installs ship the rocBLAS runtime as a DLL under bin/.
+        if not list((pathlib.Path(rock_dir) / "bin").glob("rocblas*.dll")):
+            pytest.fail(f"rocBLAS DLL not found under {rock_dir}/bin — ensure the rocblas artifact was installed.")
+        return
     if remote:
         if cmake_executor is not None:
             result = cmake_executor.run(f"ls {rock_dir}/lib/librocblas.so* 2>/dev/null")
@@ -95,10 +103,10 @@ def small_sliding_contact_binary(gpu_arch: str | None, cmake_build_dir, require_
         subdir="rocm_libs/small_sliding_contact",
         gpu_arch=gpu_arch,
         label="rocm_libs/small_sliding_contact",
-        artifact="small_sliding_contact",
+        artifact="small_sliding_contact" + _EXE,
         target="small_sliding_contact",
     )
-    return str(built_binary(os.path.join(build_dir, "small_sliding_contact"), "small_sliding_contact"))
+    return str(built_binary(os.path.join(build_dir, "small_sliding_contact" + _EXE), "small_sliding_contact"))
 
 
 @pytest.fixture(scope="session")
@@ -110,10 +118,10 @@ def jacobian_svd_multistream_binary(gpu_arch: str | None, cmake_build_dir, requi
         subdir="rocm_libs/jacobian_svd_multistream",
         gpu_arch=gpu_arch,
         label="rocm_libs/jacobian_svd_multistream",
-        artifact="jacobian_svd_multistream",
+        artifact="jacobian_svd_multistream" + _EXE,
         target="jacobian_svd_multistream",
     )
-    return str(built_binary(os.path.join(build_dir, "jacobian_svd_multistream"), "jacobian_svd_multistream"))
+    return str(built_binary(os.path.join(build_dir, "jacobian_svd_multistream" + _EXE), "jacobian_svd_multistream"))
 
 
 @pytest.fixture(scope="session")
@@ -125,10 +133,10 @@ def equilibration_batch_kalman_binary(gpu_arch: str | None, cmake_build_dir, req
         subdir="rocm_libs/equilibration_batch_kalman",
         gpu_arch=gpu_arch,
         label="rocm_libs/equilibration_batch_kalman",
-        artifact="equilibration_batch_kalman",
+        artifact="equilibration_batch_kalman" + _EXE,
         target="equilibration_batch_kalman",
     )
-    return str(built_binary(os.path.join(build_dir, "equilibration_batch_kalman"), "equilibration_batch_kalman"))
+    return str(built_binary(os.path.join(build_dir, "equilibration_batch_kalman" + _EXE), "equilibration_batch_kalman"))
 
 
 @pytest.fixture(scope="session")
@@ -142,10 +150,12 @@ def async_mixed_precision_workflow_binary(
         subdir="rocm_libs/async_mixed_precision_workflow",
         gpu_arch=gpu_arch,
         label="rocm_libs/async_mixed_precision_workflow",
-        artifact="async_mixed_precision_workflow",
+        artifact="async_mixed_precision_workflow" + _EXE,
         target="async_mixed_precision_workflow",
     )
-    binary = built_binary(os.path.join(build_dir, "async_mixed_precision_workflow"), "async_mixed_precision_workflow")
+    binary = built_binary(
+        os.path.join(build_dir, "async_mixed_precision_workflow" + _EXE), "async_mixed_precision_workflow"
+    )
     return str(binary)
 
 
@@ -160,15 +170,22 @@ def sparse_csrrf_analysis_reuse_binary(
         subdir="rocm_libs/sparse_csrrf_analysis_reuse",
         gpu_arch=gpu_arch,
         label="rocm_libs/sparse_csrrf_analysis_reuse",
-        artifact="sparse_csrrf_analysis_reuse",
+        artifact="sparse_csrrf_analysis_reuse" + _EXE,
         target="sparse_csrrf_analysis_reuse",
     )
-    return str(built_binary(os.path.join(build_dir, "sparse_csrrf_analysis_reuse"), "sparse_csrrf_analysis_reuse"))
+    return str(
+        built_binary(os.path.join(build_dir, "sparse_csrrf_analysis_reuse" + _EXE), "sparse_csrrf_analysis_reuse")
+    )
 
 
 @pytest.fixture(scope="session")
 def hip_mempool_probe_binary(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for, built_binary) -> str:
-    """Compile and return the HIP stream-ordered memory pool capability probe."""
+    """Compile and return the HIP stream-ordered memory pool capability probe.
+
+    Returns ``""`` on Windows: the probe only drives a Linux workaround, so nothing is built there.
+    """
+    if os.name == "nt":
+        return ""
     require_gpu_arch_for("rocm_libs")
     build_dir = cmake_build_dir(
         **_COMMON_BUILD_KWARGS,
@@ -213,10 +230,10 @@ def miopen_np_nts_tensors_binary(
         subdir="rocm_libs/miopen_np_nts_tensors",
         gpu_arch=resolved_gpu_arch,
         label="rocm_libs/miopen_np_nts_tensors",
-        artifact="miopen_np_nts_tensors",
+        artifact="miopen_np_nts_tensors" + _EXE,
         target="miopen_np_nts_tensors",
     )
-    return str(built_binary(os.path.join(build_dir, "miopen_np_nts_tensors"), "miopen_np_nts_tensors"))
+    return str(built_binary(os.path.join(build_dir, "miopen_np_nts_tensors" + _EXE), "miopen_np_nts_tensors"))
 
 
 @pytest.fixture(scope="session")
@@ -239,6 +256,10 @@ def hip_mempool_env(target_executor, ld_path: dict, hip_mempool_probe_binary: st
     decision is cached per host and does not change workload sizing or pass/fail
     criteria.
     """
+    if os.name == "nt":
+        # The workaround is for Linux amdgpu stacks without HIP virtual-memory
+        # management. It does not apply on Windows, so skip the probe.
+        return ""
     ld = ld_path["LD_LIBRARY_PATH"]
     first = next(iter(target_executor))
     host_key = getattr(getattr(first, "node_spec", None), "label", None) or type(first).__name__

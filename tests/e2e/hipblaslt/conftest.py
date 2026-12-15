@@ -48,9 +48,13 @@ logger = logging.getLogger(__name__)
 _SUBDIR = "hipblaslt"
 _CMAKE_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_heuristic_workspace"
 _CMAKE_BINARY_NAME = "hipblaslt-heuristic-test"
+# The Windows build produces an .exe; the CMake target name is the same.
+_EXE = ".exe" if os.name == "nt" else ""
+_CMAKE_BINARY_FILE = _CMAKE_BINARY_NAME + _EXE
+_WIN_CPP_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_windows_cpp"
 _ZERO_MAT_SRC_DIR = "tests/e2e/hipblaslt/src/hipblaslt_zero_mat"
 _ZERO_MAT_BINARY = "hipblaslt_zero_mat"
-_HIPBLASLT_TEST_BINARY = "hipblaslt-test"
+_HIPBLASLT_TEST_BINARY = "hipblaslt-test" + _EXE
 _TENSILE_SELECTION_ENV = "TENSILE_SOLUTION_SELECTION_METHOD"
 
 
@@ -216,19 +220,77 @@ def _check_hipblaslt_headers(rock_dir: str) -> None:
 
 
 @pytest.fixture(scope="session")
-def mini_residual_app_binary(compile_binary, rock_dir: str, cmake_executor) -> str:
-    """Compile mini_residual_app.cpp → binary path.  Used by test_mini_residual_app.py."""
+def _hipblaslt_windows_cpp_build_dir(gpu_arch: str | None, cmake_build_dir) -> str:
+    """Build the Windows-only hipcc targets for the C++ tests; return the build dir.
+
+    Linux compiles these sources directly with ``compile_binary``. That path is not
+    used on Windows, so they are built through the shared hipcc CMake helper instead.
+    """
+    if not shutil.which("cmake"):
+        pytest.fail(
+            f"cmake not found in PATH ({os.environ.get('PATH', '')}) — install cmake on the test host "
+            "(winget install Kitware.CMake) and make sure it is on PATH."
+        )
+    return cmake_build_dir(
+        src=_WIN_CPP_SRC_DIR,
+        subdir="hipblaslt_windows_cpp",
+        gpu_arch=gpu_arch,
+        compiler_mode="none",
+        label="hipblaslt_windows_cpp",
+        sync_dirs=[_WIN_CPP_SRC_DIR],
+        # Sentinel for the fingerprint check: rebuilds when the compile command or
+        # the hipcc under --rock-dir changes, instead of reusing an old build dir.
+        artifact="mini_residual_app.exe",
+    )
+
+
+def _windows_cpp_binary(build_dir: str, name: str) -> str:
+    """Return the path of *name* built by ``_hipblaslt_windows_cpp_build_dir``."""
+    binary = os.path.join(build_dir, name + ".exe")
+    assert os.path.isfile(binary), f"{name}: binary not found at {binary} after build"
+    return binary
+
+
+@pytest.fixture(scope="session")
+def mini_residual_app_binary(compile_binary, rock_dir: str, cmake_executor, request) -> str:
+    """Build mini_residual_app.cpp → binary path.  Used by test_mini_residual_app.py."""
+    if os.name == "nt":
+        return _windows_cpp_binary(request.getfixturevalue("_hipblaslt_windows_cpp_build_dir"), "mini_residual_app")
     if cmake_executor is None:
         _check_hipblaslt_headers(rock_dir)
     return _build(compile_binary, "mini_residual_app", rock_dir)
 
 
 @pytest.fixture(scope="session")
-def gemm_heuristic_workspace_budget_binary(compile_binary, rock_dir: str, cmake_executor) -> str:
-    """Compile gemm_heuristic_workspace_budget.cpp → binary path.  Used by test_gemm_heuristic_workspace.py."""
+def gemm_heuristic_workspace_budget_binary(compile_binary, rock_dir: str, cmake_executor, request) -> str:
+    """Build gemm_heuristic_workspace_budget.cpp → binary path.  Used by test_gemm_heuristic_workspace.py."""
+    if os.name == "nt":
+        return _windows_cpp_binary(
+            request.getfixturevalue("_hipblaslt_windows_cpp_build_dir"), "gemm_heuristic_workspace_budget"
+        )
     if cmake_executor is None:
         _check_hipblaslt_headers(rock_dir)
     return _build(compile_binary, "gemm_heuristic_workspace_budget", rock_dir)
+
+
+@pytest.fixture
+def hipblaslt_cmd(request, binary_cmd):
+    """Return a factory that builds the shell command to run a hipBLASLt test binary.
+
+    ``hipblaslt_cmd(binary, args="", tensile=True)`` wraps the shared ``binary_cmd``
+    and, when *tensile* is true, adds ``HIPBLASLT_TENSILE_LIBPATH`` (resolving and
+    validating ``tensile_lib_path`` only then). Tests do not repeat it:
+
+    - Linux: ``env LD_LIBRARY_PATH=... [HIPBLASLT_TENSILE_LIBPATH=...] <binary> <args>``
+    - Windows (cmd.exe): ``set "PATH=<rock_dir>\\bin;%PATH%" && [set "HIPBLASLT_TENSILE_LIBPATH=..." &&]``
+      ``"<binary>" <args>``
+    """
+
+    def _make(binary: str, args: str = "", *, tensile: bool = True) -> str:
+        env = {"HIPBLASLT_TENSILE_LIBPATH": request.getfixturevalue("tensile_lib_path")} if tensile else None
+        return binary_cmd(binary, args, env=env)
+
+    return _make
 
 
 # ---------------------------------------------------------------------------
@@ -247,7 +309,7 @@ def _hip_heuristic_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_
 
     In ``--remote-node`` mode, cmake runs on the remote host via ``cmake_executor``
     (an ``SshExecutor``).  In local mode, cmake must be present in ``PATH``; the
-    fixture skips when it is absent rather than raising ``FileNotFoundError``.
+    fixture fails setup when it is absent rather than raising ``FileNotFoundError``.
 
     Args:
         gpu_arch:            Target GPU architecture from the ``gpu_arch`` fixture (``--gpu-arch``).
@@ -258,7 +320,10 @@ def _hip_heuristic_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_
         Absolute path to the CMake build directory containing the binary.
     """
     if cmake_executor is None and not shutil.which("cmake"):
-        pytest.skip("cmake not found in PATH — install cmake to run this test locally")
+        pytest.fail(
+            f"cmake not found in PATH ({os.environ.get('PATH', '')}) — install cmake on the test host "
+            f"to build {_CMAKE_BINARY_NAME}"
+        )
 
     return cmake_build_dir(
         src=_CMAKE_SRC_DIR,
@@ -267,7 +332,7 @@ def _hip_heuristic_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_
         compiler_mode="optional_auto",
         label="hipblaslt_heuristic_workspace",
         sync_dirs=[_CMAKE_SRC_DIR],
-        artifact=_CMAKE_BINARY_NAME,
+        artifact=_CMAKE_BINARY_FILE,
         target=_CMAKE_BINARY_NAME,
     )
 
@@ -303,7 +368,9 @@ def tensile_lib_path(rock_dir: str, gpu_arch: str | None, arch_lib_path, cmake_e
     Returns:
         Absolute path string to the resolved Tensile library directory.
     """
-    library_base = pathlib.Path(rock_dir) / "lib" / "hipblaslt" / "library"
+    # Linux installs keep the kernels under lib/; Windows installs keep them under bin/.
+    library_dir = ("bin", "hipblaslt", "library") if os.name == "nt" else ("lib", "hipblaslt", "library")
+    library_base = pathlib.Path(rock_dir).joinpath(*library_dir)
     tensile_lib = arch_lib_path(library_base)
 
     if gpu_arch:
@@ -351,7 +418,7 @@ def hipblaslt_heuristic_workspace_binary(_hip_heuristic_cmake_build_dir: str, cm
     Returns:
         Absolute path to the ``hipblaslt-heuristic-test`` binary.
     """
-    binary = os.path.join(_hip_heuristic_cmake_build_dir, _CMAKE_BINARY_NAME)
+    binary = os.path.join(_hip_heuristic_cmake_build_dir, _CMAKE_BINARY_FILE)
     if cmake_executor is None:
         assert os.path.isfile(
             binary
@@ -363,7 +430,10 @@ def hipblaslt_heuristic_workspace_binary(_hip_heuristic_cmake_build_dir: str, cm
 def _hip_zero_mat_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_executor) -> str:
     """Build hipblaslt_zero_mat via CMake (pins the ROCm HIP toolchain); return build dir."""
     if cmake_executor is None and not shutil.which("cmake"):
-        pytest.skip("cmake not found in PATH — install cmake to run this test locally")
+        pytest.fail(
+            f"cmake not found in PATH ({os.environ.get('PATH', '')}) — install cmake on the test host "
+            f"to build {_ZERO_MAT_BINARY}"
+        )
     return cmake_build_dir(
         src=_ZERO_MAT_SRC_DIR,
         subdir="hipblaslt_zero_mat",
@@ -371,7 +441,7 @@ def _hip_zero_mat_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_e
         compiler_mode="optional_auto",
         label="hipblaslt_zero_mat",
         sync_dirs=[_ZERO_MAT_SRC_DIR],
-        artifact=_ZERO_MAT_BINARY,
+        artifact=_ZERO_MAT_BINARY + _EXE,
         target=_ZERO_MAT_BINARY,
     )
 
@@ -379,7 +449,7 @@ def _hip_zero_mat_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, cmake_e
 @pytest.fixture(scope="session")
 def hipblaslt_zero_mat_binary(_hip_zero_mat_cmake_build_dir: str, cmake_executor) -> str:
     """Return absolute path to the compiled hipblaslt_zero_mat binary."""
-    binary = os.path.join(_hip_zero_mat_cmake_build_dir, _ZERO_MAT_BINARY)
+    binary = os.path.join(_hip_zero_mat_cmake_build_dir, _ZERO_MAT_BINARY + _EXE)
     if cmake_executor is None:
         assert os.path.isfile(binary), f"hipblaslt_zero_mat: binary not found at {binary} after build"
     return binary
@@ -392,7 +462,7 @@ def hipblaslt_zero_mat_binary(_hip_zero_mat_cmake_build_dir: str, cmake_executor
 
 @pytest.fixture(scope="session")
 def hipblaslt_test_binary(rock_dir: str, cmake_executor) -> str:
-    """Return the preinstalled ``hipblaslt-test`` gtest client, skipping when absent.
+    """Return the preinstalled ``hipblaslt-test`` gtest client, failing setup when absent.
 
     Unlike the other binaries here this one is not built: it ships in the hipBLASLt
     clients package alongside its ~450 MB ``hipblaslt_gtest.data``, which the binary
@@ -401,48 +471,76 @@ def hipblaslt_test_binary(rock_dir: str, cmake_executor) -> str:
     """
     binary = pathlib.Path(rock_dir) / "bin" / _HIPBLASLT_TEST_BINARY
     reason = (
-        f"{_HIPBLASLT_TEST_BINARY} not found at {binary} — install the hipBLASLt "
-        "clients package (pass --blas to install_rocm_from_artifacts.py)"
+        f"{_HIPBLASLT_TEST_BINARY} not found or not executable at {binary} — install the hipBLASLt "
+        "clients package (pass --blas --tests to install_rocm_from_artifacts.py)"
     )
     if cmake_executor is None:
         if not (binary.is_file() and os.access(binary, os.X_OK)):
-            pytest.skip(reason)
+            pytest.fail(reason)
     elif not cmake_executor.run(f"test -x {shlex.quote(str(binary))}").ok:
-        pytest.skip(reason)
+        pytest.fail(reason)
     return str(binary)
 
 
+#: Libraries that may carry the solution-selection knob. Since hipBLASLt builds
+#: tensilelite as a shared library, the name lives in libtensilelite-host. On
+#: Windows the DLLs sit in ``bin`` next to the other runtime DLLs.
+_TENSILE_SELECTION_LIB_SUBDIR = "bin" if os.name == "nt" else "lib"
+_TENSILE_SELECTION_LIBRARIES = (
+    ("hipblaslt*.dll", "tensilelite-host*.dll") if os.name == "nt" else ("libhipblaslt.so*", "libtensilelite-host.so*")
+)
+
+
 @pytest.fixture(scope="session")
-def require_tensile_solution_selection(rock_dir: str, cmake_executor) -> None:
-    """Skip when the installed hipBLASLt does not read the solution-selection knob.
+def require_tensile_solution_selection(rock_dir: str, cmake_executor, gpu_arch: str | None) -> None:
+    """Fail setup when the installed hipBLASLt does not read the solution-selection knob.
 
     hipBLASLt accepts ``TENSILE_SOLUTION_SELECTION_METHOD`` silently, emitting no
     diagnostic even for a nonsense value, so a build that stopped honouring it would
     still run the unit tests to a clean pass while exercising nothing about StreamK.
-    Probing the shipped library for the name keeps that degradation visible.
+    Probing the shipped libraries for the name keeps that degradation visible as a
+    setup error rather than a skip.
 
-    Best effort: when the library cannot be inspected the test proceeds rather than
-    skipping on an inconclusive result.
+    gfx950 is not probed: on MI350, Origami with Stream-K is the only selection
+    strategy and the knob has no effect (hipBLASLt docs/how-to/how-to-use-streamk.rst).
+
+    Best effort: when no library can be inspected the test proceeds rather than
+    failing on an inconclusive result.
     """
+    if (gpu_arch or "").startswith("gfx950"):
+        return
     needle = _TENSILE_SELECTION_ENV
-    library = pathlib.Path(rock_dir) / "lib" / "libhipblaslt.so"
+    lib_dir = pathlib.Path(rock_dir) / _TENSILE_SELECTION_LIB_SUBDIR
     reason = (
-        f"installed hipBLASLt ({library}) does not reference {needle}; "
-        "this build cannot exercise StreamK solution selection"
+        f"no hipBLASLt library under {lib_dir} ({', '.join(_TENSILE_SELECTION_LIBRARIES)}) "
+        f"references {needle}; this build cannot exercise StreamK solution selection"
     )
 
     if cmake_executor is not None:
-        probe = cmake_executor.run(f"grep -qa {needle} {shlex.quote(str(library))}", timeout=120.0)
+        quoted = shlex.quote(str(lib_dir))
+        globs = " ".join(f"{quoted}/{pattern}" for pattern in _TENSILE_SELECTION_LIBRARIES)
+        probe = cmake_executor.run(f"grep -qa {needle} {globs} 2>/dev/null", timeout=120.0)
         # A non-zero exit means either "absent" or "could not read"; only treat a
-        # readable-but-absent library as a skip.
-        if not probe.ok and cmake_executor.run(f"test -r {shlex.quote(str(library))}").ok:
-            pytest.skip(reason)
+        # readable-but-absent library as a failure.
+        readable = cmake_executor.run(f'for f in {globs}; do [ -r "$f" ] && exit 0; done; exit 1')
+        if not probe.ok and readable.ok:
+            pytest.fail(reason)
         return
 
-    try:
-        found = needle.encode() in library.read_bytes()
-    except OSError as exc:
-        logger.warning("Could not inspect %s for %s (%s); continuing", library, needle, exc)
-        return
-    if not found:
-        pytest.skip(reason)
+    # On Linux the .so, .so.N and .so.N.x.y names are links to one file; read each file once.
+    libraries = list(
+        dict.fromkeys(
+            path.resolve() for pattern in _TENSILE_SELECTION_LIBRARIES for path in sorted(lib_dir.glob(pattern))
+        )
+    )
+    inspected = False
+    for library in libraries:
+        try:
+            if needle.encode() in library.read_bytes():
+                return
+            inspected = True
+        except OSError as exc:
+            logger.warning("Could not inspect %s for %s (%s)", library, needle, exc)
+    if inspected:
+        pytest.fail(reason)
+    logger.warning("Could not inspect any of %s for %s; continuing", _TENSILE_SELECTION_LIBRARIES, needle)
