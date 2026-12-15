@@ -29,22 +29,22 @@ from tests.e2e.rocm_libs._workload import solver_workload
 _FAIL_TOKENS = ("FAILED", "Error", "ERROR", "Aborted", "failed!")
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.medium
 def test_async_mixed_precision_workflow(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     async_mixed_precision_workflow_binary: str,
     rocblas_library_guard,
     workload_scale: str,
     gpu_arch: str | None,
 ):
     """Validate the rocSOLVER async/mixed-precision triple workflow (Failed: 0)."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     # Size knob via workload_scale and gpu_arch (--size/--matrices/--streams); the pass
     # criteria below are identical regardless of size.
     wl = solver_workload("async_mixed_precision_workflow", workload_scale, gpu_arch)
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} {async_mixed_precision_workflow_binary} {wl.args}",
+        binary_cmd(async_mixed_precision_workflow_binary, wl.args),
         timeout=wl.timeout,
     )
     assert result.ok, (
