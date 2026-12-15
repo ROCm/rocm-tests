@@ -222,7 +222,9 @@ def _detect_gpu_arch(rock_dir: str, cmake_executor) -> str | None:
     if cmake_executor is not None:
         output = cmake_executor.run(cmd).stdout or ""
     else:
-        output = subprocess.run(cmd, shell=True, capture_output=True, text=True, check=False).stdout
+        output = subprocess.run(  # nosec B602 — fixed command built from the ROCm path, not user input
+            cmd, shell=True, capture_output=True, text=True, check=False
+        ).stdout
     return output.strip() or None
 
 
@@ -242,7 +244,8 @@ def miopen_np_nts_tensors_binary(
 ) -> tuple[str | None, str]:
     """Compile the MIOpen NP-NTS tensor convolution binary; return ``(path, "")`` or ``(None, error)``.
 
-    The arch comes from ``--gpu-arch``, then the GPU pool, then ``amdgpu-arch``.
+    The arch comes from ``--gpu-arch``, then the GPU pool, then ``amdgpu-arch``. No arch is a
+    setup error; a build failure is returned so the test fails.
     """
     resolved_gpu_arch = gpu_arch
     if not resolved_gpu_arch and node_pool:
@@ -251,9 +254,9 @@ def miopen_np_nts_tensors_binary(
     # amdgpu-arch is probed only on Linux; on Windows the arch comes from --gpu-arch or the pool.
     if not resolved_gpu_arch and os.name != "nt":
         resolved_gpu_arch = _detect_gpu_arch(rock_dir, cmake_executor)
+    if not resolved_gpu_arch:
+        require_gpu_arch_for("rocm_libs")
     try:
-        if not resolved_gpu_arch:
-            require_gpu_arch_for("rocm_libs")
         build_dir = cmake_build_dir(
             **_COMMON_BUILD_KWARGS,
             subdir="rocm_libs/miopen_np_nts_tensors",
