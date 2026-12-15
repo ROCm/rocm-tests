@@ -51,9 +51,17 @@ def strip_ansi(text: str) -> str:
     return _ANSI_RE.sub("", text)
 
 
-def run_rvs(executor, rvs_env: str, binary: str, conf_path: str, timeout: float, label: str) -> tuple[str, int]:
-    """Run one RVS config and return its combined output and exit code."""
+def run_rvs(
+    executor, rvs_env: str, binary: str, conf_path: str, timeout: float, label: str, *, extra_args: str = ""
+) -> tuple[str, int]:
+    """Run one RVS config and return its combined output and exit code.
+
+    ``extra_args`` is appended to the command line as given, so it arrives
+    already shell-quoted like ``conf_path``.
+    """
     cmd = f"env {rvs_env} {binary} -c {conf_path} -d {RVS_DEBUG_LEVEL}"
+    if extra_args:
+        cmd = f"{cmd} {extra_args}"
     logger.info("Running %s: %s", label, cmd)
     result = executor.run(cmd, timeout=timeout)
     return (result.stdout or "") + (result.stderr or ""), result.exit_code
