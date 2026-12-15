@@ -11,10 +11,9 @@ result per check, built and run once (``hip_xnack_run`` in ``conftest.py``):
 - ``test_hip_xnack_exec[XNACK_ON_<feature>]`` / ``[XNACK_OFF_<feature>]``: the
   binary exits 0 when the feature matches the rocminfo target and 1 otherwise,
   in the pass that ran with that xnack mode. The second pass runs after flipping
-  ``HSA_XNACK``, follows whatever mode rocminfo then reports, and updates the
-  first pass's results: a feature passed earlier stays passed unless its binary
-  exits with neither 0 nor 1. When both passes report the same mode, the first
-  pass's results stand and the other mode's cases skip.
+  ``HSA_XNACK``, follows whatever mode rocminfo then reports, and starts from
+  fresh results. When both passes report the same mode, the first pass's
+  results stand and the other mode's cases skip.
 
 Directory profile ``tests/e2e/hip_runtime`` injects ``hw.gpu``,
 ``layer.runtime``, ``ci.nightly``, ``e2e.stack``, and ``os.linux``.

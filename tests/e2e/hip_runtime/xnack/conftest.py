@@ -148,7 +148,7 @@ def _run_all(target_executor, rock_dir: str) -> dict:
     ``skip``: not an Instinct GPU. ``toolchain``: compiler missing in ``make all``.
     ``error``: any other failure that stops the run; every case fails with it.
     ``passes`` lists the first and second pass, each with its XNACK_ON / XNACK_OFF
-    prefix, a snapshot of the cumulative results, and the exit lines.
+    prefix, that pass's results, and the exit lines.
     """
     run: dict = {"skip": None, "toolchain": None, "error": None, "compile": {}}
     info = _rocminfo(target_executor, rock_dir)
@@ -195,6 +195,8 @@ def _run_all(target_executor, rock_dir: str) -> dict:
             flipped = "HSA_XNACK=0" if status == "xnack+" else "HSA_XNACK=1"
             expected, observed = _xnack_mode(target_executor, rock_dir, flipped)
             label = f"{observed} after {flipped}"
+            # Fresh results: a first-pass True must not hide a wrong exit after the flip.
+            results = dict.fromkeys(_SUBTESTS.values(), False)
             exits = _run_executables(target_executor, rock_dir, work, expected, results, label, flipped)
             run["passes"].append({"prefix": _prefix(observed), "results": dict(results), "exits": exits})
         except AssertionError as exc:
