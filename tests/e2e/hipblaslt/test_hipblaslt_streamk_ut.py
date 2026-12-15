@@ -195,11 +195,13 @@ def _describe_problems(report: _GTestReport, output: str, exit_code: int) -> lis
     return problems
 
 
+@pytest.mark.os.both
 @pytest.mark.gpu_count(1)
 @pytest.mark.parametrize(("coverage", "shard"), _COVERAGE_PARAMS)
 def test_hipblaslt_streamk_ut(  # pylint: disable=unused-argument
     target_executor,
     ld_path: dict,
+    rock_dir: str,
     hipblaslt_test_binary: str,
     require_tensile_solution_selection,  # requested to fail setup when hipBLASLt does not read the knob
     coverage: str,
@@ -207,7 +209,12 @@ def test_hipblaslt_streamk_ut(  # pylint: disable=unused-argument
 ) -> None:
     """Run the hipBLASLt gtest suite with StreamK solution selection forced."""
     gtest_filter = os.environ.get("ROCM_TEST_HIPBLASLT_STREAMK_FILTER") or _COVERAGE_FILTERS[coverage]
-    ld = ld_path["LD_LIBRARY_PATH"]
+    env = dict(_STREAMK_ENV)
+    if os.name == "nt":
+        # cmd.exe expands %PATH% when the line is parsed, so the SDK ``bin`` goes in front.
+        env["PATH"] = f"{rock_dir}\\bin;%PATH%"
+    else:
+        env["LD_LIBRARY_PATH"] = ld_path["LD_LIBRARY_PATH"]
     if shard is not None:
         coverage = f"{coverage} shard {shard}/{_FULL_SHARDS}"
 
@@ -226,7 +233,7 @@ def test_hipblaslt_streamk_ut(  # pylint: disable=unused-argument
         gtest_filter=gtest_filter,
         shard_index=shard,
         total_shards=_FULL_SHARDS if shard is not None else None,
-        env={"LD_LIBRARY_PATH": ld, **_STREAMK_ENV},
+        env=env,
         timeout=_TIMEOUT,
     )
     output = result.raw_output
