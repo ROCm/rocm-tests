@@ -993,8 +993,8 @@ bool test_performance_comparison(const char *filename, size_t size) {
   
   HIP_CHECK(hipDeviceSynchronize());
   
-  if (bytes_read < 0) {
-    std::cerr << "✗ read failed" << std::endl;
+  if (bytes_read != static_cast<ssize_t>(size)) {
+    std::cerr << "✗ read failed or was short (got " << bytes_read << " of " << size << " bytes)" << std::endl;
     hipFileBufDeregister(devPtr2); g_cleanup.buf2_registered = false;
     hipFileHandleDeregister(fh); g_cleanup.fh_registered = false;
     close(fd2); g_cleanup.fd = -1;
@@ -1228,7 +1228,7 @@ bool test_alignment_boundaries(const std::string &dir) {
     off_t b_off = static_cast<off_t>(mem_align);      // aligned
     IoResult r = hipfile_do_read(fn, io_size, f_off, b_off,
                                  /*verify=*/force_fallback);
-    bool ok = force_fallback ? r.io_succeeded : !r.io_succeeded;
+    bool ok = force_fallback ? (r.io_succeeded && r.ok) : !r.io_succeeded;
     std::cout << (ok ? "  ✓" : "  ✗") << " B unaligned file_offset=" << f_off
               << " + aligned mem -> " << (r.io_succeeded ? "accepted" : "rejected")
               << (r.io_succeeded ? "" : " [" + io_failure_desc(r) + "]")
@@ -1246,7 +1246,7 @@ bool test_alignment_boundaries(const std::string &dir) {
     off_t b_off = 1;                              // not a multiple of mem_align
     IoResult r = hipfile_do_read(fn, io_size, f_off, b_off,
                                  /*verify=*/force_fallback);
-    bool ok = force_fallback ? r.io_succeeded : !r.io_succeeded;
+    bool ok = force_fallback ? (r.io_succeeded && r.ok) : !r.io_succeeded;
     std::cout << (ok ? "  ✓" : "  ✗") << " C aligned file_offset + unaligned "
               << "mem_offset=" << b_off << " -> "
               << (r.io_succeeded ? "accepted" : "rejected")
@@ -1268,7 +1268,7 @@ bool test_alignment_boundaries(const std::string &dir) {
     size_t bad_size = io_size + 1;                // not a multiple of off_align
     IoResult r = hipfile_do_read(fn, bad_size, f_off, b_off,
                                  /*verify=*/force_fallback);
-    bool ok = force_fallback ? r.io_succeeded : !r.io_succeeded;
+    bool ok = force_fallback ? (r.io_succeeded && r.ok) : !r.io_succeeded;
     std::cout << (ok ? "  ✓" : "  ✗") << " D unaligned io_size=" << bad_size
               << " (not a multiple of off_align=" << off_align << ") -> "
               << (r.io_succeeded ? "accepted" : "rejected")

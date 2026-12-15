@@ -14,6 +14,7 @@ KFD AIS support and the NVMe directory are resolved on the execution node (``tar
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 import logging
 import os
@@ -144,12 +145,14 @@ def hipfile_install_prefix(
 
     # hipFile reads direct-I/O alignment through statx(STATX_DIOALIGN), which needs
     # Linux 6.1+ UAPI headers. Fall back to the running kernel's headers when the
-    # system ones are older.
+    # system ones are older, and only accept the copy when it defines STATX_DIOALIGN
+    # too: headers of an older running kernel would otherwise fail the builds instead of skipping.
     q_hdr = shlex.quote(statx_hdr)
     stage_cmd = (
         f"grep -q STATX_DIOALIGN {_STATX_HEADER} || "
         f"{{ mkdir -p {q_hdr}/linux && "
-        f"cp /usr/src/linux-headers-$(uname -r)/include/uapi/linux/stat.h {q_hdr}/linux/stat.h; }}"
+        f"cp /usr/src/linux-headers-$(uname -r)/include/uapi/linux/stat.h {q_hdr}/linux/stat.h && "
+        f"grep -q STATX_DIOALIGN {q_hdr}/linux/stat.h; }}"
     )
     if not _sh(cmake_executor, stage_cmd):
         pytest.skip("Kernel UAPI headers with STATX_DIOALIGN (Linux 6.1+) are not available on the build node")
@@ -209,13 +212,16 @@ def hipfile_system_test_binary(
 
 @pytest.fixture
 def hipfile_env(
+    request: pytest.FixtureRequest,
     target_executor,
     ld_path: dict,
-    hipfile_install_prefix: str,
-    hipfile_system_test_binary: str,
     hipfile_nvme_path: str,
 ) -> HipfileEnv:
-    """Resolve the run environment; skip when KFD AIS is absent and fail when the NVMe mount is missing on the node."""
+    """Resolve the run environment; skip when KFD AIS is absent and fail when the NVMe mount is missing on the node.
+
+    The build fixtures are requested only after those prerequisite checks, so a node without AIS or a usable
+    NVMe mount skips before hipFile is cloned and built.
+    """
     ais = target_executor.run(f"bash -c {shlex.quote(_AIS_CAPABLE_CMD)}", timeout=30.0)
     if not ais.ok:
         pytest.skip(
@@ -225,6 +231,20 @@ def hipfile_env(
     check = target_executor.run(f"test -d {shlex.quote(hipfile_nvme_path)}", timeout=30.0)
     if not check.ok:
         pytest.fail(f"NVMe mount {hipfile_nvme_path} is not a directory on the target node")
+    hipfile_install_prefix: str = request.getfixturevalue("hipfile_install_prefix")
+    hipfile_system_test_binary: str = request.getfixturevalue("hipfile_system_test_binary")
+    # The build runs once, on the build node (the first --remote-node host). On a fleet without a
+    # shared filesystem the acquired node can be a different host and would not have the artifacts.
+    staged = target_executor.run(
+        f"test -x {shlex.quote(hipfile_system_test_binary)} && test -d {shlex.quote(hipfile_install_prefix)}",
+        timeout=30.0,
+    )
+    if not staged.ok:
+        pytest.fail(
+            f"hipFile build artifacts are not visible on the execution node: {hipfile_system_test_binary}, "
+            f"{hipfile_install_prefix}. They are built on the build node (the first --remote-node host, or the "
+            "local host); run the hipFile suite where the execution node shares that build directory."
+        )
     ld = ":".join(
         [
             f"{hipfile_install_prefix}/lib",
@@ -233,3 +253,21 @@ def hipfile_env(
         ]
     )
     return HipfileEnv(binary=hipfile_system_test_binary, ld_library_path=ld, nvme_path=hipfile_nvme_path)
+
+
+@pytest.fixture
+def hipfile_workdir(target_executor, hipfile_env: HipfileEnv) -> Iterator[str]:
+    """Yield a unique directory on the NVMe mount for one invocation; remove only that directory afterwards.
+
+    The binary writes fixed file names (and unlinks them when it finishes) under the directory it is given,
+    so concurrent invocations, or files already in the mount, must never share it.
+    """
+    prefix = f"{hipfile_env.nvme_path.rstrip('/')}/hipfile_system_test."
+    made = target_executor.run(f"mktemp -d {shlex.quote(prefix)}XXXXXX", timeout=30.0)
+    workdir = (made.stdout or "").strip()
+    if not made.ok or not workdir.startswith(prefix):
+        pytest.fail(f"could not create a unique test directory under {hipfile_env.nvme_path} (exit={made.exit_code})")
+    try:
+        yield workdir
+    finally:
+        target_executor.run(f"rm -rf {shlex.quote(workdir)}", timeout=120.0)

@@ -28,8 +28,10 @@ import shlex
 
 import pytest
 
-_FASTPATH = ("HIPFILE_ALLOW_COMPAT_MODE=false", "fastpath-strict")
-_FALLBACK = ("HIPFILE_FORCE_COMPAT_MODE=true", "fallback")
+# Both hipFile control variables are set for every case so values inherited from the execution environment
+# cannot change the selected mode (the binary gives strict fastpath priority over forced fallback).
+_FASTPATH = ("HIPFILE_ALLOW_COMPAT_MODE=false HIPFILE_FORCE_COMPAT_MODE=false", "fastpath-strict")
+_FALLBACK = ("HIPFILE_ALLOW_COMPAT_MODE=true HIPFILE_FORCE_COMPAT_MODE=true", "fallback")
 
 _TESTS_RUN_RE = re.compile(r"^Tests run:\s+(\d+)\s*$", re.MULTILINE)
 _TESTS_PASSED_RE = re.compile(r"^Tests passed:\s+(\d+)\s*$", re.MULTILINE)
@@ -70,13 +72,13 @@ def _case_line(case: str, text: str) -> str:
         pytest.param(_FALLBACK, "align", 1, id="fallback-align"),
     ],
 )
-def test_hipfile_system_tests(target_executor, hipfile_env, mode, selection, expected_tests):
+def test_hipfile_system_tests(target_executor, hipfile_env, hipfile_workdir, mode, selection, expected_tests):
     """Run the hipFile system suite (or the alignment test) in AIS fastpath or POSIX fallback mode."""
     mode_env, mode_banner = mode
     fastpath = mode_banner == "fastpath-strict"
     ld = shlex.quote(hipfile_env.ld_library_path)
     binary = shlex.quote(hipfile_env.binary)
-    nvme = shlex.quote(hipfile_env.nvme_path)
+    nvme = shlex.quote(hipfile_workdir)  # unique per invocation: the binary uses fixed file names
     result = target_executor.run(
         f"env {mode_env} LD_LIBRARY_PATH={ld} {binary} --nvme-path {nvme} {selection}",
         timeout=900.0,
