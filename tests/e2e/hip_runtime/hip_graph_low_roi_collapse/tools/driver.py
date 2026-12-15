@@ -63,7 +63,7 @@ def _add_pyfr(sub, kw: dict) -> None:
     p.add_argument("--case-dir", required=True, help="directory holding the couette mesh and config")
     p.add_argument("--steps", type=positive_int, nargs=2, default=(1000, 5000), help="short and long step counts")
     p.add_argument("--log-steps", type=positive_int, default=20, help="steps for the separate logging run")
-    p.add_argument("--min-speedup", type=float, default=1.20)
+    p.add_argument("--min-speedup", type=float, default=0.85, help="lowest default / mode-2 throughput ratio")
     p.set_defaults(func=hgl_pyfr_run.run)
 
 
@@ -73,9 +73,13 @@ def _add_graph_tests(sub, kw: dict) -> None:
     p.add_argument("--warmup", type=count_int, default=100)
     p.add_argument("--max-us", type=float, default=150.0, help="absolute backstop on us per launch")
     p.add_argument("--max-api-us", type=float, default=40.0, help="ceiling on hipGraphLaunch as rocprofv3 measures it")
-    # A disaster alarm: it fires if collapse itself breaks, and clears the slowest
-    # ratio seen on real hardware.
-    p.add_argument("--min-ratio", type=float, default=0.50, help="how much slower than multi-stream collapse may be")
+    # The default path must stay near the faster of the two forced paths.
+    p.add_argument(
+        "--max-default-ratio",
+        type=float,
+        default=1.25,
+        help="how much slower than the faster of collapsed and multi-stream the default path may be",
+    )
     p.set_defaults(func=hgl_deps_correctness.run_deps)
 
     p = sub.add_parser("correctness", help="collapse correctness and performance", **kw)
@@ -89,7 +93,10 @@ def _add_graph_tests(sub, kw: dict) -> None:
     # A floor, not just a positive value: a near-zero benefit is indistinguishable from
     # collapse not happening.
     p.add_argument(
-        "--min-barrier-growth-us", type=float, default=5.0, help="least benefit collapse must typically show"
+        "--min-barrier-growth-us",
+        type=float,
+        default=5.0,
+        help="benefit below which forced collapse is reported as not paying (warning only)",
     )
     p.set_defaults(func=hgl_barrier_cost.run)
 

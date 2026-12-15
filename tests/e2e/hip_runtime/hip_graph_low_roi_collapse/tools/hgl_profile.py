@@ -52,7 +52,7 @@ def _profile_command(exe: str, argv: list, outdir: str, mode: str, counters: lis
 
 def profile(
     argv: list,
-    min_overlap: int,
+    min_overlap: int | None,
     mode: str = "kernel",
     counters: list | None = None,
     timeout: int | None = None,

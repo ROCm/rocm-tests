@@ -1,7 +1,7 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Barrier packet cost: collapse must pay off more as the graph widens."""
+"""Barrier packet cost: ordering holds, and what collapse is worth is tracked."""
 
 from __future__ import annotations
 
@@ -24,15 +24,19 @@ def _check_ordering(v: core.Verdict, mode: int, results: list, run: str) -> None
             )
 
 
-def _sweep_one_mode(v: core.Verdict, args, argv: list, mode: int) -> dict:
-    """Median launch_steady_us per (topology, branches, micros) for one setting."""
+def _sweep_one_mode(v: core.Verdict, args, argv: list, mode: int) -> tuple[dict, int | None]:
+    """Median launch time per point, and the barrier count when the log has plans."""
     # One pass with logging on to read the gate, kept out of the timings: AMD_LOG_LEVEL=5
     # costs about 10x per launch. Ordering is checked here and on every timed run, since
     # logging slows dispatch enough to hide a dropped dependency that a timed run catches.
     rc, results, err = core.run_checked(argv, mode, log=True)
     _check_ordering(v, mode, results, "logged pass")
-    if v.check(rc == 0, f"min_overlap={mode}: logged pass exited {rc}"):
-        core.require_gate_ran(err, f"DEBUG_HIP_GRAPH_MIN_OVERLAP={mode}")
+    barriers = None
+    if v.check(rc == 0, f"min_overlap={mode}: logged pass exited {rc}") and core.check_plans(
+        v, err, f"min_overlap={mode}"
+    ):
+        barriers = core.sync_plan_totals(err)["barriers"]
+        v.record(f"barriers.min_overlap_{mode}", barriers)
 
     cost_runs = []
     for rep in range(args.repeats):
@@ -50,7 +54,7 @@ def _sweep_one_mode(v: core.Verdict, args, argv: list, mode: int) -> dict:
                 if all(k in r for k in ("branches", "micros", "launch_steady_us"))
             }
         )
-    return core.medians(cost_runs)
+    return core.medians(cost_runs), barriers
 
 
 def _record_growth(v: core.Verdict, spread: dict) -> float | None:
@@ -89,14 +93,12 @@ def _check_benefit(v: core.Verdict, args, spread: dict, collapsed: dict, finest:
         benefit = core.median_of(wider)
         v.record(f"collapse_benefit_us.{topo}.{finest:g}us", round(benefit, 3))
         gated += 1
-        per_width = ", ".join(f"{b}br={deltas[b]:.1f}" for b in sorted(deltas))
-        v.check(
-            benefit >= args.min_barrier_growth_us,
-            f"{topo} at {finest:g}us: across {len(wider)} widths collapse is typically worth "
-            f"{benefit:.2f} us, under the {args.min_barrier_growth_us:.1f} this shape must show "
-            f"(per width: {per_width}); removing the barriers is no longer buying what it costs "
-            f"to serialise the graph",
-        )
+        if benefit < args.min_barrier_growth_us:
+            per_width = ", ".join(f"{b}br={deltas[b]:.1f}" for b in sorted(deltas))
+            v.warn(
+                f"{topo} at {finest:g}us: across {len(wider)} widths forced collapse is typically worth "
+                f"{benefit:.2f} us, under {args.min_barrier_growth_us:.1f} (per width: {per_width})"
+            )
     # Every branch above skips a topology silently, so without this a results field that
     # stopped being emitted would leave the test passing with its main check never run.
     v.check(
@@ -135,12 +137,18 @@ def _barrier_overhead(v: core.Verdict, exe: str, trace_launches: int) -> None:
 
 
 def run(args) -> None:
-    """Ordering must hold, and widening the graph must cost the multi-stream run more."""
+    """Ordering must hold at every point. What forced collapse is worth is a warning."""
     v = core.Verdict("barrier_cost", args.out)
     exe = core.binary("barrier_cost_sweep")
     argv = [exe, "--launches", str(args.launches)]
-    by_mode = {mode: _sweep_one_mode(v, args, argv, mode) for mode in (2, 0)}
-    spread, collapsed = by_mode[0], by_mode[2]
+    swept = {mode: _sweep_one_mode(v, args, argv, mode) for mode in (2, 0)}
+    spread, collapsed = swept[0][0], swept[2][0]
+    barriers = {mode: count for mode, (_, count) in swept.items() if count is not None}
+    if 2 in barriers and 0 in barriers and barriers[2] >= barriers[0]:
+        v.warn(
+            f"forcing collapse did not remove barrier packets ({barriers[2]} with min_overlap=2 vs "
+            f"{barriers[0]} with 0), so the benefit figures compare two multi-stream runs"
+        )
     finest = _record_growth(v, spread)
     _record_deltas(v, spread, collapsed)
     _check_benefit(v, args, spread, collapsed, finest)

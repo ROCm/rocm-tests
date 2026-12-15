@@ -8,13 +8,13 @@ onto one stream by the runtime, instead of paying for barrier packets and comple
 signals between near-empty kernels.
 
 Validates:
-- Collapse removes cross-stream barriers on tiny dependent graphs and does not slow launches down.
-- Collapsed and multi-stream replay produce identical results; collapse is faster.
-- Collapse benefit grows with graph width, and node ordering holds at every point.
-- Fixed cost per ``hipGraphLaunch`` stays low, separated from per-node dispatch cost.
-- The collapse gate keeps wide or heavy graphs multi-stream and collapses small ones.
+- The default path on tiny dependent graphs stays near the faster of collapsed and multi-stream.
+- Collapsed and multi-stream replay produce identical results. A lost speedup is a warning.
+- Node ordering holds at every point. A collapse benefit that no longer pays is a warning.
+- Fixed cost per ``hipGraphLaunch`` on the runtime default stays low.
+- Hardware queues match the gate's verdict. A different policy is a warning.
 - Back-to-back packet submission neither drops nor repeats a launch.
-- A real PyFR 2D couette flow run emits fewer barriers and steps faster with collapse on.
+- A real PyFR 2D couette flow stays within the throughput floor of scheduling mode 2.
 
 The workloads in ``src/`` only produce numbers; ``tools/driver.py`` makes every pass/fail
 decision, so thresholds change without a rebuild.
@@ -50,38 +50,38 @@ def _assert_passed(result, subcommand: str) -> None:
 @pytest.mark.ci.weekly
 @pytest.mark.runtime.medium
 def test_pyfr_couette_collapse_throughput(hgl_run, pyfr_case: dict):
-    """Collapse must cut barrier packets on real PyFR graphs and raise the step rate."""
+    """The default PyFR schedule stays within the throughput floor of scheduling mode 2."""
     result = hgl_run("pyfr", "--venv", pyfr_case["venv"], "--case-dir", pyfr_case["case_dir"], timeout=3600.0)
     _assert_passed(result, "pyfr")
 
 
 @pytest.mark.runtime.fast
 def test_tiny_graph_deps_collapse(hgl_run):
-    """Tiny dependent kernels: collapse emits no barriers and keeps hipGraphLaunch cheap."""
+    """The default path stays near the faster forced path, and collapsed plans emit no barriers."""
     _assert_passed(hgl_run("tiny_deps", timeout=900.0), "tiny_deps")
 
 
 @pytest.mark.runtime.fast
 def test_collapse_correctness(hgl_run):
-    """Collapsed and multi-stream replay compute the same answers; collapse is faster."""
+    """Collapsed and multi-stream replay compute the same answers on the default path too."""
     _assert_passed(hgl_run("correctness", timeout=900.0), "correctness")
 
 
 @pytest.mark.runtime.fast
 def test_barrier_cost_sweep(hgl_run):
-    """Ordering holds at every point and collapse pays off more as the graph widens."""
+    """Ordering holds at every point. A collapse benefit that no longer pays is a warning."""
     _assert_passed(hgl_run("barrier_cost", timeout=1500.0), "barrier_cost")
 
 
 @pytest.mark.runtime.fast
 def test_launch_latency_fixed_cost(hgl_run):
-    """Fixed cost per hipGraphLaunch, fitted over node count, stays within its ceiling."""
+    """Fixed cost per hipGraphLaunch on the runtime default, fitted over node count."""
     _assert_passed(hgl_run("launch_latency", timeout=900.0), "launch_latency")
 
 
 @pytest.mark.runtime.fast
 def test_topology_collapse_decisions(hgl_run):
-    """The gate collapses small graphs, keeps heavy ones multi-stream, and queues agree."""
+    """Hardware queues match the gate. A verdict other than the slack rule's is a warning."""
     _assert_passed(hgl_run("topology", timeout=1200.0), "topology")
 
 

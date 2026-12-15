@@ -21,14 +21,7 @@ def pyfr_exe(venv: str) -> str:
 
 
 def pyfr_env(venv: str, scheduling: int, log: bool = False) -> dict:
-    """Environment for a PyFR run.
-
-    Inherited from the caller (so the GPU selection reaches PyFR) with every
-    DEBUG_HIP_GRAPH_* value dropped first: a stray DEBUG_HIP_GRAPH_MIN_OVERLAP in the
-    caller's shell silently disables the gate, which would make a collapse-on run
-    secretly measure collapse-off. Rule 0 selects the slack gate alone, as in the
-    workload runs.
-    """
+    """One SEGMENT_SCHEDULING mode, with the collapse rule left at the runtime default."""
     rocm = core.rocm_path()
     env = {k: v for k, v in os.environ.items() if not k.startswith("DEBUG_HIP_GRAPH_")}
     env.update(
@@ -37,7 +30,6 @@ def pyfr_env(venv: str, scheduling: int, log: bool = False) -> dict:
             "ROCM_PATH": rocm,
             "LD_LIBRARY_PATH": env.get("LD_LIBRARY_PATH") or f"{rocm}/lib",
             "DEBUG_HIP_GRAPH_CLASSIC_PATH": "0",
-            "DEBUG_HIP_GRAPH_COLLAPSE_RULE": "0",
             "DEBUG_HIP_GRAPH_SEGMENT_SCHEDULING": str(scheduling),
             "AMD_LOG_LEVEL": "5" if log else "0",
         }

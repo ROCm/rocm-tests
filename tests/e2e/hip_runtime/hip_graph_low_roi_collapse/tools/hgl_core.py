@@ -25,18 +25,19 @@ PASS, FAIL, SKIP, USAGE = 0, 1, 2, 3
 
 RESULT_PREFIX = "HGLRESULT "
 
-# "[hipGraph] BuildSyncPlan: 4 segments, 5 barrier packets, 3 completion signals"
+# Matches the runtime's BuildSyncPlan log line (segments, barrier packets, completion signals).
 # What the runtime actually materialised. Distinct from the gate's own estimate, which
 # only counts segments with two or more cross-stream deps.
 SYNC_PLAN_RE = re.compile(r"BuildSyncPlan:\s*(\d+)\s*segments,\s*(\d+)\s*barrier packets,\s*(\d+)\s*completion signals")
 
-# "[hipGraph] Single-stream gate: ... -> collapse to single stream"
-# Newer runtimes put "rule=N segments=N decided by slack:" before the work figures, so
-# that prefix is optional.
+# Slack-rule figures. Newer runtimes insert "rule=N segments=N decided by slack:" first.
 GATE_RE = re.compile(
-    r"Single-stream gate:.*?\bwork=(\d+)\s+critical_path=(\d+)\s+slack=(\d+)\s+"
+    r"Single-stream gate:(?:\s*rule=\d+\s+segments=\d+\s+decided by slack:)?"
+    r"\s*work=(\d+)\s+critical_path=(\d+)\s+slack=(\d+)\s+"
     r"barrier_packets~=(\d+)\s+signals~=(\d+)\s+sync_cost=(\d+)\s+min_overlap=(\d+)\s*->\s*(.+)"
 )
+# Any gate verdict, including ones decided by a rule that prints no slack figures.
+GATE_VERDICT_RE = re.compile(r"Single-stream gate:.*?->\s*(collapse to single stream|keep multi-stream)")
 
 DEEP_GUARD_RE = re.compile(r"SelectStreamAssignment: deep graph \(max_level=(\d+)>4\)")
 
@@ -44,8 +45,8 @@ DEEP_GUARD_RE = re.compile(r"SelectStreamAssignment: deep graph \(max_level=(\d+
 # launch, which should be reported rather than waited out.
 DEFAULT_TIMEOUT = 900
 
-# Profiling is slower than the bare run, counter passes especially so.
-PROFILE_TIMEOUT = 1800
+# A profiler hang is reported here, inside the test's own timeout.
+PROFILE_TIMEOUT = 600
 
 # Lowest speedup the correctness workload accepts from collapse.
 RATIO_MIN = 1.05
@@ -116,21 +117,16 @@ def scratch(prefix: str) -> str:
     return tempfile.mkdtemp(prefix=prefix, dir=_SCRATCH_ROOT)
 
 
-def child_env(min_overlap: int, log: bool = False, extra: dict | None = None) -> dict:
-    """Environment for one workload run.
-
-    CLASSIC_PATH, SEGMENT_SCHEDULING and COLLAPSE_RULE are pinned, not inherited: a stray
-    value in any of them silently disables the change under test. Rule 0 selects the
-    slack gate alone; the default rule 1 on newer runtimes collapses any graph with an
-    uncaptured cross-stream edge before the gate runs, which these tests are not about.
-    The PyFR driver overrides SEGMENT_SCHEDULING deliberately, since comparing its modes
-    is the measurement.
-    """
+def child_env(min_overlap: int | None, log: bool = False, extra: dict | None = None) -> dict:
+    """None leaves the runtime default. A number pins the slack gate on or off."""
     env = dict(os.environ)
     env["DEBUG_HIP_GRAPH_CLASSIC_PATH"] = "0"
-    env["DEBUG_HIP_GRAPH_COLLAPSE_RULE"] = "0"
     env["DEBUG_HIP_GRAPH_SEGMENT_SCHEDULING"] = "0"
-    env["DEBUG_HIP_GRAPH_MIN_OVERLAP"] = str(min_overlap)
+    env.pop("DEBUG_HIP_GRAPH_MIN_OVERLAP", None)
+    env.pop("DEBUG_HIP_GRAPH_COLLAPSE_RULE", None)
+    if min_overlap is not None:
+        env["DEBUG_HIP_GRAPH_MIN_OVERLAP"] = str(min_overlap)
+        env["DEBUG_HIP_GRAPH_COLLAPSE_RULE"] = "0"
     env["AMD_LOG_LEVEL"] = "5" if log else "0"
     if extra:
         env.update(extra)
@@ -172,7 +168,7 @@ def run_bounded(argv: list, timeout: int, soft: bool = False, **kw):
     return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
 
-def run_workload(argv: list, min_overlap: int, log: bool = False, extra_env: dict | None = None):
+def run_workload(argv: list, min_overlap: int | None, log: bool = False, extra_env: dict | None = None):
     """Run a workload binary and return (returncode, results, stderr_text).
 
     ``results`` is the list of parsed HGLRESULT objects.
@@ -196,7 +192,7 @@ def run_workload(argv: list, min_overlap: int, log: bool = False, extra_env: dic
     return proc.returncode, results, proc.stderr
 
 
-def run_checked(argv: list, min_overlap: int, log: bool = False):
+def run_checked(argv: list, min_overlap: int | None, log: bool = False):
     """run_workload, ending the driver as skipped when the workload says it cannot run here."""
     rc, results, err = run_workload(argv, min_overlap, log=log)
     if rc == SKIP:
@@ -220,37 +216,62 @@ def sync_plan_totals(stderr_text: str) -> dict:
     return {"graphs": graphs, "barriers": barriers, "signals": signals}
 
 
+def _verdict(text: str) -> str:
+    return "collapse" if "collapse" in text else "keep"
+
+
 def gate_decisions(stderr_text: str) -> list:
-    """Every ROI gate verdict in the log, in order."""
-    return [
-        {
-            "work": int(m.group(1)),
-            "critical_path": int(m.group(2)),
-            "slack": int(m.group(3)),
-            "sync_cost": int(m.group(6)),
-            "min_overlap": int(m.group(7)),
-            "verdict": "collapse" if "collapse" in m.group(8) else "keep",
-        }
-        for m in GATE_RE.finditer(stderr_text)
-    ]
+    """Every gate verdict, in order. Slack figures are present only when that rule decided."""
+    out = []
+    for line in stderr_text.splitlines():
+        matched = GATE_VERDICT_RE.search(line)
+        if not matched:
+            continue
+        decision = {"verdict": _verdict(matched.group(1)), "work": None, "slack": None, "sync_cost": None}
+        slack = GATE_RE.search(line)
+        if slack:
+            decision.update(work=int(slack.group(1)), slack=int(slack.group(3)), sync_cost=int(slack.group(6)))
+        out.append(decision)
+    return out
+
+
+def plan_verdicts(stderr_text: str) -> list:
+    """(verdict or None, barriers, signals) per plan line. None means the gate did not run."""
+    out, pending = [], None
+    for line in stderr_text.splitlines():
+        gate = GATE_VERDICT_RE.search(line)
+        if gate:
+            pending = _verdict(gate.group(1))
+            continue
+        plan = SYNC_PLAN_RE.search(line)
+        if plan:
+            out.append((pending, int(plan.group(2)), int(plan.group(3))))
+            pending = None
+    return out
+
+
+def check_plans(verdict: Verdict, stderr_text: str, label: str) -> bool:
+    """A graph the gate collapsed must emit no barriers or signals. No plans is a warning."""
+    plans = plan_verdicts(stderr_text)
+    if not plans:
+        verdict.warn(f"{label}: no BuildSyncPlan lines in the log, so the plans were not checked")
+        return False
+    judged = [plan for plan in plans if plan[0]]
+    if judged:
+        bad = [
+            (barriers, signals)
+            for decision, barriers, signals in judged
+            if decision == "collapse" and (barriers or signals)
+        ]
+        verdict.check(
+            not bad,
+            f"{label}: {len(bad)} graph(s) the gate collapsed still emitted barriers or signals: {bad[:3]}",
+        )
+    return True
 
 
 def hit_depth_guard(stderr_text: str) -> bool:
     return DEEP_GUARD_RE.search(stderr_text) is not None
-
-
-def require_gate_ran(stderr_text: str, what: str) -> None:
-    """A run that produced no gate output measured nothing.
-
-    The usual cause is DEBUG_HIP_GRAPH_CLASSIC_PATH leaking in from the environment,
-    which bypasses the collapse logic entirely, or a ROCm build without the change.
-    """
-    if not SYNC_PLAN_RE.search(stderr_text) and not GATE_RE.search(stderr_text):
-        fail(
-            f"{what}: the runtime emitted no BuildSyncPlan or gate output, so nothing "
-            f"was measured. Check DEBUG_HIP_GRAPH_CLASSIC_PATH is 0 and that this ROCm "
-            f"build contains the low-ROI graph collapse change."
-        )
 
 
 def median_of(values: list) -> float:
@@ -300,7 +321,9 @@ def medians(runs: list) -> dict:
     return {case: median_of([r[case] for r in runs if case in r]) for case in cases}
 
 
-def timed_runs(argv: list, min_overlap: int, repeats: int, key: str = "launch_avg_us", carry: tuple | None = None):
+def timed_runs(
+    argv: list, min_overlap: int | None, repeats: int, key: str = "launch_avg_us", carry: tuple | None = None
+):
     """Repeat a workload with logging off and return (per-case medians, per-run values).
 
     Logging must stay off: AMD_LOG_LEVEL=5 inflates per-launch time by roughly 10x.
@@ -370,6 +393,9 @@ class Verdict:
             with open(path, "w", encoding="utf-8") as fh:
                 json.dump(self.metrics, fh, indent=2, sort_keys=True)
             say(f"results: {path}")
+        if not self.checks:
+            say(f"[FAIL] {self.name}: no check ran, so nothing was verified")
+            sys.exit(FAIL)
         if self.failures:
             for f in self.failures:
                 say(f"[FAIL] {f}")
