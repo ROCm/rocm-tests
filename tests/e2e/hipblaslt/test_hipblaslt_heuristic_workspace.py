@@ -14,7 +14,6 @@ in the output; no fatal library errors in stderr. Runs on gfx942, gfx950 and gfx
 
 from __future__ import annotations
 
-import os
 import re
 
 import pytest
@@ -47,26 +46,13 @@ _FATAL_STDERR_PATTERNS = [
 @pytest.mark.usefixtures("hipblaslt_heuristic_workspace_supported")
 def test_hipblaslt_heuristic_workspace_constraint(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     hipblaslt_heuristic_tensile_lib_path: str,
     hipblaslt_heuristic_workspace_binary: str,
 ):
     """Validate hipBLASLt heuristic workspace constraint is respected."""
-    if os.name == "nt":
-        # cmd.exe: no ``env`` command and no LD_LIBRARY_PATH. The runtime DLLs are
-        # copied next to the binary by the build, and the SDK ``bin`` is on PATH.
-        command = (
-            f'set "HIPBLASLT_TENSILE_LIBPATH={hipblaslt_heuristic_tensile_lib_path}"'
-            f' && "{hipblaslt_heuristic_workspace_binary}"'
-        )
-    else:
-        ld = ld_path["LD_LIBRARY_PATH"]
-        command = (
-            f"env LD_LIBRARY_PATH={ld}"
-            f" HIPBLASLT_TENSILE_LIBPATH={hipblaslt_heuristic_tensile_lib_path}"
-            f" {hipblaslt_heuristic_workspace_binary}"
-        )
-    result = target_executor.run(command)
+    env = {"HIPBLASLT_TENSILE_LIBPATH": hipblaslt_heuristic_tensile_lib_path}
+    result = target_executor.run(binary_cmd(hipblaslt_heuristic_workspace_binary, env=env))
     assert result.ok, (
         f"hipblaslt_heuristic_workspace failed (exit={result.exit_code}):\n"
         f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:2000]}"
