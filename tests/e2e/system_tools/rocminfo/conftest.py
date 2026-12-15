@@ -66,7 +66,8 @@ def rocminfo_run(target_executor, rock_dir, _rocminfo_cache) -> dict:
             install_packages(target_executor, ["kmod"])
         rocminfo = shlex.quote(str(PurePosixPath(rock_dir) / "bin" / "rocminfo"))
         binary_found = target_executor.run(f"test -x {rocminfo}").ok
-        result = target_executor.run(f"{rocminfo} 2>&1")
+        # Unmasked so every GPU is listed; rocminfo only reads, so no other slot is held.
+        result = target_executor.run(f"env -u ROCR_VISIBLE_DEVICES {rocminfo} 2>&1")
         output = (result.stdout or "") + (result.stderr or "")
         logger.info("rocminfo exit=%s, %d output lines", result.exit_code, len(output.splitlines()))
         _rocminfo_cache.update(

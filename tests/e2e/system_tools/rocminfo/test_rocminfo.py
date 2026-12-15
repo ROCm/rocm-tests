@@ -14,7 +14,8 @@ Runs ``rocminfo`` once with every GPU visible and reports one case per check:
 - An L2 cache size is printed for at least every GPU agent.
 
 stdout and stderr are parsed together; the exit code is not checked.
-ci.nightly, layer.runtime, and os.linux are auto-injected via CATEGORY_PROFILES.
+hw.gpu, ci.nightly, layer.runtime, and os.linux are auto-injected via CATEGORY_PROFILES.
+The test holds one GPU slot, but rocminfo runs unmasked and lists every GPU.
 """
 
 import pytest
@@ -45,8 +46,6 @@ def _passes(case: str, run: dict) -> bool:
     return bool(info["l2_cache_size"]) and len(info["l2_cache_size"]) >= len(info["gpu_marketing_names"])
 
 
-@pytest.mark.hw.multi_gpu  # type: ignore[attr-defined]  # Every GPU on the node. Overrides the profile hw.gpu.
-@pytest.mark.gpu_count("all")
 @pytest.mark.runtime.fast  # type: ignore[attr-defined]
 @pytest.mark.parametrize("case", [_EXECUTE, _DEVICE_TYPE, _GFX_NAME, _VENDOR, _NO_GPU, _L2])
 def test_rocminfo(case, rocminfo_run):
