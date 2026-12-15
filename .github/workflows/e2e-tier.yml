@@ -56,7 +56,7 @@ on:
       runs_on:
         description: 'Runner label (see runs_on in testplan.ini)'
         type: string
-        default: linux-gfx942-1gpu-ossci-rocm
+        default: linux-mi355-1gpu-ossci-rocm
 
       tier:
         description: 'pytest --tier: CI tier plus every smaller tier (rl.<tier>/rs.<tier> for one component only)'
