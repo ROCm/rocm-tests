@@ -28,6 +28,7 @@ import logging
 import os
 import pathlib
 import re
+import shutil
 
 import pytest
 
@@ -38,9 +39,11 @@ logger = logging.getLogger(__name__)
 
 # Upstream AMD ROCm High-Performance Linpack benchmark.
 _ROCHPL_URL = "https://github.com/ROCm/rocHPL"
-# Track "main" by default; pin a known-good branch/tag/commit with ROCHPL_REF
-# when reproducibility is required.
-_DEFAULT_ROCHPL_REF = "main"
+# Pin to v7.1.0 -- the latest stable release (Sep 2026), validated with ROCm 10.x.
+# "main" has a regression where HPL_pdlamch returns eps=0 on gfx942/gfx950 with
+# ROCm 10.3, making every residual check produce inf. Override with ROCHPL_REF env
+# var when a different ref is needed.
+_DEFAULT_ROCHPL_REF = "v7.1.0"
 _ROCHPL_REF = os.environ.get("ROCHPL_REF", _DEFAULT_ROCHPL_REF)
 
 # install.sh drops the launcher wrapper here on success -- used for idempotency.
@@ -105,6 +108,47 @@ def _run_build_step(cmd: str, *, cmake_executor, timeout: float, label: str, log
             f"rocHPL {label} failed locally (exit={result.exit_code}). Full log: {log_path}\n"
             f"stdout tail: {result.stdout[-4000:]}\nstderr tail: {result.stderr[-2000:]}"
         )
+
+
+def _patch_rochpl_cmake_arch(rochpl_dir, gpu_arch: str, cmake_executor) -> None:
+    """Patch rocHPL's CMakeLists.txt after clone to inject a GPU arch fallback.
+
+    ROCMCheckTargetIds populates DEFAULT_AMDGPU_TARGETS via rocm_agent_enumerator.
+    When no GPU is visible at cmake configure time the variable is empty and cmake
+    fails with "HIP_ARCHITECTURES is empty for target rochpl". install.sh has no
+    --gpu-arch flag and wipes build/ before cmake runs, so patching the source
+    CMakeLists.txt is the only reliable injection point.
+    The patch is idempotent: guarded by a marker comment.
+    """
+    cmake_file = f"{rochpl_dir}/CMakeLists.txt"
+    marker = "# rocm-tests gpu-arch override"
+    override = (
+        f"\n{marker}\n" f"if(NOT DEFAULT_AMDGPU_TARGETS)\n" f'  set(DEFAULT_AMDGPU_TARGETS "{gpu_arch}")\n' f"endif()\n"
+    )
+    if cmake_executor is None:
+        with open(cmake_file) as fh:
+            content = fh.read()
+        if marker not in content:
+            content = content.replace(
+                "set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES",
+                override + "set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES",
+            )
+            with open(cmake_file, "w") as fh:
+                fh.write(content)
+            logger.info("rocHPL: patched CMakeLists.txt with DEFAULT_AMDGPU_TARGETS=%s", gpu_arch)
+    else:
+        probe = cmake_executor.run(f"grep -q '{marker}' {cmake_file}", timeout=15.0)
+        if not probe.ok:
+            sed_cmd = (
+                f"sed -i 's|set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES"
+                f"|{marker}\\n"
+                f"if(NOT DEFAULT_AMDGPU_TARGETS)\\n"
+                f'  set(DEFAULT_AMDGPU_TARGETS \\"{gpu_arch}\\")\\n'
+                f"endif()\\n"
+                f"set_target_properties(rochpl PROPERTIES HIP_ARCHITECTURES|' {cmake_file}"
+            )
+            cmake_executor.run(sed_cmd, timeout=15.0)
+            logger.info("rocHPL: patched CMakeLists.txt (remote) with DEFAULT_AMDGPU_TARGETS=%s", gpu_arch)
 
 
 @pytest.fixture(scope="session")
@@ -177,6 +221,22 @@ def rochpl_build(
 
         log_dir = os.path.join(framework_config.framework.artifact_dir, "rochpl")
         os.makedirs(log_dir, exist_ok=True)
+
+        # Remove any stale build tree so CMake starts with a clean slate.
+        # A leftover CMakeCache.txt from a previous ROCm version causes cmake
+        # generate to fail with "HIP_ARCHITECTURES is empty".
+        if cmake_executor is None and os.path.isdir(build_dir):
+            logger.info("rocHPL: removing stale build dir %s before rebuild", build_dir)
+            shutil.rmtree(build_dir)
+        elif cmake_executor is not None:
+            cmake_executor.run(f"rm -rf {build_dir}", timeout=30.0)
+
+        # Patch CMakeLists.txt to inject the GPU arch when DEFAULT_AMDGPU_TARGETS
+        # would otherwise be empty (rocm_agent_enumerator finds no GPU at configure
+        # time). install.sh has no --gpu-arch flag and wipes build/ before cmake runs,
+        # so the only reliable injection point is the source CMakeLists.txt itself.
+        if gpu_arch:
+            _patch_rochpl_cmake_arch(rochpl_dir, gpu_arch, cmake_executor)
 
         # install.sh runs cmake configure + build under the hood. --with-rocm and
         # --with-mpi point it at this session's ROCm and MPI toolchains. Parallelism

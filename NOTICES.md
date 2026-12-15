@@ -15,6 +15,19 @@ notices below are provided for attribution.
 The MIT License text is reproduced at the repository link above.
 No CoralGemm source files are committed to this repository.
 
+## Orochi
+
+- **Repository:** https://github.com/GPUOpen-LibrariesAndSDKs/Orochi.git
+- **License:** MIT
+- **Copyright (c):** 2022 Advanced Micro Devices, Inc.
+- **Used by:** `tests/e2e/system_tools/orochi/` (cloned at runtime; see the
+  `orochi_scripts_dir` fixture in `tests/e2e/system_tools/orochi/conftest.py`).
+
+The Orochi sources are fetched and built during test execution to validate
+runtime dynamic loading behavior against the ROCm install under test. No Orochi
+source files are redistributed as part of this repository; only the pytest
+harness is checked in here.
+
 ## HeCBench
 
 - Used by: `tests/e2e/compiler/hecbench/` (cloned at runtime; see the

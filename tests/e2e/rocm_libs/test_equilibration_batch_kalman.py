@@ -23,21 +23,21 @@ import pytest
 from tests.e2e.rocm_libs._workload import solver_workload
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.medium
 def test_equilibration_batch_kalman(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     equilibration_batch_kalman_binary: str,
     rocblas_library_guard,
     workload_scale: str,
 ):
     """Validate the rocSOLVER equilibration/batch/Kalman triple workflow."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     # Size knob via workload_scale (--size/--nrhs/--batch/--streams/--m); the pass
     # criteria below are identical regardless of size.
     wl = solver_workload("equilibration_batch_kalman", workload_scale)
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} {equilibration_batch_kalman_binary} {wl.args}",
+        binary_cmd(equilibration_batch_kalman_binary, wl.args),
         timeout=wl.timeout,
     )
     assert result.ok, (
