@@ -26,7 +26,7 @@
 #
 # Push trigger (bootstrap): workflow_dispatch only works once this file is on the
 # default branch, so a push to the feature branch that changes this file starts a
-# run with the fallback values below (MI325, tier=standard, TheRock CI run
+# run with the fallback values below (MI355, tier=standard, TheRock CI run
 # 49142134558). Remove the push trigger once the workflow is on main.
 
 name: ROCm Tier Tests
@@ -79,17 +79,17 @@ on:
       name:
         description: 'Platform display name'
         type: string
-        default: linux-gfx94x-MI325
+        default: linux-gfx950-MI355
 
       artifact_group:
         description: 'TheRock artifact group (e.g. gfx94X-dcgpu, gfx950-dcgpu)'
         type: string
-        default: gfx94X-dcgpu
+        default: gfx950-dcgpu
 
       gpu_arch:
         description: 'TheRock artifact family name for --amdgpu-targets (e.g. gfx942, gfx110X-all)'
         type: string
-        default: gfx942
+        default: gfx950
 
       compiler_gpu_arch:
         description: 'Concrete LLVM chip for --gpu-arch / hipcc when gpu_arch is a family alias (e.g. gfx1100). Defaults to gpu_arch.'
@@ -103,13 +103,13 @@ permissions:
 jobs:
   e2e_tier:
     # inputs.* are empty on push; the || fallbacks supply the push-run values.
-    name: "${{ inputs.name || 'linux-gfx94x-MI325' }} — tier ${{ inputs.tier || 'standard' }}"
+    name: "${{ inputs.name || 'linux-gfx950-MI355' }} — tier ${{ inputs.tier || 'standard' }}"
     uses: ./.github/workflows/e2e-tests.yml
     with:
-      name:               ${{ inputs.name || 'linux-gfx94x-MI325' }}
-      runs_on:            ${{ inputs.runs_on || 'linux-gfx942-1gpu-ossci-rocm' }}
-      artifact_group:     ${{ inputs.artifact_group || 'gfx94X-dcgpu' }}
-      gpu_arch:           ${{ inputs.gpu_arch || 'gfx942' }}
+      name:               ${{ inputs.name || 'linux-gfx950-MI355' }}
+      runs_on:            ${{ inputs.runs_on || 'linux-mi355-1gpu-ossci-rocm' }}
+      artifact_group:     ${{ inputs.artifact_group || 'gfx950-dcgpu' }}
+      gpu_arch:           ${{ inputs.gpu_arch || 'gfx950' }}
       compiler_gpu_arch:  ${{ inputs.compiler_gpu_arch || '' }}
       tier:               ${{ inputs.tier || 'standard' }}
       source_repo:        ${{ inputs.source_repo || 'ROCm/TheRock' }}
