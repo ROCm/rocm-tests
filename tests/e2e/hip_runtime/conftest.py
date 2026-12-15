@@ -196,11 +196,11 @@ def hip_invalid_codeobject_load_run(
     hip_invalid_codeobject_load_binary: str,
     _hip_invalid_codeobject_load_cache: dict,
 ) -> dict:
-    """Run every sub-test in one process, once per session.
+    """Run every sub-test in one process; the result is cached per worker process for the session.
 
     Returns ``cases`` (case name -> its stdout lines, from its ``[RUN ]`` line
-    up to the next one) and ``failures`` (the ``FAIL:`` lines from stderr).
-    The exit status is logged only; each case is judged by its own lines.
+    up to the next one), ``failures`` (the ``FAIL:`` lines from stderr), and
+    ``exit_code``.
     """
     if not _hip_invalid_codeobject_load_cache:
         ld = ld_path["LD_LIBRARY_PATH"]
@@ -221,7 +221,9 @@ def hip_invalid_codeobject_load_run(
             elif current is not None:
                 cases[current].append(line)
         _hip_invalid_codeobject_load_cache.update(
-            cases=cases, failures=[line.strip() for line in stderr.splitlines() if "FAIL:" in line]
+            cases=cases,
+            failures=[line.strip() for line in stderr.splitlines() if "FAIL:" in line],
+            exit_code=result.exit_code,
         )
     return _hip_invalid_codeobject_load_cache
 
