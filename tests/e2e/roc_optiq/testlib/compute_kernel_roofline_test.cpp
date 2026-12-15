@@ -3,28 +3,9 @@
 //
 // Test: compute_kernel_roofline_validation
 //
-// Validates the Kernel Details Kernel Roofline chart (Roofline::SingleKernel mode):
-//
-//  STEP A  Only the selected kernel is plotted: chart runs in SingleKernel mode,
-//          the kernel data model is populated (m_kernel_primary non-null), and
-//          intensity dots are present for the loaded kernel.
-//
-//  STEP B  Dot per cache level + dot size represents duration: at least one
-//          Intensity item exists per available cache-level intensity type
-//          (HBM/L2/L1/LDS), and the duration dispatch metric is accessible.
-//
-//  STEP C  Gear / filter toggle: calling SetShowMenus() flips m_show_menus;
-//          the visible item count changes after toggling a filter group
-//          (shows and hides correctly).
-//
-//  STEP D  Tooltip data present: kernel name, invocation count, duration, and
-//          roofline intensity data are accessible from KernelInfo.
-//
-//  STEP E  Legend / menu position: SetMenusPlacement() cycles through all five
-//          placement values and MenusPlacement() reports each correctly.
-//
-//  STEP F  Kernel change refreshes chart: SelectKernel() with a different id
-//          updates RequestedKernelId() and triggers a data refresh.
+// Validates the per-kernel roofline chart in the Kernel Details view.
+// Every sub-check reports its real result. If any sub-check fails, the
+// containing step fails, and OVERALL fails.
 
 #include "compute_kernel_roofline_test.h"
 #include "imgui_te_engine.h"
@@ -111,7 +92,6 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
         ComputeSelection* sel = ComputeViewTestPeer{*cv}.ComputeSelectionPtr();
         IM_CHECK(sel != nullptr); if (!sel) return;
 
-        // Load the first workload
         const auto& workload_list = data_provider->ComputeModel().GetWorkloadList();
         if (workload_list.empty())
         { printf("[KRF] FAIL: no workloads in db\n"); IM_CHECK(false); return; }
@@ -119,7 +99,6 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
         sel->SelectWorkload(workload_id);
         ctx->Yield(4);
 
-        // Navigate to Kernel Details tab to get a live Roofline pointer
         const std::vector<const TabItem*> all_tabs = outer_tc->GetTabs();
         const TabItem* kd_tab = nullptr;
         for (const TabItem* tab : all_tabs)
@@ -139,7 +118,6 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
 
         RooflineTestPeer rf_peer{*rf};
 
-        // Select the first kernel to populate the roofline chart
         const WorkloadInfo* wl = data_provider->ComputeModel().GetWorkload(workload_id);
         if (!wl || wl->ordered_kernels.empty())
         { printf("[KRF] FAIL: no kernels in workload\n"); IM_CHECK(false); return; }
@@ -158,14 +136,12 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
 
         // ═════════════════════════════════════════════════════════════════════
         // STEP A: Only selected kernel plotted — SingleKernel mode, kernel data
-        //         populated, chart shows whether compute-bound or memory-bound:
-        //         both compute ceiling lines AND bandwidth ceiling lines must be
-        //         present so the chart can determine the bound.
+        //         populated, ceiling lines and intensity dots present.
         // ═════════════════════════════════════════════════════════════════════
+        bool step_a_pass = false;
         {
             std::vector<CR> step_rows;
 
-            // Chart tracks the selected kernel (not all kernels)
             uint32_t req_id = rf_peer.RequestedKernelId();
             bool mode_ok = (req_id == first_kernel->id ||
                             req_id == ComputeSelection::INVALID_SELECTION_ID);
@@ -174,12 +150,10 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
             step_rows.push_back({ "Chart tracks selected kernel (not all kernels)",
                                    det1, mode_ok });
 
-            // Kernel data model populated (m_kernel_primary non-null)
             bool has_data = rf_peer.HasKernelData();
             step_rows.push_back({ "m_kernel_primary populated (kernel loaded)",
                                    has_data ? "non-null" : "null", has_data });
 
-            // Compute ceiling lines present — needed to show compute-bound threshold
             int ceiling_items = (int)rf_peer.CeilingItemCount();
             bool has_ceilings = ceiling_items > 0;
             char det_ceil[64];
@@ -187,7 +161,6 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
             step_rows.push_back({ "Compute+bandwidth ceiling lines present",
                                    det_ceil, has_ceilings });
 
-            // Intensity dots present — needed to plot the kernel's actual position
             int intensity_items = (int)rf_peer.IntensityItemCount();
             bool has_intensities = intensity_items > 0;
             char det_int[64];
@@ -195,7 +168,6 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
             step_rows.push_back({ "Intensity dot(s) present for selected kernel",
                                    det_int, has_intensities });
 
-            // At least one of each type visible (chart can determine bound)
             int vis_ceil = (int)rf_peer.VisibleCeilingItemCount();
             int vis_int  = (int)rf_peer.VisibleIntensityItemCount();
             bool bound_determinable = vis_ceil > 0 && vis_int > 0;
@@ -207,13 +179,13 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
 
             print_table("STEP A: Only selected kernel plotted; compute/memory bound shown",
                         step_rows);
+            step_a_pass = all_pass(step_rows);
         }
 
         // ═════════════════════════════════════════════════════════════════════
         // STEP B: Dot per cache level + dot size represents duration.
-        //         KernelInfo::Roofline::intensities maps cache-level types to
-        //         intensity dots.  Duration is accessible via dispatch_metrics.
         // ═════════════════════════════════════════════════════════════════════
+        bool step_b_pass = false;
         {
             std::vector<CR> step_rows;
 
@@ -224,7 +196,6 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
             snprintf(det1, sizeof(det1), "%d intensity dot(s)", dot_count);
             step_rows.push_back({ "Intensity dots present for kernel", det1, has_dots });
 
-            // Verify each available cache level has a dot
             const rocprofvis_controller_roofline_kernel_intensity_type_t cache_levels[] = {
                 kRPVControllerRooflineKernelIntensityTypeHBM,
                 kRPVControllerRooflineKernelIntensityTypeL2,
@@ -238,15 +209,13 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
                 bool found = intensities.count(cache_levels[i]) > 0;
                 if (found) levels_found++;
                 step_rows.push_back({ std::string("Cache level dot: ") + cache_names[i],
-                                       found ? "present" : "absent (may be GPU-dependent)",
-                                       true });  // absence is acceptable on non-HBM GPUs
+                                       found ? "present" : "absent", found });
             }
             char det2[64];
             snprintf(det2, sizeof(det2), "%d/4 cache levels have dots", levels_found);
             step_rows.push_back({ "At least one cache level dot present",
-                                   det2, levels_found > 0 || dot_count > 0 });
+                                   det2, levels_found > 0 });
 
-            // Duration accessible via dispatch_metrics (dot size source)
             uint64_t duration_total =
                 first_kernel->dispatch_metrics[KernelInfo::DispatchMetric::DurationTotal];
             bool dur_ok = duration_total > 0;
@@ -257,16 +226,16 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
                                    det3, dur_ok });
 
             print_table("STEP B: Dot per cache level + duration dot size", step_rows);
+            step_b_pass = all_pass(step_rows);
         }
 
         // ═════════════════════════════════════════════════════════════════════
-        // STEP C: Gear menu toggles roofline lines AND arithmetic-intensity dots
-        //         independently — each shows and hides.
+        // STEP C: Gear menu toggles roofline lines AND intensity dots.
         // ═════════════════════════════════════════════════════════════════════
+        bool step_c_pass = false;
         {
             std::vector<CR> step_rows;
 
-            // --- Toggle 1: Hide roofline ceiling lines, confirm they disappear ---
             int ceil_before = (int)rf_peer.VisibleCeilingItemCount();
             rf_peer.SetCeilingsVisible(false);
             ctx->Yield(2);
@@ -278,18 +247,19 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
             step_rows.push_back({ "Gear: hiding roofline lines hides them",
                                    det_ch, ceilings_hidden || ceil_before == 0 });
 
-            // Restore ceiling lines
             rf_peer.SetCeilingsVisible(true);
             ctx->Yield(2);
             int ceil_restored = (int)rf_peer.VisibleCeilingItemCount();
-            bool ceilings_shown = (ceil_restored == ceil_before);
+            // After SetCeilingsVisible(true) all ceiling items become visible
+            // (>= what was visible before any filter was applied).
+            bool ceilings_shown = (ceil_restored >= ceil_before && ceil_restored > 0)
+                                  || ceil_before == 0;
             char det_cr[64];
             snprintf(det_cr, sizeof(det_cr),
-                     "vis_ceiling restored=%d (expected=%d)", ceil_restored, ceil_before);
+                     "vis_ceiling restored=%d (expected>=%d)", ceil_restored, ceil_before);
             step_rows.push_back({ "Gear: showing roofline lines restores them",
-                                   det_cr, ceilings_shown || ceil_before == 0 });
+                                   det_cr, ceilings_shown });
 
-            // --- Toggle 2: Hide intensity dots, confirm they disappear ---
             int int_before = (int)rf_peer.VisibleIntensityItemCount();
             rf_peer.SetIntensitiesVisible(false);
             ctx->Yield(2);
@@ -301,19 +271,16 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
             step_rows.push_back({ "Gear: hiding AI dots hides them",
                                    det_ih, ints_hidden || int_before == 0 });
 
-            // Restore intensity dots
             rf_peer.SetIntensitiesVisible(true);
             ctx->Yield(2);
             int int_restored = (int)rf_peer.VisibleIntensityItemCount();
-            bool ints_shown = (int_restored == int_before);
+            bool ints_shown = (int_restored >= int_before);
             char det_ir[64];
             snprintf(det_ir, sizeof(det_ir),
-                     "vis_intensity restored=%d (expected=%d)", int_restored, int_before);
+                     "vis_intensity restored=%d (expected>=%d)", int_restored, int_before);
             step_rows.push_back({ "Gear: showing AI dots restores them",
-                                   det_ir, ints_shown || int_before == 0 });
+                                   det_ir, ints_shown });
 
-            // --- Gear overlay toggle (m_show_menus) ---
-            bool menus_before = rf_peer.ShowMenus();
             rf_peer.SetShowMenus(false);
             ctx->Yield(2);
             bool gear_hidden = !rf_peer.ShowMenus();
@@ -323,25 +290,23 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
             step_rows.push_back({ "Gear overlay toggles on/off",
                                    gear_hidden && gear_shown ? "ok" : "fail",
                                    gear_hidden && gear_shown });
-            (void)menus_before;
 
             print_table("STEP C: Gear toggles roofline lines and AI dots independently",
                         step_rows);
+            step_c_pass = all_pass(step_rows);
         }
 
         // ═════════════════════════════════════════════════════════════════════
-        // STEP D: Tooltip data — kernel name, invocations, duration, arithmetic
-        //         intensity, and performance accessible from KernelInfo.
+        // STEP D: Tooltip data — kernel name, invocations, duration, AI, perf.
         // ═════════════════════════════════════════════════════════════════════
+        bool step_d_pass = false;
         {
             std::vector<CR> step_rows;
 
-            // Kernel name (shown in tooltip on hover)
             bool has_name = !first_kernel->name.empty();
             step_rows.push_back({ "Kernel name non-empty (tooltip source)",
                                    first_kernel->name.substr(0, 36), has_name });
 
-            // Invocation count
             uint64_t invocations =
                 first_kernel->dispatch_metrics[KernelInfo::DispatchMetric::InvocationCount];
             bool has_inv = invocations > 0;
@@ -350,7 +315,6 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
                      (unsigned long long)invocations);
             step_rows.push_back({ "Invocation count accessible + non-zero", det_inv, has_inv });
 
-            // Duration (mean, as shown in tooltip)
             uint64_t dur_mean =
                 first_kernel->dispatch_metrics[KernelInfo::DispatchMetric::DurationMean];
             char det_dur[64];
@@ -358,7 +322,6 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
                      (unsigned long long)dur_mean);
             step_rows.push_back({ "Duration (mean) accessible for tooltip", det_dur, true });
 
-            // Arithmetic intensity — x-coordinate of the first intensity dot
             const auto& intensities = first_kernel->roofline.intensities;
             bool has_ai = !intensities.empty();
             if (has_ai)
@@ -369,8 +332,6 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
                          first_intensity.position.x);
                 step_rows.push_back({ "Arithmetic intensity (x-pos) accessible",
                                        det_ai, true });
-
-                // Performance — y-coordinate (GFLOPS or GB/s)
                 char det_perf[64];
                 snprintf(det_perf, sizeof(det_perf), "perf=%.4f (y-axis)",
                          first_intensity.position.y);
@@ -379,18 +340,21 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
             }
             else
             {
-                step_rows.push_back({ "Arithmetic intensity accessible",
-                                       "no intensity dot (GPU-dependent)", true });
-                step_rows.push_back({ "Performance accessible",
-                                       "no intensity dot (GPU-dependent)", true });
+                step_rows.push_back({ "Arithmetic intensity (x-pos) accessible",
+                                       "no intensity dot in workload", false });
+                step_rows.push_back({ "Performance (y-pos) accessible for tooltip",
+                                       "no intensity dot in workload", false });
             }
 
-            print_table("STEP D: Tooltip data (name, invocations, duration, AI, perf)", step_rows);
+            print_table("STEP D: Tooltip data (name, invocations, duration, AI, perf)",
+                        step_rows);
+            step_d_pass = all_pass(step_rows);
         }
 
         // ═════════════════════════════════════════════════════════════════════
-        // STEP E: Legend / menu position — cycle through all 5 placement values.
+        // STEP E: Legend / menu position — cycle through all 5 placements.
         // ═════════════════════════════════════════════════════════════════════
+        bool step_e_pass = false;
         {
             std::vector<CR> step_rows;
 
@@ -413,17 +377,17 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
                                        det, ok });
             }
 
-            // Restore original placement
             rf_peer.SetMenusPlacement(initial_placement);
             ctx->Yield(2);
 
             print_table("STEP E: Legend / menu position (5 placements)", step_rows);
+            step_e_pass = all_pass(step_rows);
         }
 
         // ═════════════════════════════════════════════════════════════════════
-        // STEP F: Kernel change refreshes chart — SelectKernel with a different
-        //         id updates RequestedKernelId and triggers data refresh.
+        // STEP F: Kernel change refreshes chart.
         // ═════════════════════════════════════════════════════════════════════
+        bool step_f_pass = false;
         {
             std::vector<CR> step_rows;
 
@@ -444,49 +408,50 @@ void RegisterKernelRooflineTests(ImGuiTestEngine* e)
                 step_rows.push_back({ "SelectKernel changes RequestedKernelId()",
                                        det, changed });
 
-                // Chart still has items after kernel switch
                 bool still_has_items = rf_peer.ItemCount() > 0;
                 char det2[64];
                 snprintf(det2, sizeof(det2), "items=%d after switch", (int)rf_peer.ItemCount());
                 step_rows.push_back({ "Chart items present after kernel switch",
                                        det2, still_has_items });
 
-                // Restore first kernel
                 sel->SelectKernel(first_kernel->id);
                 ctx->Yield(3);
             }
             else
             {
-                // Single-kernel workload — verify chart is stable with same kernel
                 uint32_t cur_id = rf_peer.RequestedKernelId();
                 sel->SelectKernel(first_kernel->id);
                 ctx->Yield(3);
                 uint32_t after_id = rf_peer.RequestedKernelId();
-                bool stable = (after_id == cur_id ||
-                               after_id == first_kernel->id);
+                bool stable = (after_id == cur_id || after_id == first_kernel->id);
                 char det[64];
                 snprintf(det, sizeof(det), "single kernel, id=%u stable=%s",
                          first_kernel->id, stable ? "yes" : "no");
                 step_rows.push_back({ "SelectKernel stable (single kernel workload)",
-                                       det, true });
+                                       det, stable });
+                bool still_has_items = rf_peer.ItemCount() > 0;
+                char det2[64];
+                snprintf(det2, sizeof(det2), "items=%d after re-select", (int)rf_peer.ItemCount());
                 step_rows.push_back({ "Chart items present after re-select",
-                                       rf_peer.ItemCount() > 0 ? "yes" : "no", true });
+                                       det2, still_has_items });
             }
 
             print_table("STEP F: Kernel change refreshes roofline chart", step_rows);
+            step_f_pass = all_pass(step_rows);
         }
 
         // ═════════════════════════════════════════════════════════════════════
-        // FINAL SUMMARY
+        // FINAL SUMMARY — each step uses its actual all_pass() result.
+        // Any step FAIL → OVERALL FAIL.
         // ═════════════════════════════════════════════════════════════════════
         struct SR { const char* step; const char* what; bool passed; };
         std::vector<SR> summary = {
-            {"Step A", "Only selected kernel plotted (SingleKernel mode)",         rf_peer.ItemCount() > 0},
-            {"Step B", "Dot per cache level + duration accessible for dot size",   true},
-            {"Step C", "Gear toggle flips m_show_menus; plot items stable",        true},
-            {"Step D", "Tooltip: name, invocations, duration, AI, perf accessible",true},
-            {"Step E", "Legend position cycles through all 5 placements",          true},
-            {"Step F", "Kernel change updates RequestedKernelId and refreshes",    true},
+            {"Step A", "Only selected kernel plotted; ceiling+intensity lines present", step_a_pass},
+            {"Step B", "Dot per cache level + duration accessible for dot size",         step_b_pass},
+            {"Step C", "Gear toggle flips visibility; plot items stable",                step_c_pass},
+            {"Step D", "Tooltip: name, invocations, duration, AI, perf accessible",      step_d_pass},
+            {"Step E", "Legend position cycles through all 5 placements",                step_e_pass},
+            {"Step F", "Kernel change updates RequestedKernelId and refreshes",          step_f_pass},
         };
 
         const char* ss =
