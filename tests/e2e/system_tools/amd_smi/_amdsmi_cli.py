@@ -189,6 +189,12 @@ class SmiHost:
         return "MI300A" in cpu.upper()
 
     @functools.cached_property
+    def apu(self) -> bool:
+        """An APU other than MI300A (for example Strix Halo): rocminfo shows APU memory for the GPU."""
+        memory = self.agents[0].get("Memory Properties", "") if self.agents else ""
+        return "APU" in memory and not self.mi300a
+
+    @functools.cached_property
     def rocm_version(self) -> tuple[int, ...]:
         try:
             records = json.loads(self.stdout("version --json"))

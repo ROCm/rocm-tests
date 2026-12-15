@@ -315,10 +315,13 @@ def test_amdsmi_bm_monitor(smi_host: SmiHost, smi_tmp_dir: str, subtest: str):
 
 # --- Cross-checks and ASIC-specific subtests ----------------------------------------
 
-_DRIVER_VERSION_RE = (
+_DRIVER_VERSION_PREFIX = (
     r"AMDSMI Tool:\s\d+.\d+.\d+.*\sAMDSMI Library version:\s\d+.\d+.\d+.*"
-    r"\sROCm version:\s\d+.\d+.\d+\s.*\samdgpu version:\s\d+.\d+.\d+.*"
+    r"\sROCm version:\s\d+.\d+.\d+\s.*\samdgpu version:\s"
 )
+_DRIVER_VERSION_RE = _DRIVER_VERSION_PREFIX + r"\d+.\d+.\d+.*"
+# The in-box amdgpu driver of an APU reports no version.
+_APU_DRIVER_VERSION_RE = _DRIVER_VERSION_PREFIX + r"(?:\d+.\d+.\d+|N/A).*"
 
 
 def _gfx_version(h: SmiHost, _tmp: str) -> _Result:
@@ -335,7 +338,8 @@ def _gfx_version(h: SmiHost, _tmp: str) -> _Result:
 
 def _driver_version(h: SmiHost, _tmp: str) -> _Result:
     outs = [h.text("version"), h.text("version -g")]
-    return all(re.search(_DRIVER_VERSION_RE, out) for out in outs), "\n".join(outs)
+    pattern = _APU_DRIVER_VERSION_RE if h.apu else _DRIVER_VERSION_RE
+    return all(re.search(pattern, out) for out in outs), "\n".join(outs)
 
 
 def _passthrough(h: SmiHost, _tmp: str) -> _Result:
@@ -367,8 +371,11 @@ def _static_clock_soc(h: SmiHost, _tmp: str) -> _Result:
     return level, out
 
 
-def _metric_values(flag: str) -> _Check:
-    """Every field of ``metric <flag>`` on each physical GPU has a value; MIN_CLK <= MAX_CLK per clock."""
+def _metric_values(flag: str, allow_na: bool = False) -> _Check:
+    """Every field of ``metric <flag>`` on each physical GPU has a value; MIN_CLK <= MAX_CLK per clock.
+
+    With ``allow_na``, N/A (a field the GPU does not support) is not a failure.
+    """
 
     def check(h: SmiHost, _tmp: str) -> _Result:
         out = h.text(f"metric {flag}")
@@ -386,7 +393,8 @@ def _metric_values(flag: str) -> _Check:
                     domain = key
                     continue
                 if not has_value(value):
-                    problems.append(f"GPU {gpu} {domain} {key}: {value.strip()!r}")
+                    if not allow_na:
+                        problems.append(f"GPU {gpu} {domain} {key}: {value.strip()!r}")
                 elif key in ("MIN_CLK", "MAX_CLK"):
                     clocks.setdefault(domain, {})[key] = int(value.split()[0])
             problems += [
@@ -470,7 +478,8 @@ _CROSSCHECKS: dict[str, tuple[Callable[[SmiHost], str | None] | None, _Check]] =
     "AMDSMI_static_clock": (None, _static_clock),
     "AMDSMI_static_clock_SOC": (None, _static_clock_soc),
     "AMDSMI_metric_c": (_not_mi300x_mi325x, _metric_values("-c")),
-    "AMDSMI_metric_P": (_not_mi300x_mi325x, _metric_values("-P")),
+    # PCIe fields a GPU does not support read N/A (bandwidth on gfx950, every field on an APU).
+    "AMDSMI_metric_P": (_not_mi300x_mi325x, _metric_values("-P", allow_na=True)),
     "amdsmi_PLDM": (_pldm_asic, _pldm),
     "amd_smi_voltage_vddboard": (_mi300x, _vddboard),
     "AMDSMI_cpu_affinity": (_mi3xx, _affinity("cpu_affinity")),
@@ -542,23 +551,36 @@ _MONITOR_VS_METRIC = {
     "AMDSMI_monitor_without_workload": "monitor --json",
     "AMDSMI_monitor_without_workload_with_arguments": "monitor -ptumndevr --json",
 }
+_MONITOR_VS_METRIC_READS = 3
 
 
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("subtest", sorted(_MONITOR_VS_METRIC))
 def test_amdsmi_bm_monitor_vs_metric(smi_host: SmiHost, subtest: str):
-    """Without a workload, ``monitor --json`` of every physical GPU matches ``metric`` read after it."""
+    """Without a workload, ``monitor --json`` of every physical GPU matches ``metric`` read after it.
+
+    Idle values move between the two reads, so the pair is read up to 3 times; one agreeing pair passes.
+    """
     h = smi_host
+    if h.apu:
+        pytest.skip(f"{subtest}: amd-smi metric --clock has no CLK values on an APU")
     command = _MONITOR_VS_METRIC[subtest]
-    data = json.loads(h.stdout(command))
-    metrics = {gpu: _metric_readings(h, gpu) for gpu in h.physical}
-    unread = [gpu for gpu, values in metrics.items() if not values]
-    assert not unread, f"{subtest}: cannot read amd-smi metric of GPU(s) {unread}"
-    problems = []
-    for gpu in h.physical:
-        shown = rules.monitor_values(data[gpu], rules.METRIC_KEYS)
-        problems += [f"GPU {gpu} {p}" for p in rules.monitor_matches_metric(shown, metrics[gpu])]
-    assert not problems, f"{subtest}: amd-smi {command} disagrees with metric:\n" + "\n".join(problems)
+    problems: list[str] = []
+    for _ in range(_MONITOR_VS_METRIC_READS):
+        data = json.loads(h.stdout(command))
+        metrics = {gpu: _metric_readings(h, gpu) for gpu in h.physical}
+        unread = [gpu for gpu, values in metrics.items() if not values]
+        assert not unread, f"{subtest}: cannot read amd-smi metric of GPU(s) {unread}"
+        problems = []
+        for gpu in h.physical:
+            shown = rules.monitor_values(data[gpu], rules.METRIC_KEYS)
+            problems += [f"GPU {gpu} {p}" for p in rules.monitor_matches_metric(shown, metrics[gpu])]
+        if not problems:
+            return
+    pytest.fail(
+        f"{subtest}: amd-smi {command} disagrees with metric in {_MONITOR_VS_METRIC_READS} reads (last read):\n"
+        + "\n".join(problems)
+    )
 
 
 # --- Subtests under an RVS workload --------------------------------------------------

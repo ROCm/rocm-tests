@@ -20,7 +20,8 @@ GPU_HEADER_RES = (re.compile(r"GPU:\s+(\d+)"), re.compile(r"GPU\s+(\d+):"))
 MONITOR_HEADER_RE = r"GPU\s+NAME\s+PID\s+GTT_MEM\s+CPU_MEM\s+VRAM_MEM\s+MEM_USG\s+CU%\s+SDMA\s+EVICT"
 MONITOR_LOG_HEADER_RE = r"\s*TIMESTAMP\s+GPU\s+NAME\s+PID\s+GTT_MEM\s+CPU_MEM\s+VRAM_MEM\s+MEM_USG\s+CU%\s+SDMA\s+EVICT"
 MONITOR_LOG_TEMP_HEADER_RE = r"\s*TIMESTAMP\s+GPU\s+XCP\s+GPU_T\s+MEM_T"
-MONITOR_LOG_TEMP_ROW_RE = r"\d+\s+\d+\s+\d+\s+\d+\s+°C\s+\d+\s+°C"
+# MEM_T may be N/A (no memory temperature sensor, as on an APU); GPU_T must be a number.
+MONITOR_LOG_TEMP_ROW_RE = r"\d+\s+\d+\s+\d+\s+\d+\s+°C\s+(?:\d+\s+°C|N/A)"
 # EVICT is in seconds ("6 s") from amd-smi 10.1, in milliseconds before.
 MONITOR_EVICT_TIME_RE = r"[\d.]+\s+(?:ms|s)"
 MONITOR_IDLE_ROW_RE = r"\d+\s+N/A\s+N/A\s+N/A\s+N/A\s+N/A\s+N/A\s+N/A\s+N/A\s+N/A"
@@ -340,10 +341,14 @@ def _joined(value) -> str:
 
 
 def _json_process(info: dict) -> dict[str, str]:
-    """Name and PID of a process record that has every memory, CU and evict field."""
+    """Name and PID of a process record that has every memory, CU and evict field.
+
+    ``cu_occupancy`` may be ``"N/A"`` (an APU does not report it).
+    """
     for value in (*(info["memory_usage"][key] for key in ("gtt_mem", "cpu_mem", "vram_mem")), info["mem_usage"]):
         value.values()
-    info["cu_occupancy"].values()
+    if info["cu_occupancy"] != "N/A":
+        info["cu_occupancy"].values()
     info["evicted_time"].values()
     return {"name": str(info["name"]), "pid": str(info["pid"])}
 
@@ -418,7 +423,8 @@ def monitor_csv_file_loaded(content: str) -> bool:
         return False
     header, rows = frames[0]
     columns = {name: [row[i] for row in rows] for i, name in enumerate(header)}
-    if any(name not in columns or _numbers(columns[name]) is None for name in _CSV_SUMMARY):
+    # A summary column the GPU does not report (``mem`` on an APU) is skipped.
+    if any(name in columns and _numbers(columns[name]) is None for name in _CSV_SUMMARY):
         return False
     processes = None
     if len(frames) >= 2:
@@ -429,6 +435,8 @@ def monitor_csv_file_loaded(content: str) -> bool:
     if _workload_process(processes, "name", "pid"):
         return True
     for name in ("gfx", "mem", "vram_used", "power_usage", "memory_temperature", "hotspot_temperature", "gfx_clk"):
+        if name not in columns:
+            continue
         numbers = _numbers(columns[name])
         if numbers is None:
             if _temperature_moves(columns[name]):
