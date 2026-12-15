@@ -149,6 +149,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # Partition GEMM autotune. Switches the node's compute mode and runs GEMM tuning on every
+    # slice, so it runs weekly rather than nightly. The test module overrides hw.gpu with
+    # hw.multi_gpu + gpu_count("all").
+    "tests/e2e/hip_runtime/partition_gemm_autotune": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # Media pipelines (rocDecode and later video paths). The rocDecode test
     # overrides hw.gpu with hw.multi_gpu + gpu_count("all") so every partition
     # on the node is visible.
