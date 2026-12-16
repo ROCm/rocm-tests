@@ -1,7 +1,7 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""Constants for tests/e2e/hipfile/."""
+"""Constants for tests/e2e/hipFile/."""
 
 from __future__ import annotations
 

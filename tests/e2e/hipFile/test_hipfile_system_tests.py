@@ -12,11 +12,11 @@ Validates:
        size are rejected on fastpath (ret=-5030) and accepted on fallback.
     3. Concurrent I/O reports 0 failed operations.
 
-Markers auto-injected by CATEGORY_PROFILES for tests/e2e/hipfile/:
-    hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
+Markers auto-injected by CATEGORY_PROFILES for tests/e2e/hipFile:
+    hw.gpu, layer.runtime, e2e.stack, os.linux
 
 Explicit markers:
-    runtime.fast
+    ci.nightly (overrides the directory's weekly default), runtime.fast
 
 Needs an NVMe ext4 (data=ordered) mount; it is auto-detected, or set ROCM_TEST_HIPFILE_NVME_PATH to override.
 """
@@ -62,6 +62,7 @@ def _case_line(case: str, text: str) -> str:
     return match.group(0)
 
 
+@pytest.mark.ci.nightly
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize(
     ("mode", "selection", "expected_tests"),
