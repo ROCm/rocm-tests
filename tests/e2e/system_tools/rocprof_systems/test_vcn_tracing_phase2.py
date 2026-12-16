@@ -10,8 +10,9 @@ Validates:
     3. The trace contains ``rocDec`` or ``rocdecode``, and ``vaInitialize``.
 
 Prerequisites:
-    GPU, cmake, ``rocprof-sys-sample`` under ``<rock_dir>/bin``, and the rocDecode ``videoDecodeBatch``
-    sample source and ``video`` directory under ``<rock_dir>/share/rocdecode``.
+    GPU with a VCN video engine (the test is skipped otherwise), cmake, ``rocprof-sys-sample`` under
+    ``<rock_dir>/bin``, and the rocDecode ``videoDecodeBatch`` sample source and ``video`` directory under
+    ``<rock_dir>/share/rocdecode``.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ def _trace_contains(target_executor, profile_dir: str, names: tuple[str, ...]) -
 
 
 @pytest.mark.runtime.medium
-def test_vcn_tracing_phase2(target_executor, rock_dir: str, ld_path: dict, videodecodebatch_binary: str):
+def test_vcn_tracing_phase2(vcn_capable, target_executor, rock_dir: str, ld_path: dict, videodecodebatch_binary: str):
     """Sample videoDecodeBatch under rocprof-sys with rocdecode_api tracing and check the trace content."""
     workdir = target_executor.run("mktemp -d", timeout=_SHORT_CMD_TIMEOUT_SECS)
     assert workdir.ok, f"mktemp failed: {workdir.stderr[:500]}"

@@ -10,8 +10,9 @@ Validates:
     3. A non-empty Perfetto trace is written to the profiler output directory.
 
 Prerequisites:
-    GPU, cmake, ``rocprof-sys-instrument`` and ``rocprof-sys-run`` under ``<rock_dir>/bin``, and the
-    rocDecode sample source and clip under ``<rock_dir>/share/rocdecode``.
+    GPU with a VCN video engine (the test is skipped otherwise), cmake, ``rocprof-sys-instrument`` and
+    ``rocprof-sys-run`` under ``<rock_dir>/bin``, and the rocDecode sample source and clip under
+    ``<rock_dir>/share/rocdecode``.
 """
 
 from __future__ import annotations
@@ -28,7 +29,7 @@ _SHORT_CMD_TIMEOUT_SECS = 60.0
 
 
 @pytest.mark.runtime.medium
-def test_vcn_activity(target_executor, rock_dir: str, ld_path: dict, videodecode_binary: str):
+def test_vcn_activity(vcn_capable, target_executor, rock_dir: str, ld_path: dict, videodecode_binary: str):
     """Instrument and run videoDecode under rocprof-sys with VCN activity sampling."""
     workdir = target_executor.run("mktemp -d", timeout=_SHORT_CMD_TIMEOUT_SECS)
     assert workdir.ok, f"mktemp failed: {workdir.stderr[:500]}"

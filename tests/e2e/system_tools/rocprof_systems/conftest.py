@@ -11,6 +11,7 @@ video content skips them.
 
 from __future__ import annotations
 
+import json
 import os
 import shlex
 
@@ -112,3 +113,48 @@ def videodecodebatch_binary(rock_dir: str, gpu_arch: str | None, cmake_build_dir
         tools=_SAMPLE_TOOLS,
         extra_checks=((_VIDEO_DIR_REL, f"test -d {{root}}/{_VIDEO_DIR_REL}"),),
     )
+
+
+def _vcn_activity_reported(node) -> bool:
+    """Return True when any ``vcn_activity`` entry in amd-smi's JSON holds a value other than N/A."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key == "vcn_activity" and _has_value(value):
+                return True
+            if _vcn_activity_reported(value):
+                return True
+    elif isinstance(node, list):
+        return any(_vcn_activity_reported(item) for item in node)
+    return False
+
+
+def _has_value(node) -> bool:
+    """Return True when a JSON node contains at least one leaf that is not N/A or empty."""
+    if isinstance(node, dict):
+        return any(_has_value(v) for k, v in node.items() if k != "unit")
+    if isinstance(node, list):
+        return any(_has_value(item) for item in node)
+    return node is not None and str(node).strip().upper() not in ("", "N/A", "NONE")
+
+
+@pytest.fixture
+def vcn_capable(target_executor, rock_dir: str) -> None:
+    """Skip when the GPU on the execution node has no VCN (video engine) activity to sample.
+
+    ``vcn_activity`` is only reported by amd-smi on GPUs with VCN decode engines, so on other GPUs the
+    rocprof-sys VCN tests cannot pass and would fail with an unrelated trace or sampling error. When
+    amd-smi cannot be queried the capability is unknown and the test runs, so a broken tool still fails there.
+    """
+    amd_smi = shlex.quote(f"{rock_dir}/bin/amd-smi")
+    result = target_executor.run(
+        f"{amd_smi} metric --usage --json 2>/dev/null || amd-smi metric --usage --json",
+        timeout=_PROBE_TIMEOUT_SECS,
+    )
+    if not result.ok:
+        return
+    try:
+        data = json.loads(result.stdout)
+    except ValueError:
+        return
+    if not _vcn_activity_reported(data):
+        pytest.skip("GPU on the execution node reports no vcn_activity (no VCN video engine); skipping VCN test")
