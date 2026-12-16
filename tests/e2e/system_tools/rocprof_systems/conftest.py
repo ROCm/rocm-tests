@@ -118,16 +118,23 @@ def videodecodebatch_binary(rock_dir: str, gpu_arch: str | None, cmake_build_dir
     )
 
 
-def _vcn_activity_reported(node) -> bool:
-    """Return True when any ``vcn_activity`` entry in amd-smi's JSON holds a value other than N/A."""
+_VCN_KEYS = ("vcn_activity", "vcn_busy")
+
+
+def _vcn_activity_reported(node, keys: tuple[str, ...] = _VCN_KEYS) -> bool:
+    """Return True when amd-smi's JSON reports a VCN engine reading other than N/A under one of ``keys``.
+
+    Newer amd-smi builds report the per-XCP engine busy counters as ``vcn_busy`` and leave ``vcn_activity``
+    as N/A, so by default either key counts.
+    """
     if isinstance(node, dict):
         for key, value in node.items():
-            if key == "vcn_activity" and _has_value(value):
+            if key in keys and _has_value(value):
                 return True
-            if _vcn_activity_reported(value):
+            if _vcn_activity_reported(value, keys):
                 return True
     elif isinstance(node, list):
-        return any(_vcn_activity_reported(item) for item in node)
+        return any(_vcn_activity_reported(item, keys) for item in node)
     return False
 
 
@@ -140,24 +147,41 @@ def _has_value(node) -> bool:
     return node is not None and str(node).strip().upper() not in ("", "N/A", "NONE")
 
 
-@pytest.fixture
-def vcn_capable(target_executor, rock_dir: str) -> None:
-    """Skip when the GPU on the execution node has no VCN (video engine) activity to sample.
-
-    ``vcn_activity`` is only reported by amd-smi on GPUs with VCN decode engines, so on other GPUs the
-    rocprof-sys VCN tests cannot pass and would fail with an unrelated trace or sampling error. When
-    amd-smi cannot be queried the capability is unknown and the test runs, so a broken tool still fails there.
-    """
+def _amd_smi_usage(target_executor, rock_dir: str):
+    """Return amd-smi's parsed ``metric --usage --json`` output, or None when it cannot be queried."""
     amd_smi = shlex.quote(f"{rock_dir}/bin/amd-smi")
     result = target_executor.run(
         f"{amd_smi} metric --usage --json 2>/dev/null || amd-smi metric --usage --json",
         timeout=_PROBE_TIMEOUT_SECS,
     )
     if not result.ok:
-        return
+        return None
     try:
-        data = json.loads(result.stdout)
+        return json.loads(result.stdout)
     except ValueError:
-        return
-    if not _vcn_activity_reported(data):
-        pytest.skip("GPU on the execution node reports no vcn_activity (no VCN video engine); skipping VCN test")
+        return None
+
+
+@pytest.fixture
+def vcn_capable(target_executor, rock_dir: str) -> None:
+    """Skip when the GPU on the execution node has no VCN (video engine) activity to sample.
+
+    amd-smi only reports ``vcn_activity`` or ``vcn_busy`` on GPUs with VCN decode engines, so on other GPUs the
+    rocprof-sys VCN tests cannot pass and would fail with an unrelated trace or sampling error. When
+    amd-smi cannot be queried the capability is unknown and the test runs, so a broken tool still fails there.
+    """
+    data = _amd_smi_usage(target_executor, rock_dir)
+    if data is not None and not _vcn_activity_reported(data):
+        pytest.skip("GPU on the execution node reports no VCN engine activity (no VCN video engine); skipping VCN test")
+
+
+@pytest.fixture
+def vcn_activity_metric(target_executor, rock_dir: str) -> bool:
+    """Return True when amd-smi reports the ``vcn_activity`` metric rocprof-sys samples into a trace track.
+
+    Some GPUs (for example MI350X) have a working VCN engine but report only ``vcn_busy`` and leave
+    ``vcn_activity`` as N/A. rocprof-sys has no VCN counter to record there, so the trace cannot contain a
+    VCN activity track. When amd-smi cannot be queried the metric is assumed present, so a broken tool still fails.
+    """
+    data = _amd_smi_usage(target_executor, rock_dir)
+    return data is None or _vcn_activity_reported(data, ("vcn_activity",))

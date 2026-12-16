@@ -8,8 +8,9 @@ Validates:
     2. ``rocprof-sys-run`` executes the rewritten binary on the sample H.264 clip with
        AMD SMI metrics including ``vcn_activity`` and exits 0.
     3. A non-empty Perfetto trace is written to the profiler output directory.
-    4. The trace contains the VCN activity counter, so the ``vcn_activity`` metric was sampled and recorded,
-       not just a trace file written.
+    4. When amd-smi reports ``vcn_activity`` (for example MI325X), the trace contains the VCN activity counter,
+       so the metric was sampled and recorded, not just a trace file written. GPUs that report only
+       ``vcn_busy`` (for example MI350X) have no such counter to record, so steps 1-3 are the pass criteria.
 
 Prerequisites:
     GPU with a VCN video engine (the test is skipped otherwise), cmake, ``rocprof-sys-instrument`` and
@@ -48,7 +49,9 @@ def _trace_has_vcn_activity(target_executor, profile_dir: str) -> bool:
 
 
 @pytest.mark.runtime.medium
-def test_vcn_activity(vcn_capable, target_executor, rock_dir: str, ld_path: dict, videodecode_binary: str):
+def test_vcn_activity(
+    vcn_capable, vcn_activity_metric, target_executor, rock_dir: str, ld_path: dict, videodecode_binary: str
+):
     """Instrument and run videoDecode under rocprof-sys with VCN activity sampling."""
     workdir = target_executor.run("mktemp -d", timeout=_SHORT_CMD_TIMEOUT_SECS)
     assert workdir.ok, f"mktemp failed: {workdir.stderr[:500]}"
@@ -93,9 +96,12 @@ def test_vcn_activity(vcn_capable, target_executor, rock_dir: str, ld_path: dict
             traces.stdout.strip()
         ), f"No non-empty Perfetto trace under {out}/profile; run output tail: {run.stdout[-1000:]}"
 
-        assert _trace_has_vcn_activity(target_executor, profile_dir), (
-            f"Perfetto trace under {out}/profile has no VCN activity counter ({list(_VCN_TRACK_NAMES)}); "
-            f"run output tail: {run.stdout[-1000:]}"
-        )
+        # The VCN counter track can only exist where amd-smi reports vcn_activity. On GPUs that report only
+        # vcn_busy (MI350X) the instrument + run exit 0 and the non-empty trace above are the pass criteria.
+        if vcn_activity_metric:
+            assert _trace_has_vcn_activity(target_executor, profile_dir), (
+                f"Perfetto trace under {out}/profile has no VCN activity counter ({list(_VCN_TRACK_NAMES)}); "
+                f"run output tail: {run.stdout[-1000:]}"
+            )
     finally:
         target_executor.run(f"rm -rf {out_q}", timeout=_SHORT_CMD_TIMEOUT_SECS)

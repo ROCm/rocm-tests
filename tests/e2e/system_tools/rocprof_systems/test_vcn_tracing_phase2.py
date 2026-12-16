@@ -7,7 +7,8 @@ Validates:
     1. ``rocprof-sys-sample`` runs the rocDecode ``videoDecodeBatch`` sample over the installed video
        directory with the ``rocdecode_api`` domain enabled and exits 0.
     2. A non-empty Perfetto trace is written to the profiler output directory.
-    3. The trace contains ``rocDec`` or ``rocdecode``, and ``vaInitialize``.
+    3. The trace contains ``rocDec`` or ``rocdecode``, and a VA-API call (``vaInitialize`` or another ``va*``
+       entry point such as ``vaTerminate``).
 
 Prerequisites:
     GPU with a VCN video engine (the test is skipped otherwise), cmake, ``rocprof-sys-sample`` under
@@ -23,7 +24,12 @@ import pytest
 
 _VIDEO_DIR_REL = "share/rocdecode/video"
 _ROCM_DOMAINS = "hip_runtime_api,marker_api,kernel_dispatch,memory_copy,scratch_memory,rocdecode_api"
-_TRACE_GROUPS = (("rocDec", "rocdecode"), ("vaInitialize",))
+# vaInitialize is often missing because libva is initialised before sampling attaches, while later VA-API calls
+# (vaDisplayIsValid, vaDestroySurfaces, vaTerminate) are traced, so any VA-API call proves VA-API tracing.
+_TRACE_GROUPS = (
+    ("rocDec", "rocdecode"),
+    ("vaInitialize", "vaTerminate", "vaDisplayIsValid", "vaDestroySurfaces", "vaCreateSurfaces", "vaCreateContext"),
+)
 _SAMPLE_TIMEOUT_SECS = 900.0
 _CLEANUP_TIMEOUT_SECS = 60.0
 _SHORT_CMD_TIMEOUT_SECS = 60.0
