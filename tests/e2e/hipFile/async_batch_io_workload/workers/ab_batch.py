@@ -97,7 +97,7 @@ def _verify(ptr, n, foff, seed):
 def _open(path, write=False, truncate=False):
     flags = (os.O_RDWR | os.O_CREAT if write else os.O_RDONLY) | os.O_DIRECT
     flags |= os.O_TRUNC if truncate else 0
-    fd = os.open(path, flags, 0o644)
+    fd = os.open(path, flags, 0o600)
     try:
         return fd, hf.handle_register(fd)
     except Exception:
