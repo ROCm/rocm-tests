@@ -5,8 +5,8 @@
 
 The rocDecode ``videoDecode`` and ``videoDecodeBatch`` samples ship as source under
 ``<rock_dir>/share/rocdecode/samples`` and are built out of tree with CMake.
-Missing ``rocprof-sys-*`` tools fail the dependent tests; a missing cmake, FFmpeg dev packages, sample source or
-video content skips them.
+Missing ``rocprof-sys-*`` tools fail the dependent tests; a missing cmake, FFmpeg or libva dev packages, sample
+source or video content skips them.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ _TOOLS = ("rocprof-sys-instrument", "rocprof-sys-run")
 _SAMPLE_TOOLS = ("rocprof-sys-sample",)
 _PROBE_TIMEOUT_SECS = 30.0
 _FFMPEG_PROBE = "pkg-config --exists libavcodec libavformat libavutil"
+_LIBVA_PROBE = "pkg-config --exists libva libva-drm"
 
 
 def _probe(cmd: str, cmake_executor) -> bool:
@@ -61,10 +62,12 @@ def _build_sample(
     if missing_tools:
         pytest.fail(f"Required ROCm tools not found under {rock_dir}/bin: {', '.join(missing_tools)}")
 
-    # Both rocDecode samples require FFmpeg at configure time (CMake errors "FFMPEG Not Found!").
+    # Both rocDecode samples require FFmpeg at configure time (CMake errors "FFMPEG Not Found!") and libva / libva-drm
+    # (the VA-API decode path that the rocDecode trace records as vaInitialize and related calls).
     checks = [
         ("cmake", "command -v cmake >/dev/null 2>&1"),
         ("ffmpeg dev packages (libavcodec, libavformat, libavutil)", _FFMPEG_PROBE),
+        ("libva dev packages (libva, libva-drm)", _LIBVA_PROBE),
     ]
     checks.append((sample_rel, f"test -f {root}/{sample_rel}/CMakeLists.txt"))
     checks += [(label, expr.format(root=root)) for label, expr in extra_checks]
