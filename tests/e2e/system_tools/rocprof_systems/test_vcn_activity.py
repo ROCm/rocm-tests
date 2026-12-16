@@ -8,6 +8,8 @@ Validates:
     2. ``rocprof-sys-run`` executes the rewritten binary on the sample H.264 clip with
        AMD SMI metrics including ``vcn_activity`` and exits 0.
     3. A non-empty Perfetto trace is written to the profiler output directory.
+    4. The trace contains the VCN activity counter, so the ``vcn_activity`` metric was sampled and recorded,
+       not just a trace file written.
 
 Prerequisites:
     GPU with a VCN video engine (the test is skipped otherwise), cmake, ``rocprof-sys-instrument`` and
@@ -26,6 +28,23 @@ _SMI_METRICS = "busy,temp,power,mem_usage,vcn_activity"
 _INSTRUMENT_TIMEOUT_SECS = 600.0
 _RUN_TIMEOUT_SECS = 900.0
 _SHORT_CMD_TIMEOUT_SECS = 60.0
+_GREP_TIMEOUT_SECS = 300.0
+# Spellings of the VCN activity counter track in the Perfetto trace (matched case-insensitively).
+_VCN_TRACK_NAMES = ("vcn_activity", "vcn activity")
+
+
+def _trace_has_vcn_activity(target_executor, profile_dir: str) -> bool:
+    """Return True when any non-empty Perfetto trace holds a VCN activity counter track name."""
+    for name in _VCN_TRACK_NAMES:
+        # grep exits 1 on no match, so only its listed output is meaningful.
+        result = target_executor.run(
+            rf"find {profile_dir} -type f \( -name '*.proto' -o -name '*.pftrace' \) -size +0 -print0"
+            f" | xargs -0 -r grep -aliF -e {shlex.quote(name)}; true",
+            timeout=_GREP_TIMEOUT_SECS,
+        )
+        if result.stdout.strip():
+            return True
+    return False
 
 
 @pytest.mark.runtime.medium
@@ -73,5 +92,10 @@ def test_vcn_activity(vcn_capable, target_executor, rock_dir: str, ld_path: dict
         assert (
             traces.stdout.strip()
         ), f"No non-empty Perfetto trace under {out}/profile; run output tail: {run.stdout[-1000:]}"
+
+        assert _trace_has_vcn_activity(target_executor, profile_dir), (
+            f"Perfetto trace under {out}/profile has no VCN activity counter ({list(_VCN_TRACK_NAMES)}); "
+            f"run output tail: {run.stdout[-1000:]}"
+        )
     finally:
         target_executor.run(f"rm -rf {out_q}", timeout=_SHORT_CMD_TIMEOUT_SECS)
