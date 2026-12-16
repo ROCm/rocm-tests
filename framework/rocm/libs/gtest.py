@@ -8,9 +8,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+import os
 import re
 import shlex
 from typing import TYPE_CHECKING
+
+from framework.common.helpers import windows_shell_command
 
 if TYPE_CHECKING:
     from framework.executors.abstract_executor import AbstractExecutor
@@ -115,6 +118,9 @@ def build_gtest_command(
     if omp_num_threads is not None:
         merged["OMP_NUM_THREADS"] = str(omp_num_threads)
 
+    if os.name == "nt":
+        return _build_gtest_command_windows(binary, gtest_filter, merged, extra_args, cwd)
+
     core = binary
     if gtest_filter:
         core += f" --gtest_filter={shlex.quote(gtest_filter)}"
@@ -126,6 +132,22 @@ def build_gtest_command(
     if cwd:
         core = f"cd {shlex.quote(cwd)} && {core}"
     return core
+
+
+def _build_gtest_command_windows(
+    binary: str,
+    gtest_filter: str | None,
+    env: dict[str, str],
+    extra_args: str,
+    cwd: str | None,
+) -> str:
+    """Build the cmd.exe form of a gtest command (no ``env`` command, no single quotes)."""
+    core = f'"{binary}"'
+    if gtest_filter:
+        core += f' --gtest_filter="{gtest_filter}"'
+    if extra_args:
+        core += f" {extra_args}"
+    return windows_shell_command(core, dict(sorted(env.items())), cwd)
 
 
 def run_gtest(
