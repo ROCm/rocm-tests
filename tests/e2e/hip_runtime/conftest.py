@@ -12,6 +12,8 @@ only the required target rather than compiling unrelated HIP runtime binaries:
   (HIP kernel code; requires ``--gpu-arch`` so ``-DGPU_ARCH`` can be forwarded).
 - ``_split_barrier_stress_build_dir`` — builds ``split_barrier_stress``
   (standalone cooperative-groups stress sample; requires ``--gpu-arch``).
+- ``_hip_graph_coop_attr_build_dir`` — builds ``graph_coop_attr_test``
+  (HIP graph cooperative kernel-node attribute regression; requires ``--gpu-arch``).
 - ``_cgroup_memory_exhaustion_build_dir`` — builds ``cgroup_memory_exhaustion_workload``
   (HIP submission under a saturated memory cgroup; requires ``--gpu-arch``).
 - ``_multi_stream_queue_hang_build_dir`` — builds ``multi_stream_queue_hang``
@@ -41,6 +43,7 @@ Build output layout::
     output/test-binaries/hip_runtime/host_build/hip_invalid_codeobject_load_test
     output/test-binaries/hip_runtime/stream_build/multi_stream_serialization
     output/test-binaries/hip_runtime/split_barrier_stress/split_barrier_stress
+    output/test-binaries/hip_runtime/hip_graph_coop_attr/graph_coop_attr_test
     output/test-binaries/hip_runtime/cgroup_memory_exhaustion/cgroup_memory_exhaustion_workload
     output/test-binaries/hip_runtime/multi_stream_queue_hang/multi_stream_queue_hang
     output/test-binaries/hip_runtime/ipc_module_load/ipc_alltoall_module_load
@@ -72,6 +75,7 @@ from tests.e2e.hip_directed.conftest import _resolve_rocm_systems_ref
 logger = logging.getLogger(__name__)
 _SRC_DIR = "tests/e2e/hip_runtime/src"
 _SPLIT_BARRIER_SRC_DIR = "tests/e2e/hip_runtime/src/split_barrier_stress"
+_HIP_GRAPH_COOP_ATTR_SRC_DIR = "tests/e2e/hip_runtime/src/hip_graph_coop_attr"
 _CGROUP_MEM_SRC_DIR = "tests/e2e/hip_runtime/src/cgroup_memory_exhaustion"
 _CGROUP_MEM_NAME = "cgroup_memory_exhaustion_gpu_hang"
 _CGROUP_V1_MEMORY_ROOT = "/sys/fs/cgroup/memory"
@@ -195,6 +199,36 @@ def multi_stream_serialization_binary(_hip_stream_cmake_build_dir: str, built_bi
 def split_barrier_stress_binary(_split_barrier_stress_build_dir: str, built_binary) -> str:
     """Compiled ``split_barrier_stress`` binary path."""
     return built_binary(os.path.join(_split_barrier_stress_build_dir, "split_barrier_stress"), "split_barrier_stress")
+
+
+@pytest.fixture(scope="session")
+def _hip_graph_coop_attr_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
+    """Build the vendored ``graph_coop_attr_test`` HIP graph cooperative-attribute sample.
+
+    Self-contained CMake project under ``src/hip_graph_coop_attr``. Requires the
+    TheRock/ROCm HIP compiler and ``--gpu-arch`` because the workload uses
+    cooperative groups and device kernels.
+    """
+    require_gpu_arch_for("hip_runtime/hip_graph_coop_attr")
+    return cmake_build_dir(
+        src=_HIP_GRAPH_COOP_ATTR_SRC_DIR,
+        subdir="hip_runtime/hip_graph_coop_attr",
+        gpu_arch=gpu_arch,
+        compiler_mode="cxx_hip",
+        label="hip_runtime/hip_graph_coop_attr",
+        sync_dirs=[_HIP_GRAPH_COOP_ATTR_SRC_DIR],
+        artifact="graph_coop_attr_test",
+        target="graph_coop_attr_test",
+    )
+
+
+@pytest.fixture(scope="session")
+def graph_coop_attr_binary(_hip_graph_coop_attr_build_dir: str, built_binary) -> str:
+    """Compiled ``graph_coop_attr_test`` binary path."""
+    return built_binary(
+        os.path.join(_hip_graph_coop_attr_build_dir, "graph_coop_attr_test"),
+        "graph_coop_attr_test",
+    )
 
 
 @pytest.fixture(scope="session")
