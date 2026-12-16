@@ -117,6 +117,17 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # hipstdpar zero-size allocation. Same dimensions as the compiler profile;
+    # registered on this directory so the suite does not depend on the parent
+    # prefix. runtime.* stays on each test: the header checks are fast and the
+    # probe runs are medium.
+    "tests/e2e/compiler/hipstdpar": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     "tests/e2e/hwq_heuristic": [
         "hw.gpu",
         "layer.runtime",
@@ -135,6 +146,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.gpu",
         "layer.runtime",
         "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # hipFile (GPU direct storage) system suites, built on the shared harness in
+    # tests/e2e/hipFile/common. Weekly cadence: the storage scenarios wipe the NVMe
+    # drives an operator lists and are marked gpu_state.mutating per test function.
+    "tests/e2e/hipFile": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.weekly",
         "e2e.stack",
         "os.linux",
     ],
@@ -367,6 +388,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "ci.nightly",
         "e2e.stack",
         "os.linux",
+    ],
+    # Orochi's unit suite uses the Windows premake/MSBuild toolchain and tests
+    # the ROCm runtime DLLs loaded by its GPU-backed HIP unit tests.
+    "tests/e2e/system_tools/orochi": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.windows",
     ],
     # rocm-cli system tool: validates that `rocm examine`'s AMD GPU detection
     # and KFD driver-state reporting are consistent with the amd-smi/lsmod
