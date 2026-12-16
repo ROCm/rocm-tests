@@ -146,7 +146,7 @@ def _generate_compute_db(
     # Profile step.
     profile_cmd = (
         f"cd {work_dir_q} && "
-        f"{env_prefix}{rocprof_compute_q} profile --overwrite -n {workload_q} -- {app_cmd}"
+        + f"{env_prefix}{rocprof_compute_q} profile --overwrite -n {workload_q} -- {app_cmd}"
     )
     logger.info("roc_optiq: running rocprof-compute profile")
     profile_result = target_executor.run(profile_cmd, timeout=600.0)
