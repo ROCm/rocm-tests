@@ -86,7 +86,9 @@ def hwq_compute_copy_overlap_binary(gpu_arch: str | None, cmake_build_dir, requi
         artifact="hwq_compute_copy_overlap_test" + _EXE,
         target="hwq_compute_copy_overlap_test",
     )
-    return built_binary(os.path.join(build_dir, "hwq_compute_copy_overlap_test" + _EXE), "hwq_compute_copy_overlap_test")
+    return built_binary(
+        os.path.join(build_dir, "hwq_compute_copy_overlap_test" + _EXE), "hwq_compute_copy_overlap_test"
+    )
 
 
 @pytest.fixture(scope="session")
@@ -133,7 +135,9 @@ def hwq_per_device_independence_binary(
         artifact="hwq_per_device_independence_test" + _EXE,
         target="hwq_per_device_independence_test",
     )
-    return built_binary(os.path.join(build_dir, "hwq_per_device_independence_test" + _EXE), "hwq_per_device_independence_test")
+    return built_binary(
+        os.path.join(build_dir, "hwq_per_device_independence_test" + _EXE), "hwq_per_device_independence_test"
+    )
 
 
 @pytest.fixture(scope="session")
