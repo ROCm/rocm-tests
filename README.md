@@ -240,9 +240,10 @@ flowchart TD
 
 | Workflow | Trigger | GPU Needed | Purpose |
 |---|---|---|---|
-| `pre-commit.yml` | Every pull request | No | DryRun tests, ruff, bandit, marker lint, MkDocs strict build |
+| `pre-commit.yml` | Every pull request | No | DryRun tests, ruff, black, mypy, pylint, marker lint, MkDocs strict build |
 | `e2e-nightly.yml` | Scheduled cron 02:00 UTC | Yes | Full E2E matrix across GPU cluster (gfx942, gfx1100, …) |
-| `security-scan.yml` | Every pull request | No | Bandit SAST + pip-audit CVE scan (WIP) |
+| `pr-security-scan.yml` | Every pull request | No | Bandit, Gitleaks, Trivy, Zizmor scan; human-readable report |
+| `weekly-security-scan.yml` | Scheduled, Saturdays 10:00 UTC | No | Bandit, Gitleaks, Trivy, Zizmor scan; SARIF → Security tab |
 | `docs.yml` | Merge to main | No | Auto-generate marker reference + test catalog → deploy docs (WIP) |
 
 ---
