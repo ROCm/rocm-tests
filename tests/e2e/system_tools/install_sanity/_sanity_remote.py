@@ -43,6 +43,12 @@ RESULT_TAG = "INSTALL_SANITY_JSON="
 _USER_AGENT = "Mozilla/5.0 (compatible; rocm-tests)"
 _FETCH_RETRIES = 3
 _CMD_TIMEOUT = 30
+_LOADER_ERROR = "error while loading shared libraries"
+# Both tarballs share this budget; conftest gives the whole install 3600 s.
+_DOWNLOAD_BUDGET_S = 3000
+# Free space needed in the work dir, as a multiple of the compressed size:
+# the tarballs stay on disk and the tree extracts to about twice their size.
+_DISK_FACTOR = 3
 
 _MULTIARCH_RE = re.compile(r"therock-dist-linux-multiarch.*\.tar\.gz$", re.IGNORECASE)
 _TESTS_TOKEN = "-multiarch-tests-"
@@ -332,17 +338,44 @@ def pick_latest(names: list[str]) -> str | None:
     return sorted(names)[-1] if names else None
 
 
-def _download(url: str, dest: Path) -> str:
+def _download(url: str, dest: Path, max_time: int) -> str:
     """Return an error message, or "" on success."""
-    proc = subprocess.run(["curl", "-fSL", "-o", str(dest), url], capture_output=True, text=True, check=False)
+    if max_time <= 0:
+        return f"no time left in the {_DOWNLOAD_BUDGET_S}s download budget"
+    argv = ["curl", "-fsSL", "--connect-timeout", "60", "--max-time", str(max_time), "-o", str(dest), url]
+    proc = subprocess.run(argv, capture_output=True, text=True, check=False)
     if proc.returncode == 0:
         return ""
+    if proc.returncode == 28:
+        return f"curl gave up after {max_time}s: {proc.stderr.strip()[-200:]}"
     try:
         with urlopen(Request(url, headers={"User-Agent": _USER_AGENT}), timeout=120) as resp, open(dest, "wb") as out:
             shutil.copyfileobj(resp, out, 1 << 20)
         return ""
     except OSError as exc:
         return str(exc)
+
+
+def _content_length(url: str) -> int:
+    try:
+        with urlopen(Request(url, method="HEAD", headers={"User-Agent": _USER_AGENT}), timeout=30) as resp:
+            return int(resp.headers.get("Content-Length") or 0)
+    except (OSError, ValueError):
+        return 0
+
+
+def _disk_shortfall(dest: Path, urls: list[str]) -> str:
+    """Error when ``dest`` cannot hold the tarballs and their tree; "" otherwise or when a size is unknown."""
+    sizes = [_content_length(u) for u in urls]
+    if not all(sizes):
+        return ""
+    need, free = _DISK_FACTOR * sum(sizes), shutil.disk_usage(dest).free
+    if free >= need:
+        return ""
+    return (
+        f"Not enough disk space in {dest}: {free / 1e9:.1f} GB free, need about {need / 1e9:.1f} GB "
+        f"({_DISK_FACTOR}x the {sum(sizes) / 1e9:.1f} GB of tarballs)"
+    )
 
 
 def _extract(tarball: Path, dest: Path) -> str:
@@ -432,8 +465,13 @@ def cmd_install_tar(index_url: str, version_filter: str, workdir: str) -> dict:
 
     dest = Path(workdir)
     dest.mkdir(parents=True, exist_ok=True)
+    err = _disk_shortfall(dest, [u for u in (url, result["companion"]) if u])
+    if err:
+        result["errors"].append(err)
+        return result
+    deadline = time.monotonic() + _DOWNLOAD_BUDGET_S
     tarball = dest / main_name
-    err = _download(url, tarball)
+    err = _download(url, tarball, int(deadline - time.monotonic()))
     if err:
         result["errors"].append(f"Download failed: {err}")
         return result
@@ -445,7 +483,7 @@ def cmd_install_tar(index_url: str, version_filter: str, workdir: str) -> dict:
     result["extract_ok"] = True
     if result["companion"]:
         overlay = dest / result["companion"].rsplit("/", 1)[-1]
-        err = _download(result["companion"], overlay) or _extract(overlay, dest)
+        err = _download(result["companion"], overlay, int(deadline - time.monotonic())) or _extract(overlay, dest)
         if err:
             result["errors"].append(f"overlay failed ({overlay.name}): {err}")
             result["extract_ok"] = False
@@ -854,10 +892,33 @@ def _ldd_missing(binary: str, env: dict[str, str]) -> list[str]:
     return sorted({m.group(1).strip() for m in _LDD_NOT_FOUND_RE.finditer(text)})
 
 
+def broken_probe(res: dict) -> str:
+    """Why a version probe shows the binary cannot run, or "".
+
+    Usage-error exits (rocfft-bench 106, rocminfo 1) are not failures.
+    """
+    text = res["stdout"] + "\n" + res["stderr"]
+    if res.get("timed_out"):
+        return res["stderr"]
+    if _LOADER_ERROR in text:
+        return next(_clean(line).strip()[:240] for line in text.splitlines() if _LOADER_ERROR in line)
+    if res["rc"] < 0 or res["rc"] in (126, 127):
+        detail = _first_meaningful(res["stderr"] or res["stdout"])
+        return f"exit {res['rc']}" + (f": {detail}" if detail else "")
+    return ""
+
+
 def check_binary(name: str, spec: tuple, env: dict[str, str], has_gpu: bool) -> dict:
     version_argv, samples, _until = spec
     binary = _which(name, env)
-    entry: dict = {"name": name, "path": binary or "", "version": "", "version_rule_failures": [], "samples": []}
+    entry: dict = {
+        "name": name,
+        "path": binary or "",
+        "version": "",
+        "version_rule_failures": [],
+        "version_probe_failure": "",
+        "samples": [],
+    }
     if not binary:
         entry["status"] = "MISSING"
         return entry
@@ -867,6 +928,7 @@ def check_binary(name: str, spec: tuple, env: dict[str, str], has_gpu: bool) -> 
     resolved = _which(version_argv[0], env)
     out = run([resolved or binary, *version_argv[1:]], env)
     entry["version"] = _first_meaningful(out["stdout"] or out["stderr"])
+    entry["version_probe_failure"] = broken_probe(out)
     if _EMPTY_GIT_VERSION_RE.search(_keep_lines(out["stdout"] + "\n" + out["stderr"])):
         entry["version_rule_failures"].append(_EMPTY_GIT_VERSION_MSG)
 
@@ -896,7 +958,7 @@ def check_binary(name: str, spec: tuple, env: dict[str, str], has_gpu: bool) -> 
                 "stderr_head": _clean(res["stderr"])[:240],
             }
         )
-    failed += len(entry["version_rule_failures"])
+    failed += len(entry["version_rule_failures"]) + bool(entry["version_probe_failure"])
     if failed:
         entry["status"] = "FAIL"
     elif passed == 0 and skipped > 0:

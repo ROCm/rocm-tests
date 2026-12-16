@@ -2,15 +2,23 @@
 # SPDX-License-Identifier: MIT
 """ROCm tarball install sanity: every shipped tool runs from the tarball tree.
 
-Passes when the tarball (if downloaded) has the expected layout, no tool fails
-a sample command or the version-output rule, and at least one tool passes.
-The version probe's exit code is not checked. Reported but not failing:
-tools absent from the tree, ldd gaps, and amd-smi packaging checks.
+Passes when the tarball (if downloaded) has the expected layout, an in-place
+tree has amd-smi, hipcc and rocminfo, no tool fails a sample command or the
+version-output rule, and at least one tool passes. A version probe fails its
+tool only when the binary cannot run: timeout, signal, exit 126/127, or a
+shared-library loader error; other exit codes are not checked. Reported but
+not failing: other tools absent from the tree, ldd gaps, and amd-smi
+packaging checks.
 """
 
 import pytest
 
-from tests.e2e.system_tools.install_sanity._sanity_reports import log_sanity, sanity_problems, summary_line
+from tests.e2e.system_tools.install_sanity._sanity_reports import (
+    log_sanity,
+    missing_core,
+    sanity_problems,
+    summary_line,
+)
 
 
 @pytest.mark.gpu_count("ALL")
@@ -28,5 +36,7 @@ def test_tar_install_sanity(tar_install, install_sanity):
     report = install_sanity(tar_install)
     log_sanity(tar_install.mode, report)
     summary, details = summary_line(report), "\n  ".join(sanity_problems(report))
+    if tar_install.mode == "in_place":
+        assert not missing_core(report), f"{summary}: tree lacks core tools {missing_core(report)}\n  {details}"
     assert report["counts"]["FAIL"] == 0, f"{summary}\n  {details}"
     assert report["counts"]["PASS"] > 0, f"{summary}: no tool passed\n  {details}"

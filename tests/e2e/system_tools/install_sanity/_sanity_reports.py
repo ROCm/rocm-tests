@@ -9,6 +9,9 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
+# An in-place tree without these is not a usable install.
+CORE_TOOLS = ("amd-smi", "hipcc", "rocminfo")
+
 
 def summary_line(report: dict) -> str:
     return " ".join(f"{k}={report['counts'][k]}" for k in ("PASS", "FAIL", "SKIP", "MISSING"))
@@ -47,6 +50,8 @@ def sanity_problems(report: dict) -> list[str]:
     for entry in report["binaries"]:
         if entry["status"] != "FAIL":
             continue
+        if entry.get("version_probe_failure"):
+            problems.append(f"{entry['name']}: version probe could not run: {entry['version_probe_failure']}")
         problems.extend(f"{entry['name']}: version output broke rule: {msg}" for msg in entry["version_rule_failures"])
         problems.extend(
             f"{entry['name']}: `{s['cmd']}` exit {s['rc']}: {s['stderr_head'] or s['stdout_head']}"
@@ -54,6 +59,11 @@ def sanity_problems(report: dict) -> list[str]:
             if s["status"] == "FAIL"
         )
     return problems
+
+
+def missing_core(report: dict) -> list[str]:
+    """Core tools the tree does not have."""
+    return [b["name"] for b in report["binaries"] if b["name"] in CORE_TOOLS and b["status"] == "MISSING"]
 
 
 def sanity_report_text(report: dict) -> str:
@@ -83,6 +93,8 @@ def sanity_report_text(report: dict) -> str:
                 lines.append(f"     path:    {entry['path']}")
             if entry.get("version"):
                 lines.append(f"     version: {entry['version']}")
+            if entry.get("version_probe_failure"):
+                lines.append(f"     [FAIL] version probe could not run: {entry['version_probe_failure']}")
             for why in entry.get("version_rule_failures", []):
                 lines.append(f"     [FAIL] version output broke rule: {why} (generic content rule)")
             if entry.get("ldd_missing"):
