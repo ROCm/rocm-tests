@@ -437,6 +437,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # ROCm tarball / pip install sanity: may install a full multi-arch nightly
+    # (~35 GB tarball or all device wheels), then runs every shipped tool; whole node, weekly.
+    "tests/e2e/system_tools/install_sanity": [
+        "hw.multi_gpu",
+        "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # System tools (rocminfo, amd-smi, etc.): validate ROCm stack enumeration and diagnostics.
     "tests/e2e/system_tools": [
         "hw.gpu",
