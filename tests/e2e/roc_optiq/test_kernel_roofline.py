@@ -46,7 +46,8 @@ import shlex
 from packaging.version import Version
 import pytest
 
-from tests.e2e.roc_optiq.test_tooltip_column import (
+from framework.rocm.libs.stack import get_rocm_version
+from tests.e2e.roc_optiq._workload import (
     _ensure_profile_app,
     _generate_compute_db,
     _run_ui_test,
@@ -106,16 +107,14 @@ def test_kernel_roofline_validation(
     )
 
     # --- ROCm version gate ---
-    # Parse the version from the rocm_dir path, e.g. /opt/rocm-10.2.0 → "10.2.0".
-    # If the path carries no version suffix, skip the gate (let the run proceed).
-    version_match = re.search(r"rocm[-_](\d+\.\d+\.\d+)", rocm_dir)
-    if version_match:
-        detected_version = version_match.group(1)
-        if Version(detected_version) < Version(_MIN_ROCM_VERSION):
-            pytest.skip(
-                f"roc_optiq kernel_roofline test requires ROCm >= {_MIN_ROCM_VERSION}; "
-                f"detected {detected_version} from path '{rocm_dir}'. Skipping."
-            )
+    # Query the installed ROCm version via /opt/rocm/.info/version (or hipconfig
+    # fallback). If not detectable, let the run proceed rather than skipping.
+    detected_version = get_rocm_version(target_executor)
+    if detected_version and Version(detected_version) < Version(_MIN_ROCM_VERSION):
+        pytest.skip(
+            f"roc_optiq kernel_roofline test requires ROCm >= {_MIN_ROCM_VERSION}; "
+            f"detected {detected_version}. Skipping."
+        )
 
     work_dir_q = shlex.quote(work_dir)
     mkdir_result = target_executor.run(f"mkdir -p {work_dir_q}", timeout=15.0)

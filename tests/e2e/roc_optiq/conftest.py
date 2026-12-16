@@ -20,6 +20,7 @@ automatically on the build node before the build runs.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import pathlib
@@ -546,6 +547,20 @@ if cmake_lists_path.is_file():
 """
 
 
+def _stub_fingerprint(stub_contents: dict) -> str:
+    """SHA256 of all stub file contents + the patch script.
+
+    Changes to any stub or the patch script produce a different hash, which
+    triggers a clean rebuild.  Unchanged content reuses the cached binary.
+    """
+    h = hashlib.sha256()
+    for name in sorted(stub_contents):
+        h.update(name.encode())
+        h.update(stub_contents[name].encode())
+    h.update(_PATCH_SCRIPT.encode())
+    return h.hexdigest()
+
+
 def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: int, stub_contents: dict) -> str:
     """Return the shell script that runs on the build node.
 
@@ -609,25 +624,35 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
         echo "roc_optiq: patching upstream headers"
         {patch_script_heredoc}
 
-        # ── cmake (always rebuild to pick up stub/patch changes) ─────────────
-        echo "roc_optiq: removing stale build dir {build_dir_str}"
-        rm -rf {shlex.quote(build_dir_str)}
-        mkdir -p {shlex.quote(build_dir_str)}
-        echo "roc_optiq: cmake configure"
-        cmake \\
-          -DCMAKE_BUILD_TYPE=Debug \\
-          -DBUILD_TESTING=ON \\
-          -DROCPROFVIS_ENABLE_UI_TESTS=ON \\
-          -DGLFW_LINK_STATIC=ON \\
-          -DROCPROFVIS_ENABLE_PROFILER_HUB=OFF \\
-          -DROCM_PATH={shlex.quote(rock_dir)} \\
-          -DCMAKE_PREFIX_PATH={shlex.quote(rock_dir)} \\
-          -S {shlex.quote(repo_dir_str)} -B {shlex.quote(build_dir_str)}
+        # ── cmake (rebuild only when stubs/patches changed) ──────────────────
+        _STUB_HASH={shlex.quote(_stub_fingerprint(stub_contents))}
+        _HASH_FILE={shlex.quote(build_dir_str + "/.rocm_test_stub_hash")}
+        _BINARY={shlex.quote(build_dir_str + "/" + _TEST_BINARY_NAME)}
+        if [ -f "$_HASH_FILE" ] && [ "$(cat "$_HASH_FILE")" = "$_STUB_HASH" ] && [ -x "$_BINARY" ]; then
+            echo "roc_optiq: stubs/patches unchanged (hash=$_STUB_HASH) — reusing cached binary"
+        else
+            echo "roc_optiq: stubs/patches changed or binary missing — clean rebuild"
+            rm -rf {shlex.quote(build_dir_str)}
+            mkdir -p {shlex.quote(build_dir_str)}
+            echo "roc_optiq: cmake configure"
+            cmake \\
+              -DCMAKE_BUILD_TYPE=Debug \\
+              -DBUILD_TESTING=ON \\
+              -DROCPROFVIS_ENABLE_UI_TESTS=ON \\
+              -DGLFW_LINK_STATIC=ON \\
+              -DROCPROFVIS_ENABLE_PROFILER_HUB=OFF \\
+              -DROCM_PATH={shlex.quote(rock_dir)} \\
+              -DCMAKE_PREFIX_PATH={shlex.quote(rock_dir)} \\
+              -S {shlex.quote(repo_dir_str)} -B {shlex.quote(build_dir_str)}
 
-        echo "roc_optiq: cmake build"
-        cmake --build {shlex.quote(build_dir_str)} \\
-          --target {shlex.quote(_TEST_BINARY_NAME)} \\
-          --parallel {jobs}
+            echo "roc_optiq: cmake build"
+            cmake --build {shlex.quote(build_dir_str)} \\
+              --target {shlex.quote(_TEST_BINARY_NAME)} \\
+              --parallel {jobs}
+
+            printf '%s' "$_STUB_HASH" > "$_HASH_FILE"
+            echo "roc_optiq: wrote stub hash to $_HASH_FILE"
+        fi
         """)
 
 
