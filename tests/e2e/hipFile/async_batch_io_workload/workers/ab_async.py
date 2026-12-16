@@ -91,7 +91,7 @@ class File:
         flags = os.O_RDWR if write else os.O_RDONLY
         flags |= os.O_DIRECT if odirect else 0
         flags |= os.O_CREAT if create else 0
-        self.fd = os.open(path, flags, 0o644)
+        self.fd = os.open(path, flags, 0o600)
         try:
             self.fh = hf.handle_register(self.fd)
         except Exception:
