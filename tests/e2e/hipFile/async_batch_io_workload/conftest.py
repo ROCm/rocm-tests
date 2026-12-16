@@ -31,7 +31,7 @@ if runner is not None:
 
 
 def pytest_addoption(parser):
-    g = parser.getgroup("async_batch_io")
+    g = parser.getgroup("async_batch_io_workload")
     g.addoption(
         "--hf-ab-drives",
         type=int,

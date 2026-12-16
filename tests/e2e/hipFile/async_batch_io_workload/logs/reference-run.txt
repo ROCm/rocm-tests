@@ -227,7 +227,7 @@ CONSOLE (console.txt)
 platform linux -- Python 3.10.12, pytest-9.0.2, pluggy-1.6.0
 hipFile 0.7.0; ROCm 10.3.0; Ubuntu 22.04.5 LTS kernel 6.8.0-149-generic
 results: results/20261215-011434
-rootdir: /home/<user>/NewTests_work/rocm-tests/tests/e2e/hipFile/async_batch_io
+rootdir: /home/<user>/NewTests_work/rocm-tests/tests/e2e/hipFile/async_batch_io_workload
 configfile: run.ini
 testpaths: tests
 plugins: anyio-4.14.2, xdist-3.8.0, rerunfailures-16.1, metadata-3.1.1, allure-pytest-2.15.3, json-report-1.5.0
@@ -237,7 +237,7 @@ tests/test_async_batch_io.py .........x..........x...................... [ 75%]
 ..............                                                           [100%]
 hipFile results: results/20261215-011434/summary.md
 
-- generated xml file: /home/<user>/NewTests_work/rocm-tests/tests/e2e/hipFile/async_batch_io/results/20261215-011434/junit.xml -
+- generated xml file: /home/<user>/NewTests_work/rocm-tests/tests/e2e/hipFile/async_batch_io_workload/results/20261215-011434/junit.xml -
 =========================== short test summary info ============================
 XFAIL tests/test_async_batch_io.py::test_special_stream_handles - hipStreamLegacy crashes hipFileStreamRegister and hipFileReadAsync (SIGSEGV)
 XFAIL tests/test_async_batch_io.py::test_stream_registration_api - hipFile keeps stream registration state after the last hipFileDriverClose

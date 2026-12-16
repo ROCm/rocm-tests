@@ -65,7 +65,7 @@ gate (`../common/HARNESS.md`).
 ## How to run
 
 ```bash
-cd tests/e2e/hipFile/async_batch_io
+cd tests/e2e/hipFile/async_batch_io_workload
 ./run.sh                                  # whole suite, about 3 minutes
 ./run.sh -k "test_batch_"                 # a subset
 ./run.sh --hf-allow-destructive --hf-nvme-devices <serial>,<serial>   # drive comparison on NVMe
