@@ -30,6 +30,7 @@ import os
 import pytest
 
 logger = logging.getLogger(__name__)
+_EXE = ".exe" if os.name == "nt" else ""
 
 _SRC_DIR = "tests/e2e/hwq_heuristic/src"
 
@@ -49,10 +50,10 @@ def hwq_heuristic_binary(gpu_arch: str | None, cmake_build_dir, require_gpu_arch
         subdir="hwq_heuristic/hwq_heuristic_test",
         gpu_arch=gpu_arch,
         label="hwq_heuristic/hwq_heuristic_test",
-        artifact="hwq_heuristic_test",
+        artifact="hwq_heuristic_test" + _EXE,
         target="hwq_heuristic_test",
     )
-    return built_binary(os.path.join(build_dir, "hwq_heuristic_test"), "hwq_heuristic_test")
+    return built_binary(os.path.join(build_dir, "hwq_heuristic_test" + _EXE), "hwq_heuristic_test")
 
 
 @pytest.fixture(scope="session")
@@ -64,11 +65,11 @@ def hwq_null_stream_protection_binary(gpu_arch: str | None, cmake_build_dir, req
         subdir="hwq_heuristic/hwq_null_stream_protection_regr",
         gpu_arch=gpu_arch,
         label="hwq_heuristic/hwq_null_stream_protection_regr",
-        artifact="hwq_null_stream_protection_regr",
+        artifact="hwq_null_stream_protection_regr" + _EXE,
         target="hwq_null_stream_protection_regr",
     )
     return built_binary(
-        os.path.join(build_dir, "hwq_null_stream_protection_regr"),
+        os.path.join(build_dir, "hwq_null_stream_protection_regr" + _EXE),
         "hwq_null_stream_protection_regr",
     )
 
@@ -82,10 +83,10 @@ def hwq_compute_copy_overlap_binary(gpu_arch: str | None, cmake_build_dir, requi
         subdir="hwq_heuristic/hwq_compute_copy_overlap_test",
         gpu_arch=gpu_arch,
         label="hwq_heuristic/hwq_compute_copy_overlap_test",
-        artifact="hwq_compute_copy_overlap_test",
+        artifact="hwq_compute_copy_overlap_test" + _EXE,
         target="hwq_compute_copy_overlap_test",
     )
-    return built_binary(os.path.join(build_dir, "hwq_compute_copy_overlap_test"), "hwq_compute_copy_overlap_test")
+    return built_binary(os.path.join(build_dir, "hwq_compute_copy_overlap_test" + _EXE), "hwq_compute_copy_overlap_test")
 
 
 @pytest.fixture(scope="session")
@@ -97,10 +98,10 @@ def hwq_robustness_binary(gpu_arch: str | None, cmake_build_dir, require_gpu_arc
         subdir="hwq_heuristic/hwq_robustness",
         gpu_arch=gpu_arch,
         label="hwq_heuristic/hwq_robustness",
-        artifact="hwq_robustness",
+        artifact="hwq_robustness" + _EXE,
         target="hwq_robustness",
     )
-    return built_binary(os.path.join(build_dir, "hwq_robustness"), "hwq_robustness")
+    return built_binary(os.path.join(build_dir, "hwq_robustness" + _EXE), "hwq_robustness")
 
 
 @pytest.fixture(scope="session")
@@ -112,10 +113,10 @@ def hwq_single_stream_no_regr_binary(gpu_arch: str | None, cmake_build_dir, requ
         subdir="hwq_heuristic/hwq_single_stream_no_regr",
         gpu_arch=gpu_arch,
         label="hwq_heuristic/hwq_single_stream_no_regr",
-        artifact="hwq_single_stream_no_regr",
+        artifact="hwq_single_stream_no_regr" + _EXE,
         target="hwq_single_stream_no_regr",
     )
-    return built_binary(os.path.join(build_dir, "hwq_single_stream_no_regr"), "hwq_single_stream_no_regr")
+    return built_binary(os.path.join(build_dir, "hwq_single_stream_no_regr" + _EXE), "hwq_single_stream_no_regr")
 
 
 @pytest.fixture(scope="session")
@@ -129,10 +130,10 @@ def hwq_per_device_independence_binary(
         subdir="hwq_heuristic/hwq_per_device_independence_test",
         gpu_arch=gpu_arch,
         label="hwq_heuristic/hwq_per_device_independence_test",
-        artifact="hwq_per_device_independence_test",
+        artifact="hwq_per_device_independence_test" + _EXE,
         target="hwq_per_device_independence_test",
     )
-    return built_binary(os.path.join(build_dir, "hwq_per_device_independence_test"), "hwq_per_device_independence_test")
+    return built_binary(os.path.join(build_dir, "hwq_per_device_independence_test" + _EXE), "hwq_per_device_independence_test")
 
 
 @pytest.fixture(scope="session")
@@ -144,7 +145,7 @@ def hwq_stream_priority_binary(gpu_arch: str | None, cmake_build_dir, require_gp
         subdir="hwq_heuristic/hwq_stream_priority",
         gpu_arch=gpu_arch,
         label="hwq_heuristic/hwq_stream_priority",
-        artifact="hwq_stream_priority",
+        artifact="hwq_stream_priority" + _EXE,
         target="hwq_stream_priority",
     )
-    return built_binary(os.path.join(build_dir, "hwq_stream_priority"), "hwq_stream_priority")
+    return built_binary(os.path.join(build_dir, "hwq_stream_priority" + _EXE), "hwq_stream_priority")
