@@ -19,6 +19,7 @@ Profiles:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 
 # Environment assignment that routes the HIP stream-ordered memory pool off the
 # virtual-memory heap.
@@ -58,8 +59,8 @@ class WorkloadProfile:
 # name -> scale -> profile.
 _PROFILES: dict[str, dict[str, WorkloadProfile]] = {
     "equilibration_batch_kalman": {
-        "smoke": WorkloadProfile("--size 512 --nrhs 256 --batch 16 --streams 8 --m 64", 900.0),
-        "full": WorkloadProfile("--size 4096 --nrhs 1024 --batch 64 --streams 8 --m 256", 3600.0),
+        "smoke": WorkloadProfile("--size 5000 --nrhs 2500 --batch 128 --streams 16 --m 500", 1800.0),
+        "full": WorkloadProfile("--size 5000 --nrhs 2500 --batch 128 --streams 16 --m 500", 3600.0),
     },
     "async_mixed_precision_workflow": {
         # No arguments: the binary sizes itself from total VRAM (the full size).
@@ -82,6 +83,21 @@ _REDUCED_SMOKE_PROFILES: dict[str, WorkloadProfile] = {
 }
 
 
+# Navi (RDNA) GPUs have less VRAM: gfx1030 <= arch < gfx1199 (hex), plus gfx1200/gfx1201.
+_NAVI_PROFILES: dict[str, WorkloadProfile] = {
+    "equilibration_batch_kalman": WorkloadProfile("--size 1000 --nrhs 500 --batch 32 --streams 16 --m 100", 1800.0),
+}
+
+
+def is_navi_arch(gpu_arch: str | None) -> bool:
+    """Return True for Navi (RDNA) targets, e.g. ``gfx1030``, ``gfx1100``, ``gfx1201``."""
+    match = re.match(r"gfx([0-9a-f]+)", (gpu_arch or "").lower())
+    if not match:
+        return False
+    isa = int(match.group(1), 16)
+    return 0x1030 <= isa < 0x1199 or isa in (0x1200, 0x1201)
+
+
 def solver_workload(name: str, scale: str, gpu_arch: str | None = None) -> WorkloadProfile:
     """Return the sized invocation for solver *name* at problem *scale*.
 
@@ -97,6 +113,8 @@ def solver_workload(name: str, scale: str, gpu_arch: str | None = None) -> Workl
     Raises:
         KeyError: If *name* or *scale* is unknown.
     """
+    if name in _NAVI_PROFILES and is_navi_arch(gpu_arch):
+        return _NAVI_PROFILES[name]
     if scale == "smoke" and gpu_arch and gpu_arch.startswith(_REDUCED_ARCH_PREFIXES):
         return _REDUCED_SMOKE_PROFILES.get(name, _PROFILES[name][scale])
     return _PROFILES[name][scale]
