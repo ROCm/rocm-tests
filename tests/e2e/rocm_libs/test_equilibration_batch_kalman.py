@@ -11,16 +11,25 @@ Validates three integrated rocSOLVER + rocBLAS workflows in one binary:
     2. Asynchronous batched Cholesky across multiple HIP streams (ZPOTRF).
     3. Kalman filter update cycle (DGEMM + DPOTRF + DTRSM).
 
-Legacy PASS criteria (parse_pass_fail_re) — all three lines must appear:
-    "Equilibration workflow completed successfully!"
-    "Async batch processing completed successfully!"
-    "Kalman filter update completed successfully!"
-(FAIL on any of: FAILED, Error, ERROR, Aborted, failed!)
+PASS: exit 0 and all three success lines in the output, with none of the failure or
+crash patterns below anywhere in stdout/stderr.
 """
+
+import re
 
 import pytest
 
 from tests.e2e.rocm_libs._workload import solver_workload
+
+_PASS_MARKERS = (
+    "Equilibration workflow completed successfully!",
+    "Async batch processing completed successfully!",
+    "Kalman filter update completed successfully!",
+)
+# Case-sensitive.
+_FAIL_PATTERNS = ("FAILED", "Error", "ERROR", "Aborted", "failed!")
+# Case-insensitive.
+_CRASH_PATTERNS = ("core dumped", "Aborted", "Segmentation fault", "No such file or directory", "EXIT_CODE=134")
 
 
 @pytest.mark.os.both
@@ -31,22 +40,21 @@ def test_equilibration_batch_kalman(
     equilibration_batch_kalman_binary: str,
     rocblas_library_guard,
     workload_scale: str,
+    gpu_arch: str | None,
 ):
     """Validate the rocSOLVER equilibration/batch/Kalman triple workflow."""
-    # Size knob via workload_scale (--size/--nrhs/--batch/--streams/--m); the pass
-    # criteria below are identical regardless of size.
-    wl = solver_workload("equilibration_batch_kalman", workload_scale)
+    wl = solver_workload("equilibration_batch_kalman", workload_scale, gpu_arch)
     result = target_executor.run(
         binary_cmd(equilibration_batch_kalman_binary, wl.args),
         timeout=wl.timeout,
     )
-    assert result.ok, (
-        f"equilibration_batch_kalman failed (exit={result.exit_code}):\n"
-        f"stdout: {result.stdout[:3000]}\nstderr: {result.stderr[:800]}"
-    )
-    for marker in (
-        "Equilibration workflow completed successfully!",
-        "Async batch processing completed successfully!",
-        "Kalman filter update completed successfully!",
-    ):
-        assert marker in result.stdout, f"Expected '{marker}' in stdout:\n{result.stdout[:3000]}"
+    output = f"{result.stdout}\n{result.stderr}"
+    detail = f"exit={result.exit_code}\nstdout: {result.stdout[:3000]}\nstderr: {result.stderr[:800]}"
+
+    assert result.ok, f"equilibration_batch_kalman failed ({detail})"
+    for pattern in _FAIL_PATTERNS:
+        assert not re.search(pattern, output), f"failure pattern {pattern!r} in output ({detail})"
+    for pattern in _CRASH_PATTERNS:
+        assert not re.search(pattern, output, re.IGNORECASE), f"crash pattern {pattern!r} in output ({detail})"
+    for marker in _PASS_MARKERS:
+        assert marker in output, f"expected {marker!r} in output ({detail})"
