@@ -33,7 +33,8 @@ flowchart LR
 | Async round trip | Shipped async examples at 1 MiB and 256 MiB; writes and reads queued on the default streams behind a GPU kernel | Examples pass; requests run in stream order; a request on the NULL stream is complete when the call returns; no crash on a default-stream handle |
 | Multi-stream | Shipped multi-stream example; 8 and 32 streams from 1 and 4 threads, unregistered and registered | Every slice correct; guard bytes and the other streams' slices untouched |
 | Registered streams | Shipped registered-stream example; request parameters changed after submission under each registration flag; the register and deregister calls | Pinned parameters keep their submitted value, the others are read at execution; enqueueing does not block the host; registered throughput at least 0.9 x unregistered |
-| Async concurrency | Fastpath calls held by the shim: 8 calls from 8 threads, on streams and in one batch; reads from one file per drive | Every read correct; calls from threads and in a batch run concurrently |
+| Async concurrency | Fastpath calls held by the shim: 8 calls from 8 threads, on streams and in one batch | Every read correct; calls from threads and in a batch run concurrently |
+| Multi-drive throughput (`test_multi_drive_throughput`) | Large reads from one file per drive: sync, async and batch. Scratch files by default; with `--hf-allow-destructive` and `--hf-nvme-devices` it formats the listed NVMe namespaces | Every read correct |
 | Async fallback buffer | Unaligned 40 MiB async read and write on the fallback for several `HIPFILE_ASYNC_BUFFER_SIZE` values; a 64 MiB fallback write | Every value is accepted; data correct; no stale HIP error |
 | Batch round trip | Shipped batch example with several batch and file sizes; 4096 requests through a 128-entry batch | Data correct, including the short read at end of file; every request on the fastpath in strict mode |
 | Batch limits | Capacities from 0 to above 128; overfilled batches; invalid arguments; destroyed and NULL handles | Invalid input is refused with the documented error; the file is unchanged; no crash |
@@ -49,17 +50,19 @@ passes. A test whose only problem is a known product defect is reported as xfail
 
 ## Data safety
 
-By default the suite only writes files in the scratch directory. With `--hf-allow-destructive` and
-`--hf-nvme-devices`, the async concurrency scenario creates a filesystem on each NVMe namespace it
-claims and wipes the namespace afterwards. It claims only namespaces that pass the storage safety
-gate (`../common/HARNESS.md`).
+By default the suite only writes files in the scratch directory, and no test formats a drive.
+
+With both `--hf-allow-destructive` and `--hf-nvme-devices`, `test_multi_drive_throughput` formats
+the NVMe namespaces it claims: it wipes each one, creates a filesystem on it, and wipes it again
+afterwards. Any data on those namespaces is lost. No other test formats a drive. The test claims
+only namespaces that pass the storage safety gate (`../common/HARNESS.md`).
 
 ## Prerequisites
 
 - ROCm with hipFile and at least one AMD GPU on a P2PDMA kernel.
 - A fastpath-capable scratch directory (`--hf-scratch`): ext4 `data=ordered` or XFS on local NVMe.
 - Python 3.10+ with `pytest` and `numpy`; CMake and a HIP compiler for the shipped examples.
-- For the drive comparison on NVMe only: passwordless `sudo`, blank NVMe namespaces, and
+- For `test_multi_drive_throughput` on NVMe only: passwordless `sudo`, blank NVMe namespaces, and
   `xfsprogs` or `e2fsprogs`.
 
 ## How to run
@@ -68,7 +71,7 @@ gate (`../common/HARNESS.md`).
 cd tests/e2e/hipFile/async_batch_io_workload
 ./run.sh                                  # whole suite, about 3 minutes
 ./run.sh -k "test_batch_"                 # a subset
-./run.sh --hf-allow-destructive --hf-nvme-devices <serial>,<serial>   # drive comparison on NVMe
+./run.sh --hf-allow-destructive --hf-nvme-devices <serial>,<serial>   # formats the listed drives
 HF_EVIDENCE=1 ./run.sh                    # also refresh logs/reference-run.txt
 ```
 

@@ -326,21 +326,16 @@ PROBES = ("hipStreamSynchronize", "hipStreamGetDevice", "hipFileStreamRegister",
 PROBE_TIMEOUT = 120
 
 
-def _probe(handle, call, path):
-    """One call per process: a crash or a hang must not take the other probes down."""
-    p = runner.spawn(
-        "ab_async",
-        {"op": "stream_probe", "handle": handle, "call": call, "path": path, "seed": SRC_SEED},
-        mode="auto",
-    )
+def _spawn_probe(worker, params, mode="auto", timeout=PROBE_TIMEOUT):
+    """One call per process: a crash or a hang must not take the other probes down. A worker
+    that reports its result and then dies while the process exits counts as crashed too."""
+    p = runner.spawn(worker, params, mode=mode)
     t0 = time.monotonic()
     try:
-        res = runner.collect(p, PROBE_TIMEOUT)
-        out = {k: v for k, v in res.items() if k not in ("log", "pid", "ok", "path_delta")}
-        return dict(out, crashed=False, hung=False)
+        res = runner.collect(p, timeout)
     except runner.WorkerError:
         # collect() also raises when it kills a worker that outlived the timeout
-        if time.monotonic() - t0 >= PROBE_TIMEOUT:
+        if time.monotonic() - t0 >= timeout:
             return {"crashed": False, "hung": True}
         rc = p.returncode
         return {
@@ -349,6 +344,19 @@ def _probe(handle, call, path):
             "returncode": rc,
             "signal": -rc if rc and rc < 0 else None,
         }
+    out = {k: v for k, v in res.items() if k not in ("log", "pid", "ok", "path_delta")}
+    rc = res.get("returncode")
+    # a worker that caught an error exits 1 with ok false: the caller reports its error
+    if res.get("ok") and rc:
+        return dict(out, crashed=True, hung=False, signal=-rc if rc < 0 else None)
+    return dict(out, crashed=False, hung=False)
+
+
+def _probe(handle, call, path):
+    return _spawn_probe(
+        "ab_async",
+        {"op": "stream_probe", "handle": handle, "call": call, "path": path, "seed": SRC_SEED},
+    )
 
 
 LEGACY_CRASH = "hipStreamLegacy crashes hipFileStreamRegister and hipFileReadAsync (SIGSEGV)"
@@ -1390,6 +1398,57 @@ INVALID_STATUS = (
 )
 
 
+BATCH_HANDLES = {"destroyed": "a destroyed batch handle", "null": "a NULL batch handle"}
+BATCH_HANDLE_CALLS = {"submit": "Submit", "get_status": "GetStatus", "cancel": "Cancel", "destroy": "Destroy"}
+IDLE_PROBE_TIMEOUT = 30
+
+
+def _batch_handle_probes(path, rec):
+    """Submit, GetStatus, Cancel and Destroy on a destroyed and on a NULL batch handle, one call
+    per process. Destroy on a destroyed handle is a double destroy. Destroy returns nothing, so
+    it is judged on the process surviving the call; the other calls must return InvalidValue."""
+    rows = {}
+    for kind, label in BATCH_HANDLES.items():
+        rows[kind] = {}
+        for call, name in BATCH_HANDLE_CALLS.items():
+            r = _spawn_probe(
+                "ab_batch",
+                {"op": "handle_probe", "handle": kind, "call": call, "path": path},
+                "fastpath_strict",
+            )
+            rows[kind][call] = r
+            what = f"hipFileBatchIO{name} on {label}"
+            if r["hung"]:
+                rec.regression(f"{what} did not return within {PROBE_TIMEOUT} s")
+            elif r["crashed"]:
+                rec.regression(f"{what} killed the process (signal {r['signal']}, exit {r['returncode']})")
+            elif r.get("error") or r.get("setup_err"):
+                rec.regression(f"{what} could not be probed: {r.get('error') or _name(r['setup_err'])}")
+            elif call != "destroy" and hf.err_name(r.get("err") or 0) != INVALID:
+                rec.regression(f"{what} returned {_name(r.get('err'))}, expected {INVALID}")
+    rec.info("handle_probes", rows)
+
+
+def _idle_status_probe(rec):
+    """GetStatus(min_nr=1, timeout=NULL) on an idle batch, in its own process: the tutorial says
+    the call blocks, and a blocked call must not sit on a batch that the worker then destroys."""
+    idle = _spawn_probe("ab_batch", {"op": "idle_status"}, "fastpath_strict", IDLE_PROBE_TIMEOUT)
+    rec.info("idle_null_timeout", idle)
+    if idle["hung"]:
+        rec.finding(
+            "GetStatus with a NULL timeout on an idle batch blocks (the probe process was ended "
+            f"after {IDLE_PROBE_TIMEOUT} s)"
+        )
+    elif idle["crashed"] or "elapsed_s" not in idle:
+        rec.regression(f"GetStatus with a NULL timeout on an idle batch did not finish cleanly: {idle}")
+    elif idle["elapsed_s"] < 1:
+        rec.finding(
+            f"GetStatus(min_nr=1, timeout=NULL) on an idle batch returns {_name(idle['err'])} "
+            f"with {idle['events']} events after {idle['elapsed_s'] * 1e3:.2f} ms; the batch "
+            "tutorial says 'A nullptr timeout blocks until at least min_nr events are available'"
+        )
+
+
 @pytest.mark.scenario("HF-AB-07")
 @pytest.mark.p2
 @pytest.mark.needs_fastpath
@@ -1464,19 +1523,8 @@ def test_batch_limits(scratch, rec):  # noqa: C901
     for key in INVALID_STATUS:
         if hf.err_name(st[key] or 0) != INVALID:
             rec.regression(f"GetStatus with {key} returned {_name(st[key])}, expected {INVALID}")
-    idle = st["idle_null_timeout"]
-    if not idle["returned"]:
-        rec.finding("GetStatus with a NULL timeout on an idle batch blocks (thread abandoned)")
-    elif idle["elapsed_s"] < 1:
-        rec.finding(
-            f"GetStatus(min_nr=1, timeout=NULL) on an idle batch returns {_name(idle['err'])} "
-            f"with {idle['events']} events after {idle['elapsed_s'] * 1e3:.2f} ms; the batch "
-            "tutorial says 'A nullptr timeout blocks until at least min_nr events are available'"
-        )
-    for key in ("destroyed_handle", "null_handle"):
-        for call, code in res[key].items():
-            if hf.err_name(code or 0) != INVALID:
-                rec.regression(f"{call} on a {key.replace('_', ' ')} returned {_name(code)}")
+    _idle_status_probe(rec)
+    _batch_handle_probes(path, rec)
     bad_bytes, first = pattern.verify_file(path, 2 * MiB, 26, 0)
     if bad_bytes or os.path.getsize(path) != 2 * MiB:
         rec.regression(

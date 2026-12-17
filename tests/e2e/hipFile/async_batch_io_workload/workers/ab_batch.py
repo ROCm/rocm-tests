@@ -16,13 +16,18 @@ params = {"device": 0, "op": <name>, ...}; ops:
            so that requests stay running and the thread pool's queue fills up
   request  one read and one write in a two-request batch, judged on the events and the
            data (HF-AB-10, HF-AB-11)
+  handle_probe
+           one Submit / GetStatus / Cancel / Destroy call on a destroyed or a NULL batch
+           handle; one call per process, so a crash or a hang is the result of that probe
+  idle_status
+           GetStatus with min_nr 1 and a NULL timeout on an idle batch, in its own process,
+           so a call that blocks never overlaps a destroy
 """
 
 from collections import Counter
 import ctypes
 import itertools
 import os
-import threading
 import time
 
 from hftest import hip, hipfile as hf, kernels, workerlib
@@ -373,45 +378,9 @@ def op_limits(p):
             "tv_nsec_negative": status(h, 0, 8, timeout=(0, -1))[0],
             "tv_sec_negative": status(h, 0, 8, timeout=(-1, 0))[0],
         }
-        # an idle batch with a NULL timeout: the tutorial says GetStatus blocks until min_nr
-        # events are available
-        box = {}
-
-        def idle():
-            box["res"] = status(h, 1, 8, timeout=None)
-
-        th = threading.Thread(target=idle, daemon=True)
-        th.start()
-        th.join(5.0)
-        st["idle_null_timeout"] = (
-            {
-                "returned": True,
-                "err": box["res"][0],
-                "events": len(box["res"][1]),
-                "elapsed_s": box["res"][2],
-            }
-            if "res" in box
-            else {"returned": False}
-        )
         st["cancel_idle"] = cancel(h)
         out["get_status"] = st
         hf.lib.hipFileBatchIODestroy(h)
-        # destroyed and NULL handles
-        err, h = setup(4)
-        hf.lib.hipFileBatchIODestroy(h)
-        out["destroyed_handle"] = {
-            "submit": submit(h, make([r(40)])),
-            "get_status": status(h, 0, 4, timeout=0.0)[0],
-            "cancel": cancel(h),
-        }
-        hf.lib.hipFileBatchIODestroy(h)
-        out["null_handle"] = {
-            "submit": submit(None, make([r(40)])),
-            "get_status": status(None, 0, 4, timeout=0.0)[0],
-            "cancel": cancel(None),
-        }
-        hf.lib.hipFileBatchIODestroy(None)
-        out["survived_double_destroy"] = True
         os.fsync(fd)
     finally:
         plain.close()
@@ -765,12 +734,69 @@ def op_request(p):
     return out
 
 
+# --------------------------------------------------------------------------- handle probes
+
+
+def op_handle_probe(p):
+    """One call on a destroyed or a NULL batch handle. The test runs every call in its own
+    process, so a crash or a hang is the result of that probe and the other results are kept."""
+    q, call, h = 4 * KiB, p["call"], None
+    if p["handle"] == "destroyed":
+        err, h = setup(4)
+        if err:
+            return {"setup_err": err}
+        hf.lib.hipFileBatchIODestroy(h)
+    if call == "destroy":
+        # Destroy returns nothing: the probe's result is that this process is still alive
+        hf.lib.hipFileBatchIODestroy(h)
+        return {}
+    if call == "cancel":
+        return {"err": cancel(h)}
+    if call == "get_status":
+        return {"err": status(h, 0, 4, timeout=0.0)[0]}
+    fd, fh = _open(p["path"])
+    buf = hf.DeviceBuffer(q, register=True)
+    try:
+        req = {
+            "opcode": hf.BatchRead,
+            "fh": fh,
+            "ptr": buf.ptr,
+            "buf_off": 0,
+            "file_off": 0,
+            "size": q,
+            "cookie": COOKIE_TAG | 1,
+        }
+        err = submit(h, make([req]))
+        if not err:
+            # accepted against the expectation: let the read finish before the buffer goes away
+            _wait_events(h, 1, timeout_s=10, cap=4)
+        return {"err": err}
+    finally:
+        buf.close()
+        _close(fd, fh)
+
+
+def op_idle_status(p):
+    """GetStatus(min_nr=1, timeout=NULL) on an idle batch, called on the main thread. The batch
+    tutorial says the call blocks until min_nr events are available; when it does, the test ends
+    this process, so nothing is left waiting on a batch that is being destroyed."""
+    capacity = p.get("capacity", 8)
+    err, h = setup(capacity)
+    if err:
+        return {"setup_err": err}
+    err, evs, elapsed = status(h, 1, capacity, timeout=None)
+    hf.lib.hipFileBatchIODestroy(h)
+    return {"err": err, "events": len(evs), "elapsed_s": elapsed}
+
+
 OPS = {
     "window": op_window,
     "limits": op_limits,
     "mixed": op_mixed,
     "cancel": op_cancel,
     "request": op_request,
+    "handle_probe": op_handle_probe,
+    "idle_status": op_idle_status,
 }
 
 
