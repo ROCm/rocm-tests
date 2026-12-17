@@ -201,8 +201,25 @@ int launchViaGraph(void** args, hipStream_t stream) {
 
   HIP_CHECK(hipGraphInstantiate(handles.execAddress(), handles.graph(), nullptr,
                                 nullptr, 0));
-  HIP_CHECK(hipGraphLaunch(handles.exec(), stream));
-  HIP_CHECK(hipStreamSynchronize(stream));
+
+  // Launch/sync failures indicate the cooperative attribute was ignored
+  // (non-cooperative grid.sync() fault), not a harness/API setup problem.
+  {
+    const hipError_t status = hipGraphLaunch(handles.exec(), stream);
+    if (status != hipSuccess) {
+      std::fprintf(stderr, "%s:%d: hipGraphLaunch failed: %s\n", __FILE__,
+                   __LINE__, hipGetErrorString(status));
+      return kExitFail;
+    }
+  }
+  {
+    const hipError_t status = hipStreamSynchronize(stream);
+    if (status != hipSuccess) {
+      std::fprintf(stderr, "%s:%d: hipStreamSynchronize failed: %s\n", __FILE__,
+                   __LINE__, hipGetErrorString(status));
+      return kExitFail;
+    }
+  }
   return kExitPass;
 }
 
@@ -434,14 +451,14 @@ int runAllPhases() {
   std::printf("  Device      : %s\n\n",
               fieldOrUnknown(info.output, kDevicePrefix).c_str());
 
-  if (info.signalNumber != 0 || info.exitCode == kExitError) {
-    printDiagnostics("info", info);
-    std::printf("\n  VERDICT: ERROR - device query failed\n");
-    return kExitError;
-  }
   if (info.exitCode == kExitSkip) {
     std::printf("  VERDICT: SKIP - device does not support cooperative launch\n");
     return kExitSkip;
+  }
+  if (!phasePassed(info)) {
+    printDiagnostics("info", info);
+    std::printf("\n  VERDICT: ERROR - device query failed\n");
+    return kExitError;
   }
 
   printRow("PHASE", "STATUS", "DETAIL");
