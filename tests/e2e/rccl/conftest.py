@@ -190,15 +190,19 @@ def rccl_perf_binaries(rccl_tests_build: str, cmake_executor) -> list[str]:
 
 
 @pytest.fixture(scope="session")
-def rccl_error_handling_binary(compile_binary, rock_dir: str) -> str:
-    """Compile the first-party RCCL error-handling stub."""
+def rccl_error_handling_binary(compile_binary, rock_dir: str, rccl_lib_present) -> str:
+    """Compile the first-party RCCL error-handling stub.
+
+    Built unoptimized: at -O2 the compiler deletes the deliberate null store.
+    """
     return compile_binary(
         src=_STUB_SRC,
         output_name="rccl_error_handling",
         std="c++17",
-        opt="-O2",
+        opt="-O0",
         include_dirs=["tests/e2e/rccl/src/rccl_error_handling"],
         extra_flags=[
+            "-g",
             "-Wall",
             "-D__HIP_PLATFORM_AMD__",
             "-isystem",
@@ -278,9 +282,8 @@ def concurrent_collectives_binary(compile_binary, rock_dir: str) -> str:
     )
 
 
-@pytest.fixture
-def require_rccl(rock_dir: str, cmake_executor):
-    """Skip when ``librccl`` is absent from the ROCm install."""
+def _rccl_lib_found(rock_dir: str, cmake_executor) -> bool:
+    """Return True when ``librccl`` is present under ``<rock_dir>/lib``."""
     if cmake_executor is not None:
         # Probe for the unversioned symlink; use ls glob via double-quoted bash -c so the
         # SSH executor's outer single-quote wrapping does not conflict with nested quotes.
@@ -291,11 +294,22 @@ def require_rccl(rock_dir: str, cmake_executor):
             f'bash -c "{probe_cmd}"',
             timeout=15.0,
         )
-        if not result.ok or not result.stdout.strip():
-            pytest.skip(f"librccl not found under {rock_dir}/lib on remote — RCCL not installed")
-    else:
-        if not glob.glob(os.path.join(rock_dir, "lib", "librccl*.so*")):
-            pytest.skip(f"librccl not found under {rock_dir}/lib — RCCL not installed")
+        return result.ok and bool(result.stdout.strip())
+    return bool(glob.glob(os.path.join(rock_dir, "lib", "librccl*.so*")))
+
+
+@pytest.fixture
+def require_rccl(rock_dir: str, cmake_executor):
+    """Skip when ``librccl`` is absent from the ROCm install."""
+    if not _rccl_lib_found(rock_dir, cmake_executor):
+        pytest.skip(f"librccl not found under {rock_dir}/lib — RCCL not installed")
+
+
+@pytest.fixture(scope="session")
+def rccl_lib_present(rock_dir: str, cmake_executor):
+    """Fail (not skip) when ``librccl`` is absent from the ROCm install."""
+    if not _rccl_lib_found(rock_dir, cmake_executor):
+        pytest.fail(f"librccl not found under {rock_dir}/lib — RCCL not installed")
 
 
 @pytest.fixture(scope="session")
