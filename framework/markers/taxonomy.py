@@ -179,6 +179,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # hipFile (AMD Infinity Storage) direct GPU-to-storage I/O system tests. Needs an NVMe
+    # mount supplied by the node (ROCM_TEST_HIPFILE_NVME_PATH); runtime.* is per test function.
+    "tests/e2e/hipfile": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # RCCL collective / error-handling ports (Tier 4). rccl_error_handling is
     # single-GPU and overrides hw.multi_gpu -> hw.gpu at the function level.
     "tests/e2e/rccl": [
@@ -425,6 +434,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.gpu",
         "layer.runtime",
         "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # ROCm tarball / pip install sanity: may install a full multi-arch nightly
+    # (~35 GB tarball or all device wheels), then runs every shipped tool; whole node, weekly.
+    "tests/e2e/system_tools/install_sanity": [
+        "hw.multi_gpu",
+        "layer.runtime",
+        "ci.weekly",
         "e2e.stack",
         "os.linux",
     ],
