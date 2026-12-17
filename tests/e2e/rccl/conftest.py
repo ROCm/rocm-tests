@@ -235,7 +235,7 @@ def rccl_dual_kernel_build_binary(compile_binary, rock_dir: str) -> str:
 
 @pytest.fixture(scope="session")
 def rccl_unroll_perf_matrix_binary(compile_binary, rock_dir: str) -> str:
-    """Compile the unroll-factor matrix stub; HIP runtime only, no RCCL link."""
+    """Compile the unroll-factor matrix stub; it dlopens librccl, so link ``-ldl``."""
     return compile_binary(
         src=_UNROLL_PERF_MATRIX_SRC,
         output_name="rccl_unroll_perf_matrix_test",
@@ -249,9 +249,23 @@ def rccl_unroll_perf_matrix_binary(compile_binary, rock_dir: str) -> str:
             f"{rock_dir}/include",
             f"-L{rock_dir}/lib",
             "-lamdhip64",
+            "-ldl",
         ],
         subdir="rccl",
     )
+
+
+@pytest.fixture
+def rccl_unroll_all_reduce_perf(request, rock_dir: str, cmake_executor) -> str:
+    """``all_reduce_perf`` installed under ``<rock_dir>/bin``, else from the rccl-tests build."""
+    installed = os.path.join(rock_dir, "bin", "all_reduce_perf")
+    if cmake_executor is None:
+        found = os.access(installed, os.X_OK)
+    else:
+        found = cmake_executor.run(f"test -x {installed}", timeout=15.0).ok
+    if found:
+        return installed
+    return os.path.join(request.getfixturevalue("rccl_tests_build"), "all_reduce_perf")
 
 
 @pytest.fixture(scope="session")
