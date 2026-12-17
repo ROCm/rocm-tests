@@ -36,7 +36,7 @@ from tests.common.ml_provisioning.workload import workload_failure_detail
 _SRC_DIR = pathlib.Path(__file__).parent / "src" / "gemm_column_major_oob"
 _QLORA_SCRIPT = _SRC_DIR / "qlora_backward_smoke.py"
 
-# Sweep dimensions in gemm_column_major_oob.hip: transA{N,T} x transB{N,T} x K{4 values}.
+# Sweep dimensions in gemm_column_major_oob.cpp: transA{N,T} x transB{N,T} x K{4 values}.
 _SWEEP_COMBINATIONS = 16
 
 _FAIL_LINE_RE = re.compile(r"^Subtest \S+: FAIL$", re.MULTILINE)

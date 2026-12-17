@@ -410,16 +410,17 @@ def gemm_column_major_oob_arch(gpu_arch: str | None, node_pool, require_gpu_arch
 
 
 @pytest.fixture(scope="session")
-def gemm_column_major_oob_binary(gemm_column_major_oob_arch: str, cmake_build_dir, built_binary) -> str:
-    """Compile and return the hipBLASLt column-major GEMM bounds binary."""
-    build_dir = cmake_build_dir(
-        src=_GEMM_OOB_SRC,
+def gemm_column_major_oob_binary(gemm_column_major_oob_arch: str, compile_binary, rock_dir: str) -> str:
+    """Compile and return the hipBLASLt column-major GEMM bounds binary (hipcc, no CMake packages needed)."""
+    if not rock_dir:
+        pytest.fail("rock_dir is empty -- pass --rock-dir or set ROCK_DIR to the ROCm install path.")
+    return compile_binary(
+        src=f"{_GEMM_OOB_SRC}/gemm_column_major_oob.cpp",
+        output_name="gemm_column_major_oob",
+        include_dirs=[f"{rock_dir}/include"],
+        std="c++17",
+        opt="-O2",
+        arch=gemm_column_major_oob_arch,
+        extra_flags=[f"-L{rock_dir}/lib", "-lhipblaslt", "-lhipblas", "-lamdhip64"],
         subdir="rocm_libs/gemm_column_major_oob",
-        gpu_arch=gemm_column_major_oob_arch,
-        label="rocm_libs/gemm_column_major_oob",
-        compiler_mode="optional_auto",
-        sync_dirs=[_GEMM_OOB_SRC],
-        artifact="gemm_column_major_oob",
-        target="gemm_column_major_oob",
     )
-    return str(built_binary(os.path.join(build_dir, "gemm_column_major_oob"), "gemm_column_major_oob"))
