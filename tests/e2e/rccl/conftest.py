@@ -193,13 +193,13 @@ def rccl_perf_binaries(rccl_tests_build: str, cmake_executor) -> list[str]:
 def rccl_error_handling_binary(compile_binary, rock_dir: str, rccl_lib_present) -> str:
     """Compile the first-party RCCL error-handling stub.
 
-    Built unoptimized: at -O2 the compiler deletes the deliberate null store.
+    Same flags as the original Makefile (``hipcc -g``, which defaults to -O3).
     """
     return compile_binary(
         src=_STUB_SRC,
         output_name="rccl_error_handling",
         std="c++17",
-        opt="-O0",
+        opt="-O3",
         include_dirs=["tests/e2e/rccl/src/rccl_error_handling"],
         extra_flags=[
             "-g",
