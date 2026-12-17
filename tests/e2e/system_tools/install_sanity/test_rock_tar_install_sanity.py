@@ -23,7 +23,7 @@ from tests.e2e.system_tools.install_sanity._sanity_reports import (
 
 @pytest.mark.gpu_count("ALL")
 @pytest.mark.runtime.soak
-def test_tar_install_sanity(tar_install, install_sanity):
+def test_rock_tar_install_sanity(tar_install, install_sanity):
     """Version probe and samples of each ROCm tool in the tarball tree."""
     if not tar_install.ok:
         detail = tar_install.detail

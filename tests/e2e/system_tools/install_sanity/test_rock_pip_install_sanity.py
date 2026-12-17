@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 @pytest.mark.gpu_count("ALL")
 @pytest.mark.runtime.soak
-def test_pip_install_sanity(pip_install, install_sanity):
+def test_rock_pip_install_sanity(pip_install, install_sanity):
     """Version probe and samples of each ROCm tool in the pip tree."""
     detail = pip_install.detail
     if not pip_install.ok:
