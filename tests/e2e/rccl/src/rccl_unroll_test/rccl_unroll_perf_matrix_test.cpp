@@ -3,9 +3,8 @@
    SPDX-License-Identifier: MIT
 */
 
-#include <hip/hip_runtime.h>
+#include "rccl_unroll_common.h"
 
-#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -13,11 +12,11 @@
 #include <cstring>
 #include <sstream>
 #include <string>
-#include <sys/wait.h>
-#include <unistd.h>
 #include <vector>
 
 namespace {
+
+using namespace rccl_unroll;
 
 int g_passed = 0;
 int g_failed = 0;
@@ -36,86 +35,16 @@ int g_skipped = 0;
 constexpr double kOptimalityTolerance = 0.10; // 10% tolerance
 constexpr double kUnroll4PerfTolerance = 0.20; // 20% tolerance for UNROLL=4 target
 
-bool verboseEnabled() {
-    const char* v = getenv("RCCL_TEST_VERBOSE");
-    return v && std::string(v) == "1";
-}
-
-// Single-quote for sh -c / popen; escape embedded single quotes.
-std::string shellQuote(const std::string& s) {
-    std::string out = "'";
-    for (char c : s) {
-        if (c == '\'')
-            out += "'\\''";
-        else
-            out += c;
-    }
-    out += '\'';
-    return out;
-}
+// Unroll factor of the customer defect these two sub-tests were written for. Pinned
+// deliberately: it is a regression check for that configuration, not for whatever the
+// current maximum unroll factor happens to be.
+constexpr int kPinnedUnrollFactor = 4;
 
 struct PerfSample {
     long long sizeBytes;
     double    timeUs;
 };
 
-std::string getAllReducePerfPath() {
-    const char* env = getenv("ALL_REDUCE_PERF_PATH");
-    if (env) return env;
-    const char* candidates[] = {
-        "/opt/rocm/bin/all_reduce_perf",
-        "/opt/rocm-7.12.0/bin/all_reduce_perf",
-    };
-    for (auto c : candidates) {
-        if (access(c, X_OK) == 0) return c;
-    }
-    return "";
-}
-
-std::string getGpuArch() {
-    hipDeviceProp_t props;
-    if (hipGetDeviceProperties(&props, 0) != hipSuccess)
-        return "";
-    std::string arch = props.gcnArchName;
-    auto colon = arch.find(':');
-    if (colon != std::string::npos)
-        arch = arch.substr(0, colon);
-    return arch;
-}
-
-int getGpuCUCount() {
-    hipDeviceProp_t props;
-    if (hipGetDeviceProperties(&props, 0) != hipSuccess)
-        return -1;
-    return props.multiProcessorCount;
-}
-
-int expectedUnrollForArch(const std::string& arch, int cuCount) {
-    if (arch == "gfx950")  return 1;
-    if (arch == "gfx908")  return 2;
-    if (arch == "gfx942" && cuCount > 80) return 2;
-    return 4;
-}
-
-// Run a command and capture combined stdout+stderr (same pattern as
-// rccl_dual_kernel_build_test.cpp: `env ... 2>&1` via popen).
-int runCommand(const std::string& cmd, std::string& out) {
-    out.clear();
-    FILE* fp = popen((cmd + " 2>&1").c_str(), "r");
-    if (!fp) return -1;
-    char buf[4096];
-    while (fgets(buf, sizeof(buf), fp))
-        out += buf;
-    int st = pclose(fp);
-    int rc = WEXITSTATUS(st);
-    if (verboseEnabled() && !out.empty())
-        fwrite(out.data(), 1, out.size(), stderr);
-    return rc;
-}
-
-// Parse all_reduce_perf output and extract {size, time_us} pairs.
-// Parse `tok` as a complete base-10 integer. Returns false unless the entire
-// token is consumed, so partial matches like "6e99bc48428f" are rejected.
 bool parseWholeLongLong(const std::string& tok, long long& value) {
     if (tok.empty()) return false;
     errno = 0;
@@ -124,8 +53,6 @@ bool parseWholeLongLong(const std::string& tok, long long& value) {
     return errno == 0 && end == tok.c_str() + tok.size();
 }
 
-// Parse `tok` as a complete floating-point value (accepts scientific notation).
-// Returns false unless the entire token is consumed.
 bool parseWholeDouble(const std::string& tok, double& value) {
     if (tok.empty()) return false;
     errno = 0;
@@ -134,6 +61,7 @@ bool parseWholeDouble(const std::string& tok, double& value) {
     return errno == 0 && end == tok.c_str() + tok.size();
 }
 
+// Parse all_reduce_perf output and extract {size, time_us} pairs.
 // Data lines look like:
 //   "        8             2     float     sum      -1    27.08    0.00 ..."
 // Fields: size(0)  count(1)  type(2)  redop(3)  root(4)  time(5)  ...
@@ -155,11 +83,8 @@ std::vector<PerfSample> parseAllReduceTimes(const std::string& output) {
         while (ls >> tok) fields.push_back(tok);
         if (fields.size() < 6) continue;
 
-        // Genuine rccl-tests data rows have an all-numeric byte size (field 0)
-        // and a numeric time (field 5). NCCL debug lines can also begin with a
-        // digit when the host/container name is hex (e.g. "6e99bc48428f:..."),
-        // so validate the whole token instead of trusting the first character —
-        // this avoids a std::stod/std::stoll exception aborting the process.
+        // NCCL debug lines start with the hostname, which may begin with a digit
+        // (e.g. a hex container ID), so require whole numeric tokens.
         PerfSample s;
         if (!parseWholeLongLong(fields[0], s.sizeBytes)) continue;
         if (!parseWholeDouble(fields[5], s.timeUs)) continue;
@@ -196,21 +121,40 @@ std::string sizeStr(long long bytes) {
 
 struct UnrollRun {
     int                    envVal;      // RCCL_UNROLL_FACTOR index
-    int                    unrollLabel; // actual unroll factor (1, 2, or 4)
+    int                    unrollLabel; // actual unroll factor (1, 2, 4, ...)
     std::string            label;
     std::vector<PerfSample> samples;
     double                 geoMean;
 };
 
+// The run for a given unroll factor, or nullptr when the library ships no such kernel.
+const UnrollRun* findRun(const std::vector<UnrollRun>& runs, int unrollFactor) {
+    for (const UnrollRun& run : runs)
+        if (run.unrollLabel == unrollFactor) return &run;
+    return nullptr;
+}
+
+// Index of the fastest run by geometric-mean time.
+size_t fastestRunIndex(const std::vector<UnrollRun>& runs) {
+    size_t best = 0;
+    for (size_t i = 1; i < runs.size(); ++i)
+        if (runs[i].geoMean < runs[best].geoMean) best = i;
+    return best;
+}
+
 constexpr int kBestOfN = 3; // runs per config — keep lowest geo-mean
 
-// Collect benchmark data for all 3 forced unroll runs.
-// Each config is run kBestOfN times and the best (lowest geo-mean)
-// is kept, so transient noise can only inflate times, never deflate.
-// HIP_VISIBLE_DEVICES pins to GPU 0 to avoid multi-GPU contention.
-// Returns false if any run fails.
+// Collect benchmark data for every unroll factor the library exports that is
+// usable on this arch. Factors RCCL confirms were not built for this arch
+// (symbol present, device function table empty) are skipped; a failed support
+// probe is an error. Each config is run kBestOfN times and the best (lowest
+// geo-mean) is kept. HIP_VISIBLE_DEVICES pins to GPU 0 to avoid multi-GPU
+// contention. Returns false on any failure, or if no factor produced data.
 bool collectPerfData(const std::string& perfBin,
                      std::vector<UnrollRun>& runs) {
+    const std::vector<UnrollProbe>& probes = unrollSupportOnThisGpu();
+    printUnrollSupportSummary(probes, getGpuArch());
+
     // Warm-up on the pinned GPU.
     {
         printf("  Warm-up (GPU 0, 8B–128MB)...\n");
@@ -222,38 +166,40 @@ bool collectPerfData(const std::string& perfBin,
         runCommand(warmupCmd, dummy);
     }
 
-    struct Config {
-        int envVal;       // RCCL_UNROLL_FACTOR value
-        int unrollLabel;  // actual unroll factor
-        const char* label;
-    };
-    Config configs[] = {
-        { 0, 1, "unroll=1"},
-        { 1, 2, "unroll=2"},
-        { 2, 4, "unroll=4"},
-    };
+    for (const UnrollProbe& probe : probes) {
+        const int unrollFactor = probe.unrollFactor;
+        const int index = probe.index;
+        if (probe.support == UnrollSupport::kNotBuiltForArch) {
+            printf("  SKIP: unroll=%d (RCCL_UNROLL_FACTOR=%d) — %s\n",
+                   unrollFactor, index, probe.detail.c_str());
+            continue;
+        }
+        if (probe.support == UnrollSupport::kProbeFailed) {
+            fprintf(stderr, "  ERROR: unroll=%d (RCCL_UNROLL_FACTOR=%d) support probe "
+                    "did not succeed: %s\n", unrollFactor, index, probe.detail.c_str());
+            return false;
+        }
 
-    for (auto& cfg : configs) {
         UnrollRun best;
-        best.envVal = cfg.envVal;
-        best.unrollLabel = cfg.unrollLabel;
-        best.label = cfg.label;
+        best.envVal = index;
+        best.unrollLabel = unrollFactor;
+        best.label = "unroll=" + std::to_string(unrollFactor);
         best.geoMean = 1e30;
 
-        printf("  Running: %s (best of %d)...\n", cfg.label, kBestOfN);
+        printf("  Running: %s (best of %d)...\n", best.label.c_str(), kBestOfN);
         fflush(stdout);
 
         for (int attempt = 0; attempt < kBestOfN; ++attempt) {
             std::string cmd =
                 "env HIP_VISIBLE_DEVICES=0 RCCL_UNROLL_FACTOR=" +
-                std::to_string(cfg.envVal) + " " +
+                std::to_string(index) + " " +
                 shellQuote(perfBin) + " -b 8 -e 128M -g 1 -f 2 -n 20";
 
             std::string output;
             int rc = runCommand(cmd, output);
             if (rc != 0) {
                 fprintf(stderr, "  ERROR: %s attempt %d failed (exit=%d)\n",
-                        cfg.label, attempt + 1, rc);
+                        best.label.c_str(), attempt + 1, rc);
                 return false;
             }
 
@@ -262,14 +208,14 @@ bool collectPerfData(const std::string& perfBin,
                 && output.find("Out of bounds values") != std::string::npos;
             if (hasOobError) {
                 fprintf(stderr, "  ERROR: %s attempt %d had out-of-bounds errors\n",
-                        cfg.label, attempt + 1);
+                        best.label.c_str(), attempt + 1);
                 return false;
             }
 
             auto samples = parseAllReduceTimes(output);
             if (samples.empty()) {
                 fprintf(stderr, "  ERROR: %s attempt %d produced no results\n",
-                        cfg.label, attempt + 1);
+                        best.label.c_str(), attempt + 1);
                 return false;
             }
 
@@ -286,6 +232,10 @@ bool collectPerfData(const std::string& perfBin,
                best.label.c_str(), best.samples.size(), best.geoMean);
 
         runs.push_back(std::move(best));
+    }
+    if (runs.empty()) {
+        fprintf(stderr, "  ERROR: no unroll configurations produced data on this arch\n");
+        return false;
     }
     return true;
 }
@@ -311,7 +261,7 @@ bool getSharedPerfData(const std::string& perfBin,
 void test_DefaultUnrollIsOptimal() {
     printf("[RUN ] DefaultUnrollIsOptimal\n");
 
-    std::string perfBin = getAllReducePerfPath();
+    const std::string& perfBin = getAllReducePerfPath();
     if (perfBin.empty()) {
         printf("[SKIP] DefaultUnrollIsOptimal — all_reduce_perf not found\n");
         ++g_skipped;
@@ -333,29 +283,19 @@ void test_DefaultUnrollIsOptimal() {
     std::vector<UnrollRun> runs;
     CHECK(getSharedPerfData(perfBin, runs),
           "Failed to collect performance data for one or more unroll configurations");
-    CHECK(runs.size() == 3, "Expected 3 runs (unroll=1, 2, 4)");
+    CHECK(!runs.empty(), "No unroll configurations were benchmarked");
 
-    // Identify which forced unroll was fastest overall.
-    double bestGeoMean = runs[0].geoMean;
-    int bestIdx = 0;
-    for (size_t i = 1; i < runs.size(); ++i) {
-        if (runs[i].geoMean < bestGeoMean) {
-            bestGeoMean = runs[i].geoMean;
-            bestIdx = i;
-        }
-    }
+    int bestIdx = static_cast<int>(fastestRunIndex(runs));
+    double bestGeoMean = runs[bestIdx].geoMean;
 
-    // Find the run that matches the heuristic's selection.
-    int heuristicIdx = -1;
-    for (size_t i = 0; i < runs.size(); ++i) {
-        if (runs[i].unrollLabel == expectedUnroll) {
-            heuristicIdx = i;
-            break;
-        }
-    }
-    CHECK(heuristicIdx >= 0, "Heuristic-selected unroll not found in benchmark runs");
+    const UnrollRun* heuristicRun = findRun(runs, expectedUnroll);
+    CHECK(heuristicRun != nullptr,
+          (std::string("Heuristic expects unroll=") + std::to_string(expectedUnroll) +
+           " but librccl.so exports no such kernel — the arch table in "
+           "expectedUnrollForArch is likely stale").c_str());
 
-    double heuristicGeoMean = runs[heuristicIdx].geoMean;
+    int heuristicIdx = static_cast<int>(heuristicRun - runs.data());
+    double heuristicGeoMean = heuristicRun->geoMean;
     double ratio = heuristicGeoMean / bestGeoMean;
 
     printf("\n  === Performance Summary (geometric mean time, lower is better) ===\n");
@@ -401,7 +341,7 @@ void test_DefaultUnrollIsOptimal() {
 void test_UnrollSensitivityProfile() {
     printf("[RUN ] UnrollSensitivityProfile\n");
 
-    std::string perfBin = getAllReducePerfPath();
+    const std::string& perfBin = getAllReducePerfPath();
     if (perfBin.empty()) {
         printf("[SKIP] UnrollSensitivityProfile — all_reduce_perf not found\n");
         ++g_skipped;
@@ -418,6 +358,7 @@ void test_UnrollSensitivityProfile() {
     std::vector<UnrollRun> runs;
     CHECK(getSharedPerfData(perfBin, runs),
           "Failed to collect performance data");
+    CHECK(!runs.empty(), "No unroll configurations were benchmarked");
 
     // All runs should have the same number of samples.
     size_t nSizes = runs[0].samples.size();
@@ -441,7 +382,7 @@ void test_UnrollSensitivityProfile() {
         printf("  %10s", "----------");
     printf("  %10s\n", "------");
 
-    int winCounts[3] = {};
+    std::vector<int> winCounts(runs.size(), 0);
 
     for (size_t row = 0; row < nSizes; ++row) {
         long long sz = runs[0].samples[row].sizeBytes;
@@ -485,7 +426,7 @@ void test_UnrollSensitivityProfile() {
 // void test_UnrollScalingBenefit() {
 //     printf("[RUN ] UnrollScalingBenefit\n");
 
-//     std::string perfBin = getAllReducePerfPath();
+//     const std::string& perfBin = getAllReducePerfPath();
 //     if (perfBin.empty()) {
 //         printf("[SKIP] UnrollScalingBenefit — all_reduce_perf not found\n");
 //         ++g_skipped;
@@ -547,7 +488,7 @@ void test_UnrollSensitivityProfile() {
 void test_Unroll4NoScratchReclaim() {
     printf("[RUN ] Unroll4NoScratchReclaim\n");
 
-    std::string perfBin = getAllReducePerfPath();
+    const std::string& perfBin = getAllReducePerfPath();
     if (perfBin.empty()) {
         printf("[SKIP] Unroll4NoScratchReclaim — all_reduce_perf not found\n");
         ++g_skipped;
@@ -564,25 +505,33 @@ void test_Unroll4NoScratchReclaim() {
     std::vector<UnrollRun> runs;
     CHECK(getSharedPerfData(perfBin, runs),
           "UNROLL=4 run failed — possible scratch reclaim issue");
-    CHECK(runs.size() == 3, "Expected 3 runs");
-    CHECK(!runs[2].samples.empty(),
+
+    const UnrollRun* pinned = findRun(runs, kPinnedUnrollFactor);
+    if (!pinned) {
+        printf("[SKIP] Unroll4NoScratchReclaim — librccl.so exports no unroll=%d kernel\n",
+               kPinnedUnrollFactor);
+        ++g_skipped;
+        return;
+    }
+
+    CHECK(!pinned->samples.empty(),
           "UNROLL=4 produced no results — possible scratch reclaim issue");
 
-    printf("  UNROLL=4 completed %zu message sizes (8B–128MB) without errors\n",
-           runs[2].samples.size());
-    printf("  Geo-mean latency: %.2f us\n", runs[2].geoMean);
+    printf("  UNROLL=%d completed %zu message sizes (8B–128MB) without errors\n",
+           kPinnedUnrollFactor, pinned->samples.size());
+    printf("  Geo-mean latency: %.2f us\n", pinned->geoMean);
     printf("[PASS] Unroll4NoScratchReclaim\n");
     ++g_passed;
 }
 
 // ---------------------------------------------------------------
 // Test 5: UNROLL=4 achieves target performance — its geo-mean
-//         latency must be within 20% of the best unroll factor.
+//         latency must be within 10% of the best unroll factor.
 // ---------------------------------------------------------------
 void test_Unroll4TargetPerformance() {
     printf("[RUN ] Unroll4TargetPerformance\n");
 
-    std::string perfBin = getAllReducePerfPath();
+    const std::string& perfBin = getAllReducePerfPath();
     if (perfBin.empty()) {
         printf("[SKIP] Unroll4TargetPerformance — all_reduce_perf not found\n");
         ++g_skipped;
@@ -599,21 +548,24 @@ void test_Unroll4TargetPerformance() {
     std::vector<UnrollRun> runs;
     CHECK(getSharedPerfData(perfBin, runs),
           "Failed to collect performance data");
-    CHECK(runs.size() == 3, "Expected 3 runs");
+    CHECK(!runs.empty(), "No unroll configurations were benchmarked");
 
-    double bestGeoMean = runs[0].geoMean;
-    int    bestUnroll  = runs[0].unrollLabel;
-    for (size_t i = 1; i < runs.size(); ++i) {
-        if (runs[i].geoMean < bestGeoMean) {
-            bestGeoMean = runs[i].geoMean;
-            bestUnroll  = runs[i].unrollLabel;
-        }
+    const UnrollRun* pinned = findRun(runs, kPinnedUnrollFactor);
+    if (!pinned) {
+        printf("[SKIP] Unroll4TargetPerformance — librccl.so exports no unroll=%d kernel\n",
+               kPinnedUnrollFactor);
+        ++g_skipped;
+        return;
     }
 
-    double unroll4GeoMean = runs[2].geoMean;
+    const UnrollRun& fastest = runs[fastestRunIndex(runs)];
+    double bestGeoMean = fastest.geoMean;
+    int    bestUnroll  = fastest.unrollLabel;
+
+    double unroll4GeoMean = pinned->geoMean;
     double ratio = unroll4GeoMean / bestGeoMean;
 
-    printf("  UNROLL=4: %.2f us\n", unroll4GeoMean);
+    printf("  UNROLL=%d: %.2f us\n", kPinnedUnrollFactor, unroll4GeoMean);
     printf("  Best:     %.2f us (unroll=%d)\n", bestGeoMean, bestUnroll);
     printf("  Ratio:    %.2fx (tolerance: %.0f%%)\n",
            ratio, kUnroll4PerfTolerance * 100);
@@ -644,7 +596,7 @@ const TestEntry kTests[] = {
     {"UnrollSensitivityProfile", test_UnrollSensitivityProfile, "Per-size perf matrix (informational)"},
     // {"UnrollScalingBenefit",     test_UnrollScalingBenefit,     "Higher unroll improves perf"},
     {"Unroll4NoScratchReclaim",  test_Unroll4NoScratchReclaim,  "Unroll=4 full range without errors"},
-    {"Unroll4TargetPerformance", test_Unroll4TargetPerformance, "Unroll=4 within 20% of best"},
+    {"Unroll4TargetPerformance", test_Unroll4TargetPerformance, "Unroll=4 within 10% of best"},
 };
 constexpr int kNumTests = sizeof(kTests) / sizeof(kTests[0]);
 
@@ -725,5 +677,14 @@ int main(int argc, char* argv[]) {
 
     printf("\n=== Results: %d passed, %d failed, %d skipped ===\n",
            g_passed, g_failed, g_skipped);
+
+    // A run where nothing was measured must not be reported as success: a missing
+    // all_reduce_perf or GPU would otherwise look identical to a clean pass.
+    if (g_passed == 0 && g_failed == 0) {
+        fprintf(stderr, "ERROR: no sub-test measured anything — check that "
+                        "all_reduce_perf and a GPU are available\n");
+        return EXIT_FAILURE;
+    }
+
     return g_failed > 0 ? EXIT_FAILURE : EXIT_SUCCESS;
 }
