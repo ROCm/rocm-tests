@@ -37,6 +37,32 @@ THE SOFTWARE.
 #include <vector>
 #include <rocprim/rocprim.hpp>
 
+// Fallback for GoogleTest older than 1.10 (no GTEST_SKIP); no-op otherwise.
+#ifndef GTEST_SKIP
+#include <sstream>
+#include <iostream>
+namespace test_utils {
+namespace gtest_skip_compat {
+struct SkipStream {
+  std::ostringstream ss;
+  template <typename T>
+  SkipStream &operator<<(const T &v) {
+    ss << v;
+    return *this;
+  }
+};
+struct SkipReturn {
+  void operator=(const SkipStream &s) {
+    std::cerr << "[  SKIPPED ] " << s.ss.str() << std::endl;
+  }
+};
+}  // namespace gtest_skip_compat
+}  // namespace test_utils
+#define GTEST_SKIP()                                                           \
+  return ::test_utils::gtest_skip_compat::SkipReturn() =                       \
+             ::test_utils::gtest_skip_compat::SkipStream()
+#endif
+
 // ============================================================================
 // ERROR CHECKING MACROS
 // ============================================================================

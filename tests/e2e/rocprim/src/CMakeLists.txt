@@ -28,6 +28,28 @@ set(MEMORYCHECK_COMMAND valgrind)
 set(MEMORYCHECK_COMMAND_OPTIONS
   "--leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1"
 )
+
+# ============================================================================
+# GPU ARCHITECTURE
+# ============================================================================
+
+# GPU_ARCH must be passed from the conftest via -DGPU_ARCH=<arch>.
+# Auto-detection via rocminfo at configure time is fragile (requires GPU hardware
+# at build time, conflicts with xdist parallelism) and is intentionally removed.
+# The conftest (rocprim/conftest.py) passes the value from --gpu-arch; if absent,
+# cmake errors here rather than silently compiling for the wrong architecture.
+if(NOT GPU_ARCH)
+  message(FATAL_ERROR "GPU_ARCH is not set. Pass -DGPU_ARCH=<arch> (e.g. gfx942) to cmake.")
+endif()
+
+# Must be set before the dependencies below load hip-config, or it auto-detects
+# every GPU on the host instead. Feature suffixes (e.g. :xnack-) are dropped.
+string(REGEX REPLACE ":.*$" "" _rocprim_arch "${GPU_ARCH}")
+set(GPU_TARGETS "${_rocprim_arch}")
+set(AMDGPU_TARGETS "${_rocprim_arch}")
+
+message(STATUS "Building for GPU architecture: ${AMDGPU_TARGETS}")
+
 # ============================================================================
 # DEPENDENCIES
 # ============================================================================
@@ -63,24 +85,6 @@ if(NOT GTest_FOUND)
     add_library(GTest::Main ALIAS gtest_main)
     message(STATUS "GTest downloaded and configured")
 endif()
-
-# ============================================================================
-# GPU ARCHITECTURE
-# ============================================================================
-
-# GPU_ARCH must be passed from the conftest via -DGPU_ARCH=<arch>.
-# Auto-detection via rocminfo at configure time is fragile (requires GPU hardware
-# at build time, conflicts with xdist parallelism) and is intentionally removed.
-# The conftest (rocprim/conftest.py) passes the value from --gpu-arch; if absent,
-# cmake errors here rather than silently compiling for the wrong architecture.
-if(NOT GPU_ARCH)
-  message(FATAL_ERROR "GPU_ARCH is not set. Pass -DGPU_ARCH=<arch> (e.g. gfx942) to cmake.")
-endif()
-
-# Internal alias kept for compatibility with target_compile_options below.
-set(AMDGPU_TARGETS "${GPU_ARCH}")
-
-message(STATUS "Building for GPU architecture: ${AMDGPU_TARGETS}")
 
 # ============================================================================
 # COMPILER CONFIGURATION
