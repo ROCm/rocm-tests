@@ -5,6 +5,9 @@ graph kernel node is stored and can be read back, but the node is still
 launched non-cooperatively. A kernel that calls `grid.sync()` inside such a
 node therefore misbehaves.
 
+Existing defect The pytest wrapper marks the case `xfail(strict=False)`
+so it reports under KNOWN_ISSUES until the fix lands, then becomes XPASS.
+
 The graph node's launch path uses the cooperative flag captured when the node
 was constructed and never consults the value written by
 `hipGraphKernelNodeSetAttribute`.
