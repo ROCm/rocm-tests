@@ -417,7 +417,7 @@ def gemm_column_major_oob_binary(gemm_column_major_oob_arch: str, cmake_build_di
         subdir="rocm_libs/gemm_column_major_oob",
         gpu_arch=gemm_column_major_oob_arch,
         label="rocm_libs/gemm_column_major_oob",
-        compiler_mode="optional_cxx_hip",
+        compiler_mode="optional_auto",
         sync_dirs=[_GEMM_OOB_SRC],
         artifact="gemm_column_major_oob",
         target="gemm_column_major_oob",
