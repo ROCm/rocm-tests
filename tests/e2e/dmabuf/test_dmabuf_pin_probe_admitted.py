@@ -1,35 +1,17 @@
-"""
-test_dmabuf_pin_probe_admitted.py — DMA-BUF pin accounting across RDMA and peer GPUs.
+"""DMA-BUF pin accounting: RDMA register + cross-GPU pin_dmabuf.ko import.
 
-RDMA sub-cases (``test_dmabuf_pin_probe_admitted``):
+RDMA (``test_dmabuf_pin_probe_admitted``): pin-all / offset / churn; probe and
+foreign probe must be admitted. Skip only with no InfiniBand device; missing
+libibverbs fails.
 
-    rdma_pin_all                 — RDMA register full working set, probe admitted
-    rdma_offset                  — RDMA register 2 MiB subranges, probe admitted
-    rdma_churn                   — RDMA register/release cycles, probe admitted
+Cross-GPU (``test_dmabuf_cross_gpu_pin_probe_admitted``, ``gpu_state.mutating``):
+replicate_count (no multi-charge) and probe_admitted (pin delta ~0 and 4 MiB
+admitted). RDMA-style pin via pin_dmabuf.ko only — not a KFD/XGMI import; pin
+may fall to GTT when pci_p2pdma_distance() disallows VRAM. Needs passwordless
+sudo, kernel headers, single-node pool, --gpu-state-mutations=allow.
 
-Cross-GPU sub-cases (``test_dmabuf_cross_gpu_pin_probe_admitted``):
-
-    cross_gpu_replicate_count    — peer-GPU pin_dmabuf imports do not multi-charge
-    cross_gpu_probe_admitted     — after peer pin, 4 MiB probe still admitted
-
-Confirmed fake_oom / pin_leak / refused probe fails the matching sub-case.
-
-Skip and fail rules:
-    RDMA skips only when /sys/class/infiniband has no device. A missing
-    libibverbs.so.1 fails the sub-case.
-    Cross-GPU fails when passwordless sudo or /lib/modules/$(uname -r)/build is missing.
-
-Cross-GPU sub-cases are marked gpu_state.mutating. They insert pin_dmabuf.ko, an
-unsigned out-of-tree kernel module that taints the kernel until reboot and needs
-module signature enforcement off. Run them only on a dedicated host with
---gpu-state-mutations=allow and passwordless sudo. The module is built on the
-build host and must load on that same host, so use a single-node pool.
-
-Markers auto-injected by CATEGORY_PROFILES for tests/e2e/dmabuf/:
-    hw.multi_gpu, layer.driver, ci.weekly, e2e.stack, os.linux
-
-Explicit markers:
-    runtime.fast, gpu_count(2)
+Markers: runtime.fast, gpu_count(2); profile injects hw.multi_gpu, layer.driver,
+ci.weekly, e2e.stack, os.linux.
 """
 
 from __future__ import annotations
@@ -154,7 +136,7 @@ def _build_cross_gpu(executor, fake_oom_dir: str, rock_dir: str) -> None:
         f"set -e; cd {shlex.quote(fake_oom_dir)}; "
         "KDIR=/lib/modules/$(uname -r)/build; "
         f'make -C pin_dmabuf_kmod KDIR="$KDIR"; '
-        f"make ROCM_PATH={shlex.quote(rock_dir)} HIPCC={shlex.quote(rock_dir + '/bin/hipcc')} all; "
+        f"make ROCM_PATH={shlex.quote(rock_dir)} all; "
         "chmod +x fake_oom_4mb replicate_count_dmabufsize",
         timeout=600,
     )
@@ -225,6 +207,9 @@ def test_dmabuf_pin_probe_admitted(
     )
     _assert_pass(result, subtest)
     assert "while pinned : admitted" in result.stdout, f"{subtest}: probe was not admitted:\n{result.stdout[:2000]}"
+    assert (
+        "foreign probe : admitted" in result.stdout
+    ), f"{subtest}: foreign probe was not admitted:\n{result.stdout[:2000]}"
     if check_unpin:
         assert (
             "after release : admitted" in result.stdout
@@ -254,7 +239,9 @@ def test_dmabuf_cross_gpu_pin_probe_admitted(
     _load_pin_module(target_executor, cross_gpu_build.fake_oom_dir)
     try:
         result = target_executor.run(
-            f"sudo -n env LD_LIBRARY_PATH={ld} {binary_path} {args}",
+            f"sudo -n env LD_LIBRARY_PATH={ld} "
+            'ROCR_VISIBLE_DEVICES="$ROCR_VISIBLE_DEVICES" '
+            f"{binary_path} {args}",
             timeout=timeout,
         )
         _assert_pass(result, subtest)
@@ -262,5 +249,8 @@ def test_dmabuf_cross_gpu_pin_probe_admitted(
             assert (
                 "while pinned : admitted" in result.stdout
             ), f"{subtest}: probe was not admitted:\n{result.stdout[:2000]}"
+            assert (
+                "unexpected_hip_free_drop" not in result.stdout
+            ), f"{subtest}: peer pin charged HIP free after alloc:\n{result.stdout[:2000]}"
     finally:
         _unload_pin_module(target_executor)

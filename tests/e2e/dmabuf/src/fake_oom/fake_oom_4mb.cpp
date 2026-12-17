@@ -1,11 +1,7 @@
 /*
- * System test: cross-GPU dma-buf pin must not fake-OOM a later tiny alloc.
- *
- * GPU0 hipMalloc(PIN_GB) → GPU1 pin via pin_dmabuf.ko → GPU0 fill 2 GiB
- * until free < 2 GiB → hipMalloc(4 MiB).
- *
- * PASS  : 4 MiB admitted (no fake OOM)
- * FAIL  : 4 MiB refused (fake OOM / double-charge pin)
+ * Cross-GPU dma-buf pin: alloc on GPU0, pin via pin_dmabuf.ko on GPU1, fill,
+ * then 4 MiB probe. PASS only if pin delta vs after alloc is near zero and the
+ * probe is admitted (probe alone misses a double charge).
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -200,9 +196,12 @@ int main(int argc, char **argv) {
     nfd++;
   }
   size_t after_pin = gpu_free(src);
+  const double pin_delta_gib = gib(after_alloc) - gib(after_pin);
+  const double pin_delta_limit_gib = 0.25;
+  const bool pin_not_charged = pin_delta_gib < pin_delta_limit_gib;
   printf("  dmabuf chunks         %d pinned on GPU%d\n", nfd, importer);
   printf("  HIP free              %.2f GiB\n", gib(after_pin));
-  printf("  delta vs after alloc  %.2f GiB\n", gib(after_alloc) - gib(after_pin));
+  printf("  delta vs after alloc  %.2f GiB\n", pin_delta_gib);
 
   stage("fill");
   size_t est_phys = after_alloc;
@@ -262,12 +261,20 @@ int main(int argc, char **argv) {
   (void)hipFree(pinned);
   close(kfd);
 
+  const bool ok = pin_not_charged && admitted;
   printf("------------------------------------------------------------------------\n");
-  if (admitted) {
+  if (ok) {
     printf("  Result                 PASS\n");
     printf("                         verdict : no_fake_oom\n");
     printf("                         while pinned : admitted\n");
-    printf("                         probe allocated; pin was not charged twice\n");
+    printf("                         pin delta %.2f GiB (< %.2f); probe allocated\n",
+           pin_delta_gib, pin_delta_limit_gib);
+  } else if (!pin_not_charged) {
+    printf("  Result                 FAIL\n");
+    printf("                         verdict : unexpected_hip_free_drop\n");
+    printf("                         pin delta %.2f GiB (>= %.2f GiB)\n", pin_delta_gib,
+           pin_delta_limit_gib);
+    printf("                         peer pin charged HIP free after alloc\n");
   } else {
     printf("  Result                 FAIL\n");
     printf("                         verdict : fake_oom\n");
@@ -275,5 +282,5 @@ int main(int argc, char **argv) {
     printf("                         4 MiB refused after cross-GPU dma-buf pin\n");
   }
   printf("========================================================================\n");
-  return admitted ? 0 : 1;
+  return ok ? 0 : 1;
 }
