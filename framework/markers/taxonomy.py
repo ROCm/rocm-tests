@@ -197,6 +197,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # VAST NFS client + amdgpu interoperability and the GPU data path over NFS. The tests skip on
+    # nodes without the VAST NFS client (vastnfs-dkms); the host-level driver checks override hw.gpu with
+    # hw.cpu_only and the multi-node test overrides ci.nightly with ci.weekly. runtime.* is per test function.
+    "tests/e2e/functional/vast_nfs_test": [
+        "hw.gpu",
+        "layer.driver",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # RCCL collective / error-handling ports (Tier 4). rccl_error_handling is
     # single-GPU and overrides hw.multi_gpu -> hw.gpu at the function level.
     "tests/e2e/rccl": [
