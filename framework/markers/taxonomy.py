@@ -169,6 +169,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # DMA-BUF interoperability and VRAM-accounting tests spanning HIP exports,
+    # RDMA registration, peer-GPU imports, and the amdgpu/KFD driver path.
+    "tests/e2e/dmabuf": [
+        "hw.multi_gpu",
+        "layer.driver",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # KFD (Kernel Fusion Driver) — lowest layer of the ROCm stack, exercised via
     # the libhsakmt kfdtest GTest suite. layer.driver because KFD is the kernel
     # driver / thunk layer under the HIP runtime.
@@ -434,6 +443,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.gpu",
         "layer.runtime",
         "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # ROCm tarball / pip install sanity: may install a full multi-arch nightly
+    # (~35 GB tarball or all device wheels), then runs every shipped tool; whole node, weekly.
+    "tests/e2e/system_tools/install_sanity": [
+        "hw.multi_gpu",
+        "layer.runtime",
+        "ci.weekly",
         "e2e.stack",
         "os.linux",
     ],
