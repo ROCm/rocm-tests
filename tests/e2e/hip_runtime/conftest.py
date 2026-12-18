@@ -629,3 +629,23 @@ def memory_cgroup_host(target_executor) -> MemoryCgroup:
     if available_kib < _CGROUP_MEM_MIN_AVAILABLE_KIB:
         pytest.skip(f"needs >= 32 GiB available host RAM (MemAvailable={available_kib} KiB)")
     return layout
+
+
+@pytest.fixture(scope="session")
+def kernel_loop_check_binary(compile_binary) -> str:
+    """Compile the kernel write, read-back and verify loop used by test_hip_runtime_environment.py."""
+    return compile_binary(
+        src="tests/e2e/hip_runtime/src/kernel_loop_check.cpp",
+        output_name="kernel_loop_check",
+        subdir="hip_runtime",
+    )
+
+
+@pytest.fixture(scope="session")
+def device_printf_lines_binary(compile_binary) -> str:
+    """Compile the device printf program used by test_device_printf_closed_stdio."""
+    return compile_binary(
+        src="tests/e2e/hip_runtime/src/device_printf_lines.cpp",
+        output_name="device_printf_lines",
+        subdir="hip_runtime",
+    )
