@@ -56,6 +56,7 @@ Markers auto-injected by CATEGORY_PROFILES for tests/e2e/hipFile/:
 
 Explicit markers:
     runtime.fast
+    ci.nightly on the p1 tests; the p2 and p3 tests keep the ci.weekly of the profile
 """
 
 import contextlib
@@ -228,6 +229,7 @@ ROUNDTRIP = (
 @pytest.mark.p1
 @pytest.mark.needs_fastpath
 @pytest.mark.parametrize(("name", "defines"), ROUNDTRIP, ids=[f"{n}-{'256m' if d else '1m'}" for n, d in ROUNDTRIP])
+@pytest.mark.ci.nightly
 @pytest.mark.runtime.fast
 def test_async_roundtrip_example(name, defines, scratch, rec):
     """roundtrip-async (NULL stream) and roundtrip-async-nonblocking-stream at the default
@@ -241,6 +243,7 @@ def test_async_roundtrip_example(name, defines, scratch, rec):
 @pytest.mark.p1
 @pytest.mark.parametrize("mode", [STRICT, "compat"])
 @pytest.mark.parametrize("stream", ["null", "per_thread"])
+@pytest.mark.ci.nightly
 @pytest.mark.runtime.fast
 def test_default_stream_ordering(stream, mode, scratch, rec):
     """Eight writes and eight reads queued on a default stream behind a 300 ms kernel: each
@@ -288,6 +291,7 @@ def test_default_stream_ordering(stream, mode, scratch, rec):
 @pytest.mark.scenario("HF-AB-01")
 @pytest.mark.p1
 @pytest.mark.needs_fastpath
+@pytest.mark.ci.nightly
 @pytest.mark.runtime.fast
 def test_null_stream_request_is_queued(scratch, rec):
     """The API reference says an async request on the NULL stream is synchronous; check what a
@@ -364,6 +368,7 @@ LEGACY_CRASH = "hipStreamLegacy crashes hipFileStreamRegister and hipFileReadAsy
 
 @pytest.mark.scenario("HF-AB-01")
 @pytest.mark.p1
+@pytest.mark.ci.nightly
 @pytest.mark.runtime.fast
 def test_special_stream_handles(scratch, rec):
     """The three default-stream handles HIP defines (NULL, hipStreamLegacy, hipStreamPerThread)
@@ -435,6 +440,7 @@ MULTI = (
 @pytest.mark.p1
 @pytest.mark.needs_fastpath
 @pytest.mark.parametrize(("name", "defines", "size"), MULTI, ids=["4x1m", "16x4m"])
+@pytest.mark.ci.nightly
 @pytest.mark.runtime.fast
 def test_multi_stream_example(name, defines, size, scratch, rec):
     """roundtrip-async-multi-stream with its defaults (4 streams x 1 MiB) and with 16 streams x
@@ -454,6 +460,7 @@ CONCURRENT = (
 @pytest.mark.scenario("HF-AB-02")
 @pytest.mark.p1
 @pytest.mark.parametrize("mode", [STRICT, "compat"])
+@pytest.mark.ci.nightly
 @pytest.mark.runtime.fast
 def test_concurrent_streams(mode, scratch, rec):
     """8 and 32 streams (every fourth one blocking) reading and writing disjoint slices from 1
@@ -1274,6 +1281,7 @@ BATCH_CASES = (
 @pytest.mark.p1
 @pytest.mark.needs_fastpath
 @pytest.mark.parametrize(("size", "batch"), BATCH_CASES, ids=[f"{s}-{b}" for s, b in BATCH_CASES])
+@pytest.mark.ci.nightly
 @pytest.mark.runtime.fast
 def test_batch_roundtrip_example(size, batch, scratch, rec):
     """batch-roundtrip keeps BATCH_SIZE 4 KiB requests in flight for a read phase and a write
@@ -1319,6 +1327,7 @@ def test_batch_roundtrip_example(size, batch, scratch, rec):
 @pytest.mark.scenario("HF-AB-06")
 @pytest.mark.p1
 @pytest.mark.parametrize("mode", [STRICT, "compat"])
+@pytest.mark.ci.nightly
 @pytest.mark.runtime.fast
 def test_batch_sliding_window(mode, scratch, rec):
     """4096 64 KiB requests through a 128-entry batch, refilling one slot per completion event,
