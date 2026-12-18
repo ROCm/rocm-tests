@@ -32,6 +32,9 @@ character device (``/dev/kfd``). OS build/runtime dependencies (libdrm, libnuma)
 are expected to be provisioned on the fleet via ``--pre-install`` rather than
 installed from inside the test (the original test installed these itself, which
 is host-provisioning and out of scope for a framework test).
+
+``gpu_fault_provoker_binary`` compiles ``src/gpu_fault_provoker.cpp`` for
+test_process_isolation_gpu_fault.py.
 """
 
 from __future__ import annotations
@@ -77,4 +80,14 @@ def kfdtest_binary(
         built_binary_fn=built_binary,
         gpu_arch=gpu_arch,
         compiler_build_dir=compiler_build_dir,
+    )
+
+
+@pytest.fixture(scope="session")
+def gpu_fault_provoker_binary(compile_binary) -> str:
+    """Compile the program that takes a GPU memory access fault on purpose."""
+    return compile_binary(
+        src="tests/e2e/kfd/src/gpu_fault_provoker.cpp",
+        output_name="gpu_fault_provoker",
+        subdir="kfd",
     )
