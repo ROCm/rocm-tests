@@ -407,6 +407,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # rocm-debug-agent self-test: the agent attaches through the KFD debug/trap
+    # interface, hence layer.driver rather than the system_tools default.
+    "tests/e2e/system_tools/rocm_debug_agent": [
+        "hw.gpu",
+        "layer.driver",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # Orochi's unit suite uses the Windows premake/MSBuild toolchain and tests
     # the ROCm runtime DLLs loaded by its GPU-backed HIP unit tests.
     "tests/e2e/system_tools/orochi": [
