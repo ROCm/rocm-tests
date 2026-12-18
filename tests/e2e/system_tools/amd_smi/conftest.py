@@ -4,8 +4,8 @@
 """conftest.py -- Fixtures for tests/e2e/system_tools/amd_smi/.
 
 Resolves the amd-smi binary, verifies metric/node subcommands are available,
-builds the CoralGemm and gpu_load workload binaries, and finds the amd-smi index
-of the GPU(s) reserved for a test.
+builds the CoralGemm workload binary, enumerates the GPUs amd-smi and rocminfo
+show for a test and sets up the RVS GST workload the load subtests run under.
 
 pytest only auto-loads ``conftest.py`` for its own directory tree, so the RVS
 build and config-lookup fixtures from the sibling ``tests/e2e/system_tools/rvs``
@@ -25,23 +25,22 @@ import subprocess
 
 import pytest
 
-from tests.e2e.system_tools.amd_smi._amdsmi_cli import visible_smi_gpus
+from tests.e2e.system_tools.amd_smi._amdsmi_cli import RvsWorkload, SmiHost, smi_host as _smi_host
 from tests.e2e.system_tools.rvs.conftest import (  # noqa: F401
     rvs_binary as _rvs_binary,
-    rvs_env,
+    rvs_env as _rvs_env,
     rvs_find_conf,
     rvs_source as _rvs_source,
 )
 
 rvs_binary = _rvs_binary
+rvs_env = _rvs_env
 rvs_source = _rvs_source
 
 logger = logging.getLogger("rocm.test")
 
 _CORAL_GEMM_URL = "https://github.com/AMD-HPC/CoralGemm"
 _CORAL_GEMM_REF = os.environ.get("ROCM_TEST_CORAL_GEMM_REF") or "9ef0f0284bfa76d6c58333e2dcc9de7ef22e0917"
-
-_GPU_LOAD_SRC = "tests/e2e/system_tools/amd_smi/src/gpu_load.cpp"
 
 
 @dataclass(frozen=True)
@@ -147,13 +146,6 @@ def coral_gemm_binary(external_build, cmake_build_dir, built_binary, compiler_bu
     return binary
 
 
-@pytest.fixture(scope="session")
-def gpu_load_binary(compile_binary, require_gpu_arch_for) -> str:
-    """Compile ``gpu_load``, which keeps every visible GPU busy for a set time."""
-    require_gpu_arch_for("system_tools/amd_smi/gpu_load")
-    return compile_binary(src=_GPU_LOAD_SRC, output_name="gpu_load", subdir="system_tools/amd_smi")
-
-
 # Ceiling for resolving the binary. The probe is sub-second, so anything
 # approaching this means the connection to the node is wedged.
 _PROBE_TIMEOUT = 60.0
@@ -178,10 +170,28 @@ def amd_smi_binary(target_executor, rock_dir: str) -> str:
 
 
 @pytest.fixture
-def reserved_gpus(target_executor, amd_smi_binary: str, rock_dir: str, ld_path: dict) -> list[int]:
-    """amd-smi indices of the GPU(s) reserved for the test, matched by PCI BDF.
+def smi_host(target_executor, amd_smi_binary: str, rock_dir: str, ld_path: dict) -> SmiHost:
+    """amd-smi and the GPUs it lists, with the ones rocminfo shows under the test's visible-devices mask."""
+    host = _smi_host(target_executor, amd_smi_binary, rock_dir, ld_path)
+    if not host.ngpus:
+        pytest.fail("neither amd-smi list --json nor rocminfo shows a GPU")
+    return host
 
-    ``target_executor`` exposes the reserved GPU through ``ROCR_VISIBLE_DEVICES``,
-    whose index need not match amd-smi's. A GPU that cannot be matched is a setup error.
-    """
-    return visible_smi_gpus(target_executor, amd_smi_binary, rock_dir, ld_path)
+
+@pytest.fixture
+def smi_tmp_dir(target_executor):
+    """A scratch directory on the target node for amd-smi ``--file`` output."""
+    made = target_executor.run("mktemp -d /tmp/amdsmi_bm.XXXXXX", timeout=_PROBE_TIMEOUT)
+    path = (made.stdout or "").strip()
+    if not made.ok or not path:
+        pytest.fail(f"cannot create a scratch directory on the target node: {made.stderr}")
+    yield path
+    target_executor.run(f"rm -rf {shlex.quote(path)}", timeout=_PROBE_TIMEOUT)
+
+
+@pytest.fixture
+def rvs_workload(smi_host: SmiHost, smi_tmp_dir: str, rvs_binary: str, rvs_env: str) -> RvsWorkload:
+    """The RVS GST sgemm the load subtests run under, on the first GPU the test can use."""
+    if not smi_host.owned:
+        pytest.fail("no GPU to run the RVS workload on")
+    return RvsWorkload(smi_host, rvs_binary, rvs_env, smi_tmp_dir)
