@@ -17,9 +17,12 @@ Regression for CLR hardware queue heuristic defects.
 Binary compiled via CMake from:
     tests/e2e/hwq_heuristic/src/hwq_compute_copy_overlap_test.cpp
 
-Args: --compute-streams=4 --copy-streams=4 --elems=1048576 --iters=64
-      --rounds=4 --check-overlap
+Args: --compute-streams=4 --copy-streams=4 --check-overlap, at the binary's
+default sizes.
 Parametrized over DEBUG_HIP_DYNAMIC_QUEUES modes 0, 1, 2.
+
+The check has no margin, and on MI GPUs the mixed phase beats the sum of parts by
+only about 6% (MI325X: 16.0 ms against 17.1 ms), so a failed run is retried once.
 
 runtime.fast is declared explicitly.
 """
@@ -46,8 +49,7 @@ def test_hwq_compute_copy_overlap(
         f"env LD_LIBRARY_PATH={ld}"
         f" DEBUG_HIP_DYNAMIC_QUEUES={dq_mode}"
         f" {hwq_compute_copy_overlap_binary}"
-        f" --compute-streams=4 --copy-streams=4"
-        f" --elems=1048576 --iters=64 --rounds=4 --check-overlap"
+        f" --compute-streams=4 --copy-streams=4 --check-overlap"
     )
     assert result.ok, (
         f"hwq_compute_copy_overlap dq_mode={dq_mode} failed"

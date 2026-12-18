@@ -12,16 +12,17 @@ Checks: "PASSED" in stdout.
 import pytest
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 def test_small_sliding_contact_trsv(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     small_sliding_contact_binary: str,
     rocblas_library_guard,
 ):
     """Validate rocBLAS big-batch STRSV for contact mechanics (N=3, batch=100K)."""
-    ld = ld_path["LD_LIBRARY_PATH"]
-    result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {small_sliding_contact_binary} 3 100000", timeout=300.0)
+    command = binary_cmd(small_sliding_contact_binary, "3 100000")
+    result = target_executor.run(command, timeout=300.0)
     assert result.ok, (
         f"small_sliding_contact_trsv failed (exit={result.exit_code}):\n"
         f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"

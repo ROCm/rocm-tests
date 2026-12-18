@@ -477,6 +477,22 @@ int main(int argc, char* argv[])
 
     float alpha = 1.0f, beta = 0.0f;
 
+    // Warm-up: the first call of each rocBLAS routine loads its kernels, which
+    // takes tens of milliseconds on the host. Run every routine once before the
+    // timed pass so that cost is not charged to the event timings. d_work is
+    // fully overwritten by the timed sgemv (beta = 0), so the result is unchanged.
+    ROCBLAS_CHECK(rocblas_sgemv_strided_batched(
+        handle, rocblas_operation_none, N, N, &alpha,
+        d_K, LDA, STRIDE_A, d_gap, INCX, STRIDE_X,
+        &beta, d_work, INCX, STRIDE_X, BATCH_COUNT));
+    ROCBLAS_CHECK(rocblas_strsv_strided_batched(
+        handle, rocblas_fill_lower, rocblas_operation_none, rocblas_diagonal_non_unit,
+        N, d_L, LDA, STRIDE_A, d_work, INCX, STRIDE_X, BATCH_COUNT));
+    ROCBLAS_CHECK(rocblas_strsv_strided_batched(
+        handle, rocblas_fill_lower, rocblas_operation_transpose, rocblas_diagonal_non_unit,
+        N, d_L, LDA, STRIDE_A, d_work, INCX, STRIDE_X, BATCH_COUNT));
+    HIP_CHECK(hipDeviceSynchronize());
+
     // 4A: sgemv  f = K * gap
     printf("Calling rocblas_sgemv_strided_batched (n=%d, batch=%d) ...\n",
            N, BATCH_COUNT);
