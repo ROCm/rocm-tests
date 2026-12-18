@@ -213,7 +213,7 @@ def test_rocsolver_bench(
     all_passed = True
     all_messages: list[str] = []
 
-    with console_log.open("w") as log_fh:
+    with console_log.open("w", encoding="utf-8") as log_fh:
         while time.monotonic() < deadline:
             iteration += 1
             result = target_executor.run(bench_cmd, timeout=300.0)
@@ -258,9 +258,9 @@ def test_rocsolver_bench(
         dmesg_fail_lines = [
             line.strip()[:150] for line in _kernel_health_lines(new_lines) if _DMESG_FAIL_RE.search(line)
         ]
-        (run_dir / f"{artifact_stem}_dmesg_pretest.log").write_text(dmesg_before)
+        (run_dir / f"{artifact_stem}_dmesg_pretest.log").write_text(dmesg_before, encoding="utf-8")
         if new_lines:
-            (run_dir / f"{artifact_stem}_dmesg.log").write_text("\n".join(new_lines) + "\n")
+            (run_dir / f"{artifact_stem}_dmesg.log").write_text("\n".join(new_lines) + "\n", encoding="utf-8")
     else:
         logger.warning(
             "[rocsolver-bench] kernel ring buffer unreadable — skipping the dmesg check",
@@ -275,7 +275,7 @@ def test_rocsolver_bench(
     fail_count = iteration - pass_count
 
     # Save results log
-    (run_dir / f"{artifact_stem}_results.txt").write_text("\n".join(all_messages) + "\n")
+    (run_dir / f"{artifact_stem}_results.txt").write_text("\n".join(all_messages) + "\n", encoding="utf-8")
 
     if not dmesg_available:
         dmesg_state = "unavailable"
