@@ -6,10 +6,11 @@ test_rocblas_samples.py -- ROCm rocBLAS example suite validation.
 
 Validates the rocBLAS sample programs distributed with ROCm. Each sample
 demonstrates a core rocBLAS operation: GEMM, TRSV, scalar operations, etc.
-Tests verify that all samples execute successfully and produce expected output.
+Tests verify that all samples execute successfully and produce expected output
+(stdout and stderr). The samples run from the first folder that holds all of
+them; see ``rocblas_samples_bin_dir``.
 """
 
-import os
 import re
 import shlex
 
@@ -39,13 +40,13 @@ _ROCBLAS_SAMPLES = [
 @pytest.mark.parametrize("sample_name", _ROCBLAS_SAMPLES)
 def test_rocblas_samples_dynamic(
     target_executor,
-    rock_dir,
     sample_name,
     rocblas_library_guard,
+    rocblas_samples_bin_dir,
     ld_path: dict,
 ):
     """Execute a single rocBLAS sample and validate its output."""
-    cmd_dir = os.path.join(rock_dir, "bin")
+    cmd_dir = rocblas_samples_bin_dir(_ROCBLAS_SAMPLES)
     ld = ld_path["LD_LIBRARY_PATH"]
     quoted_ld = shlex.quote(ld)
     quoted_cmd = shlex.quote(f"{cmd_dir}/{sample_name}")
@@ -65,7 +66,7 @@ def _validate_rocblas_sample_output(
     result: ExecutionResult,
     test_case_name: str,
 ) -> None:
-    data = result.stdout
+    data = (result.stdout or "") + (result.stderr or "")
 
     if test_case_name == "rocblas-example-user-driven-tuning":
         pattern = r"^(\d+)\s+solution\(s\)\s+found\s+that\s+can\s+solve\s+this\s+GEMM\."
