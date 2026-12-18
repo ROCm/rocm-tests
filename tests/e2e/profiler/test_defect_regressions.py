@@ -57,26 +57,16 @@ import pytest
 
 from tests.e2e.profiler._constants import CASES, ProfilerCase
 from tests.e2e.profiler._runner import run_case
+from tests.e2e.profiler._subarea import case_params
 
 
-def _param(case: ProfilerCase):
-    marks = [getattr(pytest.mark.runtime, case.runtime)]
-    if case.gpus != 1:
-        marks += [pytest.mark.hw.multi_gpu, pytest.mark.gpu_count(case.gpus)]
-    if case.ci == "nightly":
-        marks.append(pytest.mark.ci.nightly)
-    if case.risky:
-        marks.append(pytest.mark.gpu_state.mutating)
-    return pytest.param(case, id=case.id, marks=marks)
-
-
-@pytest.mark.parametrize("case", [_param(c) for c in CASES if not c.torch])
+@pytest.mark.parametrize("case", case_params(CASES, torch=False))
 def test_profiler_defect_regression(case: ProfilerCase, risky_gate, profiler_ctx) -> None:
     """One defect-regression case with the area's test programs."""
     run_case(profiler_ctx)
 
 
-@pytest.mark.parametrize("case", [_param(c) for c in CASES if c.torch])
+@pytest.mark.parametrize("case", case_params(CASES, torch=True))
 def test_profiler_defect_regression_torch(
     case: ProfilerCase, risky_gate, require_torch, torch_python: str, profiler_ctx
 ) -> None:
