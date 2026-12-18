@@ -11,13 +11,16 @@ exercise a peer-to-peer copy before running the per-device stream workload.
 Binary compiled via CMake from:
     tests/e2e/hwq_heuristic/src/hwq_per_device_independence_test.cpp
 
-Coverage variants:
+Runs on every GPU of the node, in order, stopping at the first failure:
     --gpus=1 --streams=8
     --gpus=2 --streams=8 --p2p
     --gpus=8 --streams=8 --p2p
+Skips on fewer than 2 GPUs; the 8-GPU step fails on 2-7 GPUs.
 """
 
 import pytest
+
+_STEPS = ((1, False), (2, True), (8, True))
 
 
 def _run_per_device_independence(
@@ -63,56 +66,23 @@ def _run_per_device_independence(
             )
 
 
-@pytest.mark.runtime.fast
-def test_hwq_per_device_independence_single_gpu(
-    target_executor,
-    ld_path: dict,
-    hwq_per_device_independence_binary: str,
-):
-    """Run the single-GPU per-device queue independence variant."""
-    _run_per_device_independence(
-        target_executor,
-        ld_path,
-        hwq_per_device_independence_binary,
-        gpu_count=1,
-        p2p=False,
-    )
-
-
 @pytest.mark.hw.multi_gpu
-@pytest.mark.gpu_count(2)
+@pytest.mark.gpu_count("all")
 @pytest.mark.runtime.medium
-def test_hwq_per_device_independence_two_gpu_p2p(
+def test_hwq_per_device_independence(
     target_executor,
     ld_path: dict,
     requested_gpu_count: int,
     hwq_per_device_independence_binary: str,
 ):
-    """Run the 2-GPU queue independence variant with peer copy exercised."""
-    _run_per_device_independence(
-        target_executor,
-        ld_path,
-        hwq_per_device_independence_binary,
-        gpu_count=requested_gpu_count,
-        p2p=True,
-    )
-
-
-@pytest.mark.hw.multi_gpu
-@pytest.mark.gpu_count(8)
-@pytest.mark.ci.weekly
-@pytest.mark.runtime.medium
-def test_hwq_per_device_independence_eight_gpu_p2p(
-    target_executor,
-    ld_path: dict,
-    requested_gpu_count: int,
-    hwq_per_device_independence_binary: str,
-):
-    """Run the 8-GPU queue independence variant with peer copy exercised."""
-    _run_per_device_independence(
-        target_executor,
-        ld_path,
-        hwq_per_device_independence_binary,
-        gpu_count=requested_gpu_count,
-        p2p=True,
-    )
+    """Run the 1, 2 and 8 GPU variants on the whole node."""
+    if requested_gpu_count < 2:
+        pytest.skip(f"needs at least 2 GPUs, found {requested_gpu_count}")
+    for gpu_count, p2p in _STEPS:
+        _run_per_device_independence(
+            target_executor,
+            ld_path,
+            hwq_per_device_independence_binary,
+            gpu_count=gpu_count,
+            p2p=p2p,
+        )
