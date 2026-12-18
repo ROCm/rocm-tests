@@ -6,9 +6,9 @@
 The fault program launches a kernel that writes outside its buffer. The runtime must report the fault to
 that program: ``hipDeviceSynchronize`` returns an error and the program prints ``FAULTED``. The test takes
 one fault with process isolation disabled as a control, then enables process isolation on the same GPU
-(``amd-smi set -g <PCI bus id> -R 1``) and takes two more faults, each from a new process. Every fault must
-be reported within 60 s. No process is killed. The GPU's original process isolation setting is restored at
-the end.
+(``amd-smi set -g <PCI bus id> -R 1``) and takes 20 more faults, each from a new process, because a driver can
+report some faults and lose a later one. Every fault must be reported within 60 s. No process is killed. The
+GPU's original process isolation setting is restored at the end.
 
 The test is ``gpu_state.mutating``: the framework skips it unless pytest runs with
 ``--gpu-state-mutations=allow``, which belongs on an exclusively reserved host. amd-smi runs as root,
@@ -31,6 +31,7 @@ import shlex
 import pytest
 
 _FAULT_WAIT_SECONDS = 60
+_ISOLATED_FAULTS = 20
 _TIMEOUT = 180.0
 
 
@@ -79,7 +80,7 @@ def test_process_isolation_gpu_fault_is_reported(
     ld_path: dict,
     gpu_fault_provoker_binary: str,
 ):
-    """One GPU fault with process isolation disabled, then two with it enabled, on the reserved GPU."""
+    """One GPU fault with process isolation disabled, then 20 with it enabled, on the reserved GPU."""
     env = f"env LD_LIBRARY_PATH={shlex.quote(ld_path['LD_LIBRARY_PATH'])}"
     amd_smi = f"{rock_dir.rstrip('/')}/bin/amd-smi"
     if not target_executor.run(f"test -x {shlex.quote(amd_smi)}", timeout=30.0).ok:
@@ -108,10 +109,10 @@ def test_process_isolation_gpu_fault_is_reported(
 
         _set_isolation(target_executor, root_smi, bdf, 1)
         assert _isolation_state(target_executor, smi, bdf) == "Enabled", f"process isolation did not enable on {bdf}"
-        for attempt in ("first", "second"):
+        for attempt in range(1, _ISOLATED_FAULTS + 1):
             text = _fault(target_executor, env, provoker)
             assert "FAULTED" in text, (
-                f"process isolation enabled: the {attempt} GPU fault was not reported within "
+                f"process isolation enabled: GPU fault {attempt} of {_ISOLATED_FAULTS} was not reported within "
                 f"{_FAULT_WAIT_SECONDS} s; the driver is probably deadlocked and the node needs a reboot.\n"
                 f"fault program output:\n{text[-1000:]}"
             )
