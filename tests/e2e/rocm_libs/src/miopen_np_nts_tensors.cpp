@@ -275,7 +275,7 @@ int main()
                                           packed_in_desc, d_packed_input,
                                           filter_desc, d_filter,
                                           conv_desc,
-                                          algo_packed,
+                                          algo,
                                           &beta,
                                           out_desc, d_output,
                                           d_workspace, workspace_size_packed));
