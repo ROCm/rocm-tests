@@ -33,8 +33,8 @@ only the required target rather than compiling unrelated HIP runtime binaries:
 - ``hip_info_binary`` — builds ``hipInfo`` from the ROCm/hip-tests
   ``samples/1_Utils/hipInfo`` CMake project through ``hip_sample_build``.
 - ``mixbench_hip_binary`` — clones ekondis/mixbench and builds ``mixbench-hip``
-  (mixed compute/memory throughput microbenchmark; the upstream CMake project
-  selects the HIP compiler itself, so no ``--gpu-arch`` is forwarded).
+  (mixed compute/memory throughput microbenchmark; built with the ROCm clang++,
+  no ``--gpu-arch`` is forwarded).
 
 Build output layout::
 
@@ -517,15 +517,13 @@ def _mixbench_repo(external_build, compiler_build_dir: str) -> str:
 def mixbench_hip_binary(cmake_build_dir, _mixbench_repo: str, built_binary) -> str:
     """Configure and build ``mixbench-hip``; return the compiled binary path.
 
-    The upstream ``mixbench-hip`` CMake project sets ``CMAKE_CXX_COMPILER`` to the
-    detected HIP compiler itself, so ``compiler_mode="none"`` leaves compiler
-    discovery to the project (``-DCMAKE_PREFIX_PATH`` points ``find_package(HIP)``
-    at the ROCm install).
+    Uses the ``--rock-dir`` clang++ for CXX and HIP; otherwise CMake takes the HIP
+    compiler from whatever ``hipconfig`` is on ``PATH``.
     """
     build_dir = cmake_build_dir(
         src=os.path.join(_mixbench_repo, "mixbench-hip"),
         subdir="hip_runtime/mixbench",
-        compiler_mode="none",
+        compiler_mode="cxx_hip",
         artifact="mixbench-hip",
         label="hip_runtime/mixbench",
     )
