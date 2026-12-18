@@ -383,3 +383,25 @@ def hipblas_samples_bin_dir(
 
     logger.info("hipBLAS samples built at %s", staging_dir)
     return staging_dir
+
+
+@pytest.fixture(scope="session")
+def invalid_argument_check_binary(compile_binary) -> str:
+    """Compile the invalid-argument check; links ROCr and the libraries under test."""
+    return compile_binary(
+        src="tests/e2e/rocm_libs/src/invalid_argument_check.cpp",
+        output_name="invalid_argument_check",
+        subdir="rocm_libs",
+        extra_flags=["-lhsa-runtime64", "-lMIOpen", "-lrocfft", "-lrocrand", "-lhipblaslt", "-lrccl"],
+    )
+
+
+@pytest.fixture(scope="session")
+def no_gpu_library_check_binary(compile_binary) -> str:
+    """Compile the library create and destroy check that runs with no visible GPU."""
+    return compile_binary(
+        src="tests/e2e/rocm_libs/src/no_gpu_library_check.cpp",
+        output_name="no_gpu_library_check",
+        subdir="rocm_libs",
+        extra_flags=["-lhipblaslt", "-lrocrand", "-lhiprand"],
+    )
