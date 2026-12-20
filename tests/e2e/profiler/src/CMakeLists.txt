@@ -48,3 +48,31 @@ profiler_test_program(cu_mask_check cu_mask_check.cpp)
 # 4,096 kernels registered before main: as many HIP compiler API records as a large GPU library makes at import.
 profiler_test_program(fork_child_exit fork_child_exit.cpp many_kernels.cpp)
 target_compile_definitions(fork_child_exit PRIVATE NK=4096)
+profiler_test_program(pmc_fixed pmc_fixed.cpp)
+profiler_test_program(att_mgpu att_mgpu.cpp)
+profiler_test_program(att_sel att_sel.cpp)
+profiler_test_program(att_dev att_dev.cpp)
+profiler_test_program(att_big att_big.cpp)
+profiler_test_program(counter_dispatch counter_dispatch.cpp)
+profiler_test_program(spi_streams spi_streams.cpp)
+profiler_test_program(unload_wait unload_wait.cpp)
+profiler_test_program(fork_flush fork_flush.cpp)
+
+# Code object that unload_wait loads with hipModuleLoad (written next to the programs).
+find_program(HIPCC_EXECUTABLE hipcc HINTS "${ROCM_PATH}/bin" REQUIRED)
+add_custom_command(
+  OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/unload_wait_module.hsaco"
+  COMMAND "${HIPCC_EXECUTABLE}" --genco "--offload-arch=${GPU_ARCH}" -isystem "${ROCM_PATH}/include"
+          "${CMAKE_CURRENT_SOURCE_DIR}/unload_wait_module.cpp" -o "${CMAKE_CURRENT_BINARY_DIR}/unload_wait_module.hsaco"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/unload_wait_module.cpp"
+  VERBATIM
+)
+add_custom_target(unload_wait_module ALL DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/unload_wait_module.hsaco")
+
+# Large rocSOLVER job (LU and symmetric eigensolver); built only when this ROCm has rocSOLVER and rocBLAS.
+find_package(rocsolver QUIET)
+find_package(rocblas QUIET)
+if(rocsolver_FOUND AND rocblas_FOUND)
+  profiler_test_program(solver_big solver_big.cpp)
+  target_link_libraries(solver_big PRIVATE roc::rocsolver roc::rocblas)
+endif()
