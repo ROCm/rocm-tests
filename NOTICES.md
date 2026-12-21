@@ -110,8 +110,8 @@ checked in here.
 
 ## hipFile
 
-- Used by: `tests/e2e/hipfile/` (cloned at runtime; see the `hipfile_install_prefix`
-  fixture in `tests/e2e/hipfile/conftest.py`).
+- Used by: `tests/e2e/hipFile/` (cloned at runtime; see the `hipfile_install_prefix`
+  fixture in `tests/e2e/hipFile/conftest.py`).
 - Upstream: https://github.com/ROCm/rocm-systems
 - Sparse subtree: `projects/hipfile` (ref `release/therock-10.2`, overridable via
   `ROCM_TEST_HIPFILE_REF`)
