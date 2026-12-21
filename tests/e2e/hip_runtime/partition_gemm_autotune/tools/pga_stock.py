@@ -14,8 +14,33 @@ import pga_core as core
 from pga_low_clearance import bytes_for, choose_sides
 
 PARTS = {"spx": 1, "dpx": 2, "qpx": 4, "cpx": 8}
+DRM_CLASS = Path("/sys/class/drm")
+DRM_PRIMARY_MINOR_CAP = 64  # card0..card63 is the primary DRM pool
+AMD_PCI_VENDOR = "0x1002"
 WORKER_TIMEOUT = 900
 GEMM_SIDE_CAP = 2048
+
+
+def count_non_amd_drm_cards(drm_root: Path = DRM_CLASS) -> int:
+    """Non-AMD DRM cards (e.g. ASPEED BMC display, vendor 0x1a03) consuming primary minor slots."""
+    count = 0
+    for card in drm_root.glob("card*"):
+        if not card.name[4:].isdigit():
+            continue
+        vendor_file = card / "device" / "vendor"
+        if not vendor_file.exists():
+            continue
+        if vendor_file.read_text(encoding="utf-8").strip().lower() != AMD_PCI_VENDOR:
+            count += 1
+    return count
+
+
+def expected_devices(gpus: int, parts: int, non_amd_drm_cards: int | None = None) -> int:
+    """Devices the node should expose: gpus x parts, capped by the DRM minor pool."""
+    wanted = gpus * parts
+    if non_amd_drm_cards is None:
+        non_amd_drm_cards = count_non_amd_drm_cards()
+    return min(wanted, max(0, DRM_PRIMARY_MINOR_CAP - non_amd_drm_cards))
 
 
 def choose_side(mem_bytes: int) -> int:
@@ -45,7 +70,8 @@ def full_gpu(spx_rows: list[dict]) -> tuple[int, int]:
 def check_geometry(mode: str, rows: list[dict], gpus: int, full_cu: int, full_mem: int) -> dict:
     """Does the node expose ``gpus`` x parts devices of the right size for ``mode``?"""
     parts = PARTS[mode]
-    expect_devices, expect_cu, expect_mem = gpus * parts, full_cu // parts, full_mem // parts
+    expect_devices = expected_devices(gpus, parts)
+    expect_cu, expect_mem = full_cu // parts, full_mem // parts
     failures = []
     if len(rows) != expect_devices:
         failures.append(f"{mode} device count {len(rows)}, expected {expect_devices}")

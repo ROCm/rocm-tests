@@ -6,11 +6,6 @@
 GEMM on a GPU split into compute partitions (SPX, DPX, QPX, CPX) must stay correct, and a
 PyTorch TunableOp results file must stay usable when the partition mode changes.
 
-Ported from:   private source withheld
-Upstream ref:  private source withheld; approval recorded
-Ported on:     2026-12-15
-OSS license:   not applicable (no third-party code)
-
 Validates:
     1. A TunableOp CSV tuned in SPX is reused unchanged in CPX; the GEMM results stay finite
        and within atol/rtol 2e-2 of a fresh tune made in CPX. A slower replay still passes; a
