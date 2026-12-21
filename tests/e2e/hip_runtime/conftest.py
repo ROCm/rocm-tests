@@ -35,6 +35,9 @@ only the required target rather than compiling unrelated HIP runtime binaries:
 - ``mixbench_hip_binary`` — clones ekondis/mixbench and builds ``mixbench-hip``
   (mixed compute/memory throughput microbenchmark; the upstream CMake project
   selects the HIP compiler itself, so no ``--gpu-arch`` is forwarded).
+- ``hip_xnack_build`` — factory that compiles ``bit_extract`` for every
+  xnack/sramecc target id of a gfx id, a binary plus ``-S`` assembly per
+  variant (the caller passes the gfx id, so ``--gpu-arch`` is not used).
 
 Build output layout::
 
@@ -54,6 +57,7 @@ Build output layout::
     output/test-binaries/hip_runtime/hip_samples/1_Utils_hipInfo/build/hipInfo
     output/test-binaries/hip_runtime/mps/rock_mps_test
     output/test-binaries/hip_runtime/mixbench/build/mixbench-hip
+    output/test-binaries/hip_runtime/xnack/<gfx_id>/{XANY,XON,...,SOFFXOFF}{,.s}
 """
 
 from __future__ import annotations
@@ -70,6 +74,7 @@ import pytest
 from tests.e2e.hip_directed.conftest import _resolve_rocm_systems_ref
 
 logger = logging.getLogger(__name__)
+_EXE = ".exe" if os.name == "nt" else ""
 _SRC_DIR = "tests/e2e/hip_runtime/src"
 _SPLIT_BARRIER_SRC_DIR = "tests/e2e/hip_runtime/src/split_barrier_stress"
 _CGROUP_MEM_SRC_DIR = "tests/e2e/hip_runtime/src/cgroup_memory_exhaustion"
@@ -84,6 +89,20 @@ _IPC_MODULE_LOAD_SRC_DIR = "tests/e2e/hip_runtime/src/ipc_module_load"
 _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
 _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
+_XNACK_SRC = "tests/e2e/hip_runtime/src/xnack/bit_extract.cpp"
+
+# Target-id features per bit_extract variant; XANY is built for the plain gfx id.
+_XNACK_VARIANTS = {
+    "XANY": "",
+    "XON": "xnack+",
+    "XOFF": "xnack-",
+    "SON": "sramecc+",
+    "SOFF": "sramecc-",
+    "SONXON": "sramecc+:xnack+",
+    "SONXOFF": "sramecc+:xnack-",
+    "SOFFXON": "sramecc-:xnack+",
+    "SOFFXOFF": "sramecc-:xnack-",
+}
 
 # HIP samples: rocm-systems projects/hip-tests/samples, cloned at runtime (never
 # vendored) at the commit the installed ROCm was built from.
@@ -97,16 +116,23 @@ _MIXBENCH_REF = os.environ.get("ROCM_TEST_MIXBENCH_REF", "master")
 
 
 @pytest.fixture(scope="session")
-def _hip_host_cmake_build_dir(cmake_build_dir) -> str:
-    """Build ``hip_invalid_codeobject_load_test`` (HIP driver API only, no GPU_ARCH required)."""
+def _hip_host_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
+    """Build ``hip_invalid_codeobject_load_test`` (HIP driver API only).
+
+    ``--gpu-arch`` is not needed on Linux. The Windows build compiles with hipcc
+    directly, which always takes an offload architecture.
+    """
+    if os.name == "nt":
+        require_gpu_arch_for("hip_runtime/host")
     return cmake_build_dir(
         src=_SRC_DIR,
         subdir="hip_runtime/host_build",
+        gpu_arch=gpu_arch if os.name == "nt" else None,
         extra_cmake_args=["-DBUILD_HIP_KERNEL_TESTS=OFF"],
         compiler_mode="optional_auto",
         label="hip_runtime/host",
         sync_dirs=[_SRC_DIR],
-        artifact="hip_invalid_codeobject_load_test",
+        artifact="hip_invalid_codeobject_load_test" + _EXE,
     )
 
 
@@ -122,7 +148,7 @@ def _hip_stream_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, require_g
         compiler_mode="optional_cxx_hip",
         label="hip_runtime/stream",
         sync_dirs=[_SRC_DIR],
-        artifact="multi_stream_serialization",
+        artifact="multi_stream_serialization" + _EXE,
     )
 
 
@@ -179,7 +205,8 @@ def rock_mps_binary(_rock_mps_build_dir: str, built_binary) -> str:
 def hip_invalid_codeobject_load_binary(_hip_host_cmake_build_dir: str, built_binary) -> str:
     """Compiled ``hip_invalid_codeobject_load_test`` binary path."""
     return built_binary(
-        os.path.join(_hip_host_cmake_build_dir, "hip_invalid_codeobject_load_test"), "hip_invalid_codeobject_load_test"
+        os.path.join(_hip_host_cmake_build_dir, "hip_invalid_codeobject_load_test" + _EXE),
+        "hip_invalid_codeobject_load_test",
     )
 
 
@@ -191,7 +218,7 @@ def _hip_invalid_codeobject_load_cache() -> dict:
 @pytest.fixture
 def hip_invalid_codeobject_load_run(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     rock_dir: str,
     hip_invalid_codeobject_load_binary: str,
     _hip_invalid_codeobject_load_cache: dict,
@@ -203,9 +230,8 @@ def hip_invalid_codeobject_load_run(
     ``exit_code``.
     """
     if not _hip_invalid_codeobject_load_cache:
-        ld = ld_path["LD_LIBRARY_PATH"]
         result = target_executor.run(
-            f"env LD_LIBRARY_PATH={ld} ROCM_PATH={rock_dir} {hip_invalid_codeobject_load_binary}"
+            binary_cmd(hip_invalid_codeobject_load_binary, env={"ROCM_PATH": rock_dir}),
         )
         stdout, stderr = result.stdout or "", result.stderr or ""
         logger.info(
@@ -232,7 +258,8 @@ def hip_invalid_codeobject_load_run(
 def multi_stream_serialization_binary(_hip_stream_cmake_build_dir: str, built_binary) -> str:
     """Compiled ``multi_stream_serialization`` binary path."""
     return built_binary(
-        os.path.join(_hip_stream_cmake_build_dir, "multi_stream_serialization"), "multi_stream_serialization"
+        os.path.join(_hip_stream_cmake_build_dir, "multi_stream_serialization" + _EXE),
+        "multi_stream_serialization",
     )
 
 
@@ -318,7 +345,7 @@ def _device_alloc_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_a
         compiler_mode="optional_cxx_hip",
         label="hip_runtime/device_side_alloc",
         sync_dirs=[_SRC_DIR],
-        artifact="device_side_alloc",
+        artifact="device_side_alloc" + _EXE,
         target="device_side_alloc",
     )
 
@@ -326,7 +353,7 @@ def _device_alloc_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_a
 @pytest.fixture(scope="session")
 def device_side_alloc_binary(_device_alloc_build_dir: str, built_binary) -> str:
     """Compiled ``device_side_alloc`` binary path."""
-    return built_binary(os.path.join(_device_alloc_build_dir, "device_side_alloc"), "device_side_alloc")
+    return built_binary(os.path.join(_device_alloc_build_dir, "device_side_alloc" + _EXE), "device_side_alloc")
 
 
 @pytest.fixture(scope="session")
@@ -664,3 +691,53 @@ def memory_cgroup_host(target_executor) -> MemoryCgroup:
     if available_kib < _CGROUP_MEM_MIN_AVAILABLE_KIB:
         pytest.skip(f"needs >= 32 GiB available host RAM (MemAvailable={available_kib} KiB)")
     return layout
+
+
+@dataclass(frozen=True)
+class XnackVariant:
+    """One ``bit_extract`` build for a single target id.
+
+    Attributes:
+        features: Target-id feature string such as ``sramecc+:xnack-``; empty for the plain gfx id.
+        binary:   Compiled executable.
+        assembly: ``-S`` output that carries the ``.amdgcn_target`` directive.
+    """
+
+    features: str
+    binary: str
+    assembly: str
+
+
+@pytest.fixture(scope="session")
+def hip_xnack_build(compile_binary):
+    """Return a factory that builds ``bit_extract`` for every xnack/sramecc target id of a gfx id.
+
+    ``_build(gfx_id)`` compiles each variant with ``--offload-arch=<gfx_id>[:<features>]
+    -fno-offload-lto``, once into a binary and once with ``-S`` into assembly, and returns
+    ``{variant: XnackVariant}``. Each gfx id builds into its own directory, so binaries for
+    one arch are never reused for another.
+    """
+
+    def _build(gfx_id: str) -> dict[str, XnackVariant]:
+        subdir = f"hip_runtime/xnack/{gfx_id}"
+        variants = {}
+        for name, features in _XNACK_VARIANTS.items():
+            target_id = f"{gfx_id}:{features}" if features else gfx_id
+            assembly = compile_binary(
+                src=_XNACK_SRC,
+                output_name=f"{name}.s",
+                arch=target_id,
+                extra_flags=["-S", "-Wno-everything", "-fno-offload-lto"],
+                subdir=subdir,
+            )
+            binary = compile_binary(
+                src=_XNACK_SRC,
+                output_name=name,
+                arch=target_id,
+                extra_flags=["-fno-offload-lto"],
+                subdir=subdir,
+            )
+            variants[name] = XnackVariant(features=features, binary=binary, assembly=assembly)
+        return variants
+
+    return _build

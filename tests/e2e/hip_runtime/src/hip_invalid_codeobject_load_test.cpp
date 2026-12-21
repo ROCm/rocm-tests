@@ -63,16 +63,35 @@ bool fileExists(const std::string& path) {
     return stat(path.c_str(), &st) == 0;
 }
 
+#ifdef _WIN32
+constexpr const char* kNonexistentFile = "C:\\nonexistent_dir\\hip_invalid_codeobj_test.co";
+#else
 constexpr const char* kNonexistentFile = "/tmp/hip_invalid_codeobj_test.co";
+#endif
 std::string getRocmPath() {
     const char* env = std::getenv("ROCM_PATH");
     if (env && env[0] != '\0')
         return env;
+#ifdef _WIN32
+    return "";
+#else
     return "/opt/rocm";
+#endif
 }
 
+#ifdef _WIN32
+constexpr const char* kPathSep = "\\";
+#else
+constexpr const char* kPathSep = "/";
+#endif
+
 std::string getHipblasltLibDir() {
+#ifdef _WIN32
+    // On Windows the hipBLASLt code objects live under bin/hipblaslt/library.
+    return getRocmPath() + "\\bin\\hipblaslt\\library";
+#else
     return getRocmPath() + "/lib/hipblaslt/library";
+#endif
 }
 
 std::string getGpuArch() {
@@ -150,10 +169,10 @@ void test_ArchSpecificKernelFile_LoadsSuccessfully() {
     CHECK(!arch.empty(), "Could not detect GPU architecture");
 
     std::string filename = "Kernels.so-000-" + arch + ".hsaco";
-    std::string path = libDir + "/" + filename;
+    std::string path = libDir + kPathSep + filename;
     // Older ROCm keeps the file directly under library, newer ROCm in a
     // per-arch folder under it.
-    const std::string archPath = libDir + "/" + arch + "/" + filename;
+    const std::string archPath = libDir + kPathSep + arch + kPathSep + filename;
     if (!fileExists(path) && fileExists(archPath))
         path = archPath;
 

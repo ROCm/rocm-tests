@@ -42,6 +42,7 @@ def _case_failed(run: dict, case: str) -> bool:
     return lines is None or not any(line == f"[PASS] {case}" or line.startswith("[SKIP]") for line in lines)
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("case", _CASES)
 def test_hip_invalid_codeobject_load(hip_invalid_codeobject_load_run: dict, case: str):
