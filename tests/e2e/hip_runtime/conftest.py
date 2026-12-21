@@ -12,6 +12,8 @@ only the required target rather than compiling unrelated HIP runtime binaries:
   (HIP kernel code; requires ``--gpu-arch`` so ``-DGPU_ARCH`` can be forwarded).
 - ``_split_barrier_stress_build_dir`` — builds ``split_barrier_stress``
   (standalone cooperative-groups stress sample; requires ``--gpu-arch``).
+- ``_cgroup_memory_exhaustion_build_dir`` — builds ``cgroup_memory_exhaustion_workload``
+  (HIP submission under a saturated memory cgroup; requires ``--gpu-arch``).
 - ``_multi_stream_queue_hang_build_dir`` — builds ``multi_stream_queue_hang``
   (host HIP memset/stream soak binary; no ``--gpu-arch`` required).
 - ``_ipc_module_load_build_dir``  — builds ``ipc_alltoall_module_load``,
@@ -33,12 +35,16 @@ only the required target rather than compiling unrelated HIP runtime binaries:
 - ``mixbench_hip_binary`` — clones ekondis/mixbench and builds ``mixbench-hip``
   (mixed compute/memory throughput microbenchmark; the upstream CMake project
   selects the HIP compiler itself, so no ``--gpu-arch`` is forwarded).
+- ``hip_xnack_build`` — factory that compiles ``bit_extract`` for every
+  xnack/sramecc target id of a gfx id, a binary plus ``-S`` assembly per
+  variant (the caller passes the gfx id, so ``--gpu-arch`` is not used).
 
 Build output layout::
 
     output/test-binaries/hip_runtime/host_build/hip_invalid_codeobject_load_test
     output/test-binaries/hip_runtime/stream_build/multi_stream_serialization
     output/test-binaries/hip_runtime/split_barrier_stress/split_barrier_stress
+    output/test-binaries/hip_runtime/cgroup_memory_exhaustion/cgroup_memory_exhaustion_workload
     output/test-binaries/hip_runtime/multi_stream_queue_hang/multi_stream_queue_hang
     output/test-binaries/hip_runtime/ipc_module_load/ipc_alltoall_module_load
     output/test-binaries/hip_runtime/ipc_module_load/ipc_dup_import_module_load
@@ -51,10 +57,12 @@ Build output layout::
     output/test-binaries/hip_runtime/hip_samples/1_Utils_hipInfo/build/hipInfo
     output/test-binaries/hip_runtime/mps/rock_mps_test
     output/test-binaries/hip_runtime/mixbench/build/mixbench-hip
+    output/test-binaries/hip_runtime/xnack/<gfx_id>/{XANY,XON,...,SOFFXOFF}{,.s}
 """
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 import logging
 import os
 import pathlib
@@ -66,13 +74,35 @@ import pytest
 from tests.e2e.hip_directed.conftest import _resolve_rocm_systems_ref
 
 logger = logging.getLogger(__name__)
+_EXE = ".exe" if os.name == "nt" else ""
 _SRC_DIR = "tests/e2e/hip_runtime/src"
 _SPLIT_BARRIER_SRC_DIR = "tests/e2e/hip_runtime/src/split_barrier_stress"
+_CGROUP_MEM_SRC_DIR = "tests/e2e/hip_runtime/src/cgroup_memory_exhaustion"
+_CGROUP_MEM_NAME = "cgroup_memory_exhaustion_gpu_hang"
+_CGROUP_V1_MEMORY_ROOT = "/sys/fs/cgroup/memory"
+_CGROUP_V1_UNLIMITED = 9223372036854771712
+_CGROUP_V2_ROOT = "/sys/fs/cgroup"
+_CGROUP_MEM_LIMIT_BYTES = 32 * 1024**3
+_CGROUP_MEM_MIN_AVAILABLE_KIB = _CGROUP_MEM_LIMIT_BYTES // 1024
 _MULTI_STREAM_QUEUE_HANG_SRC_DIR = "tests/e2e/hip_runtime/src/multi_stream_queue_hang"
 _IPC_MODULE_LOAD_SRC_DIR = "tests/e2e/hip_runtime/src/ipc_module_load"
 _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
 _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
+_XNACK_SRC = "tests/e2e/hip_runtime/src/xnack/bit_extract.cpp"
+
+# Target-id features per bit_extract variant; XANY is built for the plain gfx id.
+_XNACK_VARIANTS = {
+    "XANY": "",
+    "XON": "xnack+",
+    "XOFF": "xnack-",
+    "SON": "sramecc+",
+    "SOFF": "sramecc-",
+    "SONXON": "sramecc+:xnack+",
+    "SONXOFF": "sramecc+:xnack-",
+    "SOFFXON": "sramecc-:xnack+",
+    "SOFFXOFF": "sramecc-:xnack-",
+}
 
 # HIP samples: rocm-systems projects/hip-tests/samples, cloned at runtime (never
 # vendored) at the commit the installed ROCm was built from.
@@ -86,16 +116,23 @@ _MIXBENCH_REF = os.environ.get("ROCM_TEST_MIXBENCH_REF", "master")
 
 
 @pytest.fixture(scope="session")
-def _hip_host_cmake_build_dir(cmake_build_dir) -> str:
-    """Build ``hip_invalid_codeobject_load_test`` (HIP driver API only, no GPU_ARCH required)."""
+def _hip_host_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
+    """Build ``hip_invalid_codeobject_load_test`` (HIP driver API only).
+
+    ``--gpu-arch`` is not needed on Linux. The Windows build compiles with hipcc
+    directly, which always takes an offload architecture.
+    """
+    if os.name == "nt":
+        require_gpu_arch_for("hip_runtime/host")
     return cmake_build_dir(
         src=_SRC_DIR,
         subdir="hip_runtime/host_build",
+        gpu_arch=gpu_arch if os.name == "nt" else None,
         extra_cmake_args=["-DBUILD_HIP_KERNEL_TESTS=OFF"],
         compiler_mode="optional_auto",
         label="hip_runtime/host",
         sync_dirs=[_SRC_DIR],
-        artifact="hip_invalid_codeobject_load_test",
+        artifact="hip_invalid_codeobject_load_test" + _EXE,
     )
 
 
@@ -111,7 +148,7 @@ def _hip_stream_cmake_build_dir(gpu_arch: str | None, cmake_build_dir, require_g
         compiler_mode="optional_cxx_hip",
         label="hip_runtime/stream",
         sync_dirs=[_SRC_DIR],
-        artifact="multi_stream_serialization",
+        artifact="multi_stream_serialization" + _EXE,
     )
 
 
@@ -168,15 +205,61 @@ def rock_mps_binary(_rock_mps_build_dir: str, built_binary) -> str:
 def hip_invalid_codeobject_load_binary(_hip_host_cmake_build_dir: str, built_binary) -> str:
     """Compiled ``hip_invalid_codeobject_load_test`` binary path."""
     return built_binary(
-        os.path.join(_hip_host_cmake_build_dir, "hip_invalid_codeobject_load_test"), "hip_invalid_codeobject_load_test"
+        os.path.join(_hip_host_cmake_build_dir, "hip_invalid_codeobject_load_test" + _EXE),
+        "hip_invalid_codeobject_load_test",
     )
+
+
+@pytest.fixture(scope="session")
+def _hip_invalid_codeobject_load_cache() -> dict:
+    return {}
+
+
+@pytest.fixture
+def hip_invalid_codeobject_load_run(
+    target_executor,
+    binary_cmd,
+    rock_dir: str,
+    hip_invalid_codeobject_load_binary: str,
+    _hip_invalid_codeobject_load_cache: dict,
+) -> dict:
+    """Run every sub-test in one process; the result is cached per worker process for the session.
+
+    Returns ``cases`` (case name -> its stdout lines, from its ``[RUN ]`` line
+    up to the next one), ``failures`` (the ``FAIL:`` lines from stderr), and
+    ``exit_code``.
+    """
+    if not _hip_invalid_codeobject_load_cache:
+        result = target_executor.run(
+            binary_cmd(hip_invalid_codeobject_load_binary, env={"ROCM_PATH": rock_dir}),
+        )
+        stdout, stderr = result.stdout or "", result.stderr or ""
+        logger.info(
+            "hip_invalid_codeobject_load_test exited %s\nstdout:\n%s\nstderr:\n%s", result.exit_code, stdout, stderr
+        )
+        cases: dict[str, list[str]] = {}
+        current = None
+        for line in stdout.splitlines():
+            line = line.strip()
+            if line.startswith("[RUN ]"):
+                current = line[len("[RUN ]") :].strip()
+                cases[current] = []
+            elif current is not None:
+                cases[current].append(line)
+        _hip_invalid_codeobject_load_cache.update(
+            cases=cases,
+            failures=[line.strip() for line in stderr.splitlines() if "FAIL:" in line],
+            exit_code=result.exit_code,
+        )
+    return _hip_invalid_codeobject_load_cache
 
 
 @pytest.fixture(scope="session")
 def multi_stream_serialization_binary(_hip_stream_cmake_build_dir: str, built_binary) -> str:
     """Compiled ``multi_stream_serialization`` binary path."""
     return built_binary(
-        os.path.join(_hip_stream_cmake_build_dir, "multi_stream_serialization"), "multi_stream_serialization"
+        os.path.join(_hip_stream_cmake_build_dir, "multi_stream_serialization" + _EXE),
+        "multi_stream_serialization",
     )
 
 
@@ -262,7 +345,7 @@ def _device_alloc_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_a
         compiler_mode="optional_cxx_hip",
         label="hip_runtime/device_side_alloc",
         sync_dirs=[_SRC_DIR],
-        artifact="device_side_alloc",
+        artifact="device_side_alloc" + _EXE,
         target="device_side_alloc",
     )
 
@@ -270,7 +353,7 @@ def _device_alloc_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_a
 @pytest.fixture(scope="session")
 def device_side_alloc_binary(_device_alloc_build_dir: str, built_binary) -> str:
     """Compiled ``device_side_alloc`` binary path."""
-    return built_binary(os.path.join(_device_alloc_build_dir, "device_side_alloc"), "device_side_alloc")
+    return built_binary(os.path.join(_device_alloc_build_dir, "device_side_alloc" + _EXE), "device_side_alloc")
 
 
 @pytest.fixture(scope="session")
@@ -519,3 +602,142 @@ def mixbench_hip_binary(cmake_build_dir, _mixbench_repo: str, built_binary) -> s
         label="hip_runtime/mixbench",
     )
     return built_binary(os.path.join(build_dir, "mixbench-hip"), "mixbench-hip")
+
+
+@pytest.fixture(scope="session")
+def _cgroup_memory_exhaustion_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
+    """Build ``cgroup_memory_exhaustion_workload`` (HIP kernel code; requires ``--gpu-arch``)."""
+    require_gpu_arch_for("hip_runtime/cgroup_memory_exhaustion")
+    return cmake_build_dir(
+        src=_CGROUP_MEM_SRC_DIR,
+        subdir="hip_runtime/cgroup_memory_exhaustion",
+        gpu_arch=gpu_arch,
+        compiler_mode="optional_cxx_hip",
+        label="hip_runtime/cgroup_memory_exhaustion",
+        sync_dirs=[_CGROUP_MEM_SRC_DIR],
+        artifact="cgroup_memory_exhaustion_workload",
+        target="cgroup_memory_exhaustion_workload",
+    )
+
+
+@pytest.fixture(scope="session")
+def cgroup_memory_exhaustion_binary(_cgroup_memory_exhaustion_build_dir: str, built_binary) -> str:
+    """Compiled ``cgroup_memory_exhaustion_workload`` binary path."""
+    return built_binary(
+        os.path.join(_cgroup_memory_exhaustion_build_dir, "cgroup_memory_exhaustion_workload"),
+        "cgroup_memory_exhaustion_workload",
+    )
+
+
+@dataclass(frozen=True)
+class MemoryCgroup:
+    """Memory cgroup layout of the node: where the child cgroup goes and which files cap it."""
+
+    version: str
+    path: str
+    limit_files: tuple[str, ...]
+    limit_values: tuple[str, ...]
+    unlimited_values: tuple[str, ...]
+
+
+@pytest.fixture
+def memory_cgroup_host(target_executor) -> MemoryCgroup:
+    """Skip unless the node offers passwordless sudo, a writable cgroup v1/v2 memory controller and enough free RAM.
+
+    Returns the layout for the hierarchy found: v1 caps memory+swap together, v2 caps memory and
+    sets ``memory.swap.max=0`` so swap cannot keep usage below the cap.
+    """
+    sudo = target_executor.run("sudo -n true", timeout=30.0)
+    if not sudo.ok:
+        pytest.skip("passwordless sudo is not available on this node")
+    fstype = target_executor.run("stat -fc %T /sys/fs/cgroup", timeout=30.0)
+    limit = str(_CGROUP_MEM_LIMIT_BYTES)
+    if fstype.ok and fstype.stdout.strip() == "cgroup2fs":
+        root = _CGROUP_V2_ROOT
+        layout = MemoryCgroup(
+            version="v2",
+            path=f"{root}/{_CGROUP_MEM_NAME}",
+            limit_files=("memory.max", "memory.swap.max"),
+            limit_values=(limit, "0"),
+            unlimited_values=("max", "max"),
+        )
+        # A child only gets memory.max when the memory controller is delegated from the root.
+        delegated = target_executor.run(f"grep -qw memory {root}/cgroup.subtree_control", timeout=30.0)
+        if not delegated.ok:
+            pytest.skip(f"memory controller is not enabled in {root}/cgroup.subtree_control")
+        writable = target_executor.run(f"sudo -n test -w {root}/cgroup.subtree_control", timeout=30.0)
+    else:
+        root = _CGROUP_V1_MEMORY_ROOT
+        layout = MemoryCgroup(
+            version="v1",
+            path=f"{root}/{_CGROUP_MEM_NAME}",
+            limit_files=("memory.limit_in_bytes", "memory.memsw.limit_in_bytes"),
+            limit_values=(limit, limit),
+            unlimited_values=(str(_CGROUP_V1_UNLIMITED),) * 2,
+        )
+        controller = target_executor.run(f"test -r {root}/memory.limit_in_bytes", timeout=30.0)
+        if not controller.ok:
+            pytest.skip(f"no cgroup v1 memory controller at {root} and /sys/fs/cgroup is not cgroup v2")
+        writable = target_executor.run(f"sudo -n test -w {root}/memory.limit_in_bytes", timeout=30.0)
+        # The fill can only reach the 32 GiB cap if no parent limit is tighter.
+        parent = target_executor.run(f"cat {root}/memory.limit_in_bytes", timeout=30.0)
+        parent_limit = int(parent.stdout.strip()) if parent.ok and parent.stdout.strip().isdigit() else 0
+        if 0 < parent_limit < _CGROUP_MEM_LIMIT_BYTES:
+            pytest.skip(f"parent memory cgroup limit {parent_limit} B is below the 32 GiB cap; fill cannot reach it")
+    if not writable.ok:
+        pytest.skip(f"cgroup {layout.version} memory hierarchy at {root} is not writable (read-only mount?)")
+    meminfo = target_executor.run("awk '/^MemAvailable:/ {print $2}' /proc/meminfo", timeout=30.0)
+    available_kib = int(meminfo.stdout.strip() or 0) if meminfo.ok else 0
+    if available_kib < _CGROUP_MEM_MIN_AVAILABLE_KIB:
+        pytest.skip(f"needs >= 32 GiB available host RAM (MemAvailable={available_kib} KiB)")
+    return layout
+
+
+@dataclass(frozen=True)
+class XnackVariant:
+    """One ``bit_extract`` build for a single target id.
+
+    Attributes:
+        features: Target-id feature string such as ``sramecc+:xnack-``; empty for the plain gfx id.
+        binary:   Compiled executable.
+        assembly: ``-S`` output that carries the ``.amdgcn_target`` directive.
+    """
+
+    features: str
+    binary: str
+    assembly: str
+
+
+@pytest.fixture(scope="session")
+def hip_xnack_build(compile_binary):
+    """Return a factory that builds ``bit_extract`` for every xnack/sramecc target id of a gfx id.
+
+    ``_build(gfx_id)`` compiles each variant with ``--offload-arch=<gfx_id>[:<features>]
+    -fno-offload-lto``, once into a binary and once with ``-S`` into assembly, and returns
+    ``{variant: XnackVariant}``. Each gfx id builds into its own directory, so binaries for
+    one arch are never reused for another.
+    """
+
+    def _build(gfx_id: str) -> dict[str, XnackVariant]:
+        subdir = f"hip_runtime/xnack/{gfx_id}"
+        variants = {}
+        for name, features in _XNACK_VARIANTS.items():
+            target_id = f"{gfx_id}:{features}" if features else gfx_id
+            assembly = compile_binary(
+                src=_XNACK_SRC,
+                output_name=f"{name}.s",
+                arch=target_id,
+                extra_flags=["-S", "-Wno-everything", "-fno-offload-lto"],
+                subdir=subdir,
+            )
+            binary = compile_binary(
+                src=_XNACK_SRC,
+                output_name=name,
+                arch=target_id,
+                extra_flags=["-fno-offload-lto"],
+                subdir=subdir,
+            )
+            variants[name] = XnackVariant(features=features, binary=binary, assembly=assembly)
+        return variants
+
+    return _build

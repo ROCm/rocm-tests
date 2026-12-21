@@ -14,23 +14,24 @@ shell script dispatched through ``cmake_executor.run()`` when remote or
 ``_blocking_stream_run()`` locally — no ``pathlib`` or ``subprocess`` calls
 are made against remote paths on the coordinator.
 
-Prerequisites:
-    Install the required system packages before running (once per node):
-
-        pytest ... --pre-install pkg=cmake,build-essential,xvfb,libgl1-mesa-dev,libvulkan-dev,libglfw3-dev,ninja-build
+OS package dependencies are declared via ``OS_DEPS`` and installed
+automatically on the build node before the build runs.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import pathlib
 import shlex
+import sys
 import textwrap
 
 import pytest
 
 from framework.executors.background_process import _blocking_stream_run
+from framework.plugins.os_deps_plugin import OS_DEPS
 
 logger = logging.getLogger(__name__)
 
@@ -40,15 +41,80 @@ _SUBDIR = "roc_optiq"
 _TEST_BINARY_NAME = "roc-optiq-tests"
 
 # Stub registry — stem → exact Register function name as declared in each .h file.
-# Only the stubs required for this test (roc_optiq_tooltip_column_test) are listed.
-# Additional test stubs will be added in future PRs.
+# All roc-optiq UI test stubs. Register function names must match exactly what
+# is declared in each .h file — not auto-derived from the filename.
 _STUB_REGISTRY = [
     ("compute_metric_tooltip_column_test", "RegisterMetricTooltipColumnTests"),
+    ("compute_theme_font_scaling_test", "RegisterThemeFontScalingTests"),
+    ("compute_table_view_full_coverage", "RegisterComputeTableViewTests"),
+    ("compute_summary_sol_table_test", "RegisterSummarySolTableTests"),
+    ("compute_kernel_sol_table_test", "RegisterKernelSolTableTests"),
+    ("compute_kernel_selection_table_test", "RegisterKernelSelectionTableTests"),
+    ("compute_kernel_roofline_test", "RegisterKernelRooflineTests"),
 ]
 _STUB_STEMS = [stem for stem, _ in _STUB_REGISTRY]
 
 # Real C++ stub sources shipped alongside this test area (always on the coordinator).
 _TESTSTUB_DIR = pathlib.Path(__file__).resolve().parent / "testlib"
+
+# OS build dependencies for roc-optiq-tests (cmake, Vulkan, GLFW, Wayland, X11).
+# Dict maps package-manager key → package list so OS_DEPS auto-selects the right
+# names for apt (Ubuntu/Debian), dnf (Fedora/RHEL), and zypper (openSUSE).
+_BUILD_DEPS_APT = [
+    "cmake",
+    "build-essential",
+    "xvfb",
+    "ninja-build",
+    "libvulkan-dev",
+    "libgl1-mesa-dev",
+    "libglfw3-dev",
+    "libwayland-dev",
+    "wayland-protocols",
+    "libxkbcommon-dev",
+    "libxrandr-dev",
+    "libxinerama-dev",
+    "libxcursor-dev",
+    "libxi-dev",
+    "libdbus-1-dev",
+]
+
+_BUILD_DEPS_SPEC = {
+    "apt": _BUILD_DEPS_APT,
+    "dnf": [
+        "cmake",
+        "gcc-c++",
+        "xorg-x11-server-Xvfb",
+        "ninja-build",
+        "vulkan-devel",
+        "mesa-libGL-devel",
+        "glfw-devel",
+        "wayland-devel",
+        "wayland-protocols-devel",
+        "libxkbcommon-devel",
+        "libXrandr-devel",
+        "libXinerama-devel",
+        "libXcursor-devel",
+        "libXi-devel",
+        "dbus-devel",
+    ],
+    "zypper": [
+        "cmake",
+        "gcc-c++",
+        "xorg-x11-server",
+        "ninja",
+        "vulkan-devel",
+        "Mesa-libGL-devel",
+        "libglfw-devel",
+        "wayland-devel",
+        "wayland-protocols-devel",
+        "libxkbcommon-devel",
+        "libXrandr-devel",
+        "libXinerama-devel",
+        "libXcursor-devel",
+        "libXi-devel",
+        "dbus-1-devel",
+    ],
+}
 
 
 # ---------------------------------------------------------------------------
@@ -77,6 +143,7 @@ repo_root = pathlib.Path(sys.argv[1])
 upstream_files_to_restore = [
     "src/view/test/rocprofvis_view_test_access.h",
     "src/app/test/app_tests.cpp",
+    "CMakeLists.txt",
 ]
 for upstream_file_rel in upstream_files_to_restore:
     upstream_file_abs = repo_root / upstream_file_rel
@@ -92,15 +159,32 @@ access_path = repo_root / "src" / "view" / "test" / "rocprofvis_view_test_access
 if access_path.is_file():
     content = access_path.read_text(encoding="utf-8")
 
-    # 4a: MetricColumnCount
+    # 4a: MetricColumnCount + IsTableShown + SetTableShown + bar chart + copy
     if "MetricColumnCount" not in content:
         old = "    int SortOrder() const { return v.m_sort_order; }"
         new = (
             "    int    SortOrder()         const { return v.m_sort_order; }\n"
-            "    size_t MetricColumnCount() const { return v.m_metrics_params.size(); }"
+            "    size_t MetricColumnCount() const { return v.m_metrics_params.size(); }\n"
+            "    bool   IsTableShown()      const { return v.m_show_kernel_table; }\n"
+            "    void   SetTableShown(bool shown) { const_cast<KernelMetricTable&>(v).m_show_kernel_table = shown; }\n"
+            "    // Bar chart columns: set of column indices with bar charts enabled\n"
+            "    size_t BarChartColumnCount() const { return v.m_bar_chart_columns.size(); }\n"
+            "    bool   IsBarChartColumn(int col) const { return v.m_bar_chart_columns.count(col) > 0; }\n"
+            "    void   AddBarChartColumn(int col)"
+            " { const_cast<KernelMetricTable&>(v).m_bar_chart_columns.insert(col); }\n"
+            "    void   RemoveBarChartColumn(int col)"
+            " { const_cast<KernelMetricTable&>(v).m_bar_chart_columns.erase(col); }\n"
+            "    void   ClearBarChartColumns() { const_cast<KernelMetricTable&>(v).m_bar_chart_columns.clear(); }\n"
+            "    // Copy context menu target: row/column of last right-click\n"
+            "    int    CellMenuRow()    const { return v.m_cell_menu.row; }\n"
+            "    int    CellMenuColumn() const { return v.m_cell_menu.column; }\n"
+            "    void   SetCellMenu(int row, int col) {\n"
+            "        const_cast<KernelMetricTable&>(v).m_cell_menu.row    = row;\n"
+            "        const_cast<KernelMetricTable&>(v).m_cell_menu.column = col;\n"
+            "    }"
         )
         content = content.replace(old, new, 1)
-        print("view_test_access.h: added MetricColumnCount()")
+        print("view_test_access.h: added MetricColumnCount/IsTableShown/SetTableShown/BarChart/CellMenu")
 
     # 4b: Pin() next to Unpin()
     wrong_pin = (
@@ -134,7 +218,18 @@ if access_path.is_file():
         content = content.replace(unpin, unpin + "\n" + pin, 1)
         print("view_test_access.h: added Pin()")
 
-    # 4c: NotificationManagerTestPeer + include
+    # 4c: Roofline + MemoryChart includes
+    if "rocprofvis_compute_roofline.h" not in content:
+        kd_include = '#include "compute/rocprofvis_compute_kernel_details.h"'
+        if kd_include in content:
+            content = content.replace(
+                kd_include,
+                '#include "compute/rocprofvis_compute_roofline.h"\n'
+                + '#include "compute/rocprofvis_compute_memory_chart.h"\n'
+                + kd_include,
+                1,
+            )
+            print("view_test_access.h: added rocprofvis_compute_roofline.h + memory_chart.h include")
     if "rocprofvis_notification_manager.h" not in content:
         tab_container_include = '#include "widgets/rocprofvis_tab_container.h"'
         if tab_container_include in content:
@@ -164,7 +259,7 @@ if access_path.is_file():
             content = content.replace(namespace_view_close, notification_peer_block + "\n" + namespace_view_close, 1)
             print("view_test_access.h: added NotificationManagerTestPeer")
 
-    # 4e: SolTablePtr / SolTableClientId
+    # 4e: SolTablePtr / SolTableClientId / RooflinePtr / MemoryChartClientId
     if "SolTableClientId" not in content:
         kd = (
             "    KernelMetricTable* KernelMetricTablePtr() const "
@@ -176,10 +271,98 @@ if access_path.is_file():
                 kd
                 + "\n    MetricTableWidget* SolTablePtr() const { return v.m_sol_table.get(); }\n"
                 + "    uint64_t SolTableClientId() const\n"
-                + "    { return v.m_sol_table ? v.m_sol_table->GetClientId() : 0; }",
+                + "    { return v.m_sol_table ? v.m_sol_table->GetClientId() : 0; }\n"
+                + "    Roofline* RooflinePtr() const { return v.m_roofline.get(); }\n"
+                + "    uint64_t MemoryChartClientId() const\n"
+                + "    { return v.m_memory_chart.GetClientId(); }",
                 1,
             )
-            print("view_test_access.h: added SolTablePtr/SolTableClientId")
+            print("view_test_access.h: added SolTablePtr/SolTableClientId/RooflinePtr/MemoryChartClientId")
+
+    # 4f: RooflineTestPeer
+    if "RooflineTestPeer" not in content:
+        roofline_peer_block = (
+            "\nstruct RooflineTestPeer\n"
+            "{\n"
+            "    Roofline& v;\n"
+            "    // Total items (ceiling lines + intensity dots)\n"
+            "    size_t ItemCount() const { return v.m_items.size(); }\n"
+            "    // Items whose visible[Plot] bit is set\n"
+            "    size_t VisibleItemCount() const {\n"
+            "        size_t n = 0;\n"
+            "        for (const auto& it : v.m_items)\n"
+            "            if (it.visible[Roofline::ItemModel::Visible::Plot]) n++;\n"
+            "        return n;\n"
+            "    }\n"
+            "    // Count ceiling-line items (CeilingCompute + CeilingBandwidth)\n"
+            "    size_t CeilingItemCount() const {\n"
+            "        size_t n = 0;\n"
+            "        for (const auto& it : v.m_items)\n"
+            "            if (it.type == Roofline::ItemModel::Type::CeilingCompute ||\n"
+            "                it.type == Roofline::ItemModel::Type::CeilingBandwidth) n++;\n"
+            "        return n;\n"
+            "    }\n"
+            "    // Count visible ceiling-line items\n"
+            "    size_t VisibleCeilingItemCount() const {\n"
+            "        size_t n = 0;\n"
+            "        for (const auto& it : v.m_items)\n"
+            "            if ((it.type == Roofline::ItemModel::Type::CeilingCompute ||\n"
+            "                 it.type == Roofline::ItemModel::Type::CeilingBandwidth) &&\n"
+            "                it.visible[Roofline::ItemModel::Visible::Plot]) n++;\n"
+            "        return n;\n"
+            "    }\n"
+            "    // Count intensity-dot items (Intensity type)\n"
+            "    size_t IntensityItemCount() const {\n"
+            "        size_t n = 0;\n"
+            "        for (const auto& it : v.m_items)\n"
+            "            if (it.type == Roofline::ItemModel::Type::Intensity) n++;\n"
+            "        return n;\n"
+            "    }\n"
+            "    // Count visible intensity-dot items\n"
+            "    size_t VisibleIntensityItemCount() const {\n"
+            "        size_t n = 0;\n"
+            "        for (const auto& it : v.m_items)\n"
+            "            if (it.type == Roofline::ItemModel::Type::Intensity &&\n"
+            "                it.visible[Roofline::ItemModel::Visible::Plot]) n++;\n"
+            "        return n;\n"
+            "    }\n"
+            "    // Toggle visibility of all ceiling items (roofline lines)\n"
+            "    void SetCeilingsVisible(bool show) {\n"
+            "        for (auto& it : v.m_items)\n"
+            "            if (it.type == Roofline::ItemModel::Type::CeilingCompute ||\n"
+            "                it.type == Roofline::ItemModel::Type::CeilingBandwidth)\n"
+            "                it.visible[Roofline::ItemModel::Visible::Plot] = show;\n"
+            "    }\n"
+            "    // Toggle visibility of all intensity items (AI dots)\n"
+            "    void SetIntensitiesVisible(bool show) {\n"
+            "        for (auto& it : v.m_items)\n"
+            "            if (it.type == Roofline::ItemModel::Type::Intensity)\n"
+            "                it.visible[Roofline::ItemModel::Visible::Plot] = show;\n"
+            "    }\n"
+            "    // The kernel id the chart is currently showing\n"
+            "    uint32_t RequestedKernelId() const { return v.m_requested_primary_kernel_id; }\n"
+            "    // Current legend/menu placement (0=InsideTopLeft ... 4=Outside)\n"
+            "    int MenusPlacement() const { return static_cast<int>(v.m_menus_placement); }\n"
+            "    void SetMenusPlacement(int p) {\n"
+            "        v.m_menus_placement = static_cast<Roofline::MenusPlacement>(p);\n"
+            "    }\n"
+            "    // Whether gear/menus overlay is shown\n"
+            "    bool ShowMenus() const { return v.m_show_menus; }\n"
+            "    void SetShowMenus(bool show) { v.m_show_menus = show; }\n"
+            "    // Hovered item index (nullopt = nothing hovered)\n"
+            "    bool HasHoveredItem() const { return v.m_hovered_item_idx.has_value(); }\n"
+            "    // The KernelInfo the chart has loaded (null if not yet populated)\n"
+            "    bool HasKernelData() const { return v.m_kernel_primary != nullptr; }\n"
+            "};\n"
+        )
+        namespace_view_close = "}  // namespace View"
+        if namespace_view_close in content:
+            content = content.replace(
+                namespace_view_close,
+                roofline_peer_block + "\n" + namespace_view_close,
+                1,
+            )
+            print("view_test_access.h: added RooflineTestPeer")
 
     access_path.write_text(content, encoding="utf-8")
 
@@ -213,6 +396,31 @@ if notification_manager_path.is_file():
             notification_manager_path.write_text(content, encoding="utf-8")
     else:
         print("notification_manager.h: friend already present")
+
+# ── rocprofvis_compute_roofline.h — add friend struct RooflineTestPeer ────────
+roofline_h_path = repo_root / "src" / "view" / "src" / "compute" / "rocprofvis_compute_roofline.h"
+if roofline_h_path.is_file():
+    content = roofline_h_path.read_text(encoding="utf-8")
+    if "friend struct RooflineTestPeer" not in content:
+        friend_declaration = "\n    friend struct RooflineTestPeer;"
+        friend_added = False
+        # Anchor on DataProvider& m_data_provider which is the last private member
+        anchor = "    DataProvider&    m_data_provider;"
+        if anchor in content:
+            content = content.replace(anchor, anchor + "\n" + friend_declaration, 1)
+            friend_added = True
+            print("rocprofvis_compute_roofline.h: added friend RooflineTestPeer (anchor)")
+        if not friend_added:
+            # Fallback: insert before closing }; of the Roofline class
+            class_close = re.search(r"(\n\};)\s*\n\s*\}\s*//\s*namespace View", content)
+            if class_close:
+                content = content[:class_close.start(1)] + friend_declaration + content[class_close.start(1):]
+                friend_added = True
+                print("rocprofvis_compute_roofline.h: added friend RooflineTestPeer (fallback)")
+        if friend_added:
+            roofline_h_path.write_text(content, encoding="utf-8")
+    else:
+        print("rocprofvis_compute_roofline.h: friend already present")
 
 # ── test_main.cpp ─────────────────────────────────────────────────────────────
 test_main_path = repo_root / "src" / "app" / "test" / "test_main.cpp"
@@ -278,7 +486,15 @@ if test_main_path.is_file():
 app_tests_path = repo_root / "src" / "app" / "test" / "app_tests.cpp"
 if app_tests_path.is_file():
     content = app_tests_path.read_text(encoding="utf-8")
-    for stub_stem, register_func in [("compute_metric_tooltip_column_test", "RegisterMetricTooltipColumnTests")]:
+    for stub_stem, register_func in [
+        ("compute_metric_tooltip_column_test", "RegisterMetricTooltipColumnTests"),
+        ("compute_theme_font_scaling_test", "RegisterThemeFontScalingTests"),
+        ("compute_table_view_full_coverage", "RegisterComputeTableViewTests"),
+        ("compute_summary_sol_table_test", "RegisterSummarySolTableTests"),
+        ("compute_kernel_sol_table_test", "RegisterKernelSolTableTests"),
+        ("compute_kernel_selection_table_test", "RegisterKernelSelectionTableTests"),
+        ("compute_kernel_roofline_test", "RegisterKernelRooflineTests"),
+    ]:
         stub_include_line = f'#include "{stub_stem}.h"'
         if register_func not in content:
             view_test_access_include = '#include "rocprofvis_view_test_access.h"'
@@ -299,11 +515,25 @@ if app_tests_path.is_file():
 cmake_lists_path = repo_root / "CMakeLists.txt"
 if cmake_lists_path.is_file():
     content = cmake_lists_path.read_text(encoding="utf-8")
-    for stub_stem in ["compute_metric_tooltip_column_test"]:
+    for stub_stem in [
+        "compute_metric_tooltip_column_test",
+        "compute_theme_font_scaling_test",
+        "compute_table_view_full_coverage",
+        "compute_summary_sol_table_test",
+        "compute_kernel_sol_table_test",
+        "compute_kernel_selection_table_test",
+        "compute_kernel_roofline_test",
+    ]:
         stub_cpp_cmake_ref = f"src/app/test/{stub_stem}.cpp"
         if stub_cpp_cmake_ref not in content:
             cmake_anchors_to_try = [
+                "src/app/test/compute_kernel_roofline_test.cpp)",
+                "src/app/test/compute_kernel_selection_table_test.cpp)",
+                "src/app/test/compute_kernel_sol_table_test.cpp)",
+                "src/app/test/compute_summary_sol_table_test.cpp)",
+                "src/app/test/compute_theme_font_scaling_test.cpp)",
                 "src/app/test/compute_metric_tooltip_column_test.cpp)",
+                "src/app/test/compute_table_view_full_coverage.cpp)",
                 "src/app/test/optiq_welcome_test.cpp)",
                 "src/app/test/app_tests.cpp)",
             ]
@@ -315,6 +545,20 @@ if cmake_lists_path.is_file():
                     break
     cmake_lists_path.write_text(content, encoding="utf-8")
 """
+
+
+def _stub_fingerprint(stub_contents: dict) -> str:
+    """SHA256 of all stub file contents + the patch script.
+
+    Changes to any stub or the patch script produce a different hash, which
+    triggers a clean rebuild.  Unchanged content reuses the cached binary.
+    """
+    h = hashlib.sha256()
+    for name in sorted(stub_contents):
+        h.update(name.encode())
+        h.update(stub_contents[name].encode())
+    h.update(_PATCH_SCRIPT.encode())
+    return h.hexdigest()
 
 
 def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: int, stub_contents: dict) -> str:
@@ -351,6 +595,23 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
         LC_ALL=C
         export LC_ALL
 
+        # ── apt build-deps (Vulkan, GLFW, Wayland, X11) ──────────────────────
+        # Installs build deps so cmake FindVulkan/FindGLFW succeed on fresh
+        # containers.  Runs apt-get update first; uses sudo only when non-root
+        # (dev machines).  On CI containers the runner is root — no sudo needed.
+        if command -v apt-get > /dev/null 2>&1; then
+            _APT_PKGS="libvulkan-dev libgl1-mesa-dev libglfw3-dev libwayland-dev \
+                wayland-protocols libxkbcommon-dev libxrandr-dev libxinerama-dev \
+                libxcursor-dev libxi-dev libdbus-1-dev ninja-build xvfb"
+            if [ "$(id -u)" = "0" ]; then
+                apt-get update -qq
+                apt-get install -y --no-install-recommends $_APT_PKGS
+            else
+                sudo apt-get update -qq 2>/dev/null || true
+                sudo apt-get install -y --no-install-recommends $_APT_PKGS 2>/dev/null || true
+            fi
+        fi
+
         # ── submodules ────────────────────────────────────────────────────────
         echo "roc_optiq: git submodule update --init --recursive"
         git -C {shlex.quote(repo_dir_str)} submodule update --init --recursive
@@ -363,22 +624,35 @@ def _build_script(repo_dir_str: str, build_dir_str: str, rock_dir: str, jobs: in
         echo "roc_optiq: patching upstream headers"
         {patch_script_heredoc}
 
-        # ── cmake ─────────────────────────────────────────────────────────────
-        mkdir -p {shlex.quote(build_dir_str)}
-        echo "roc_optiq: cmake configure"
-        cmake \\
-          -DCMAKE_BUILD_TYPE=Debug \\
-          -DBUILD_TESTING=ON \\
-          -DROCPROFVIS_ENABLE_UI_TESTS=ON \\
-          -DGLFW_LINK_STATIC=ON \\
-          -DROCM_PATH={shlex.quote(rock_dir)} \\
-          -DCMAKE_PREFIX_PATH={shlex.quote(rock_dir)} \\
-          -S {shlex.quote(repo_dir_str)} -B {shlex.quote(build_dir_str)}
+        # ── cmake (rebuild only when stubs/patches changed) ──────────────────
+        _STUB_HASH={shlex.quote(_stub_fingerprint(stub_contents))}
+        _HASH_FILE={shlex.quote(build_dir_str + "/.rocm_test_stub_hash")}
+        _BINARY={shlex.quote(build_dir_str + "/" + _TEST_BINARY_NAME)}
+        if [ -f "$_HASH_FILE" ] && [ "$(cat "$_HASH_FILE")" = "$_STUB_HASH" ] && [ -x "$_BINARY" ]; then
+            echo "roc_optiq: stubs/patches unchanged (hash=$_STUB_HASH) — reusing cached binary"
+        else
+            echo "roc_optiq: stubs/patches changed or binary missing — clean rebuild"
+            rm -rf {shlex.quote(build_dir_str)}
+            mkdir -p {shlex.quote(build_dir_str)}
+            echo "roc_optiq: cmake configure"
+            cmake \\
+              -DCMAKE_BUILD_TYPE=Debug \\
+              -DBUILD_TESTING=ON \\
+              -DROCPROFVIS_ENABLE_UI_TESTS=ON \\
+              -DGLFW_LINK_STATIC=ON \\
+              -DROCPROFVIS_ENABLE_PROFILER_HUB=OFF \\
+              -DROCM_PATH={shlex.quote(rock_dir)} \\
+              -DCMAKE_PREFIX_PATH={shlex.quote(rock_dir)} \\
+              -S {shlex.quote(repo_dir_str)} -B {shlex.quote(build_dir_str)}
 
-        echo "roc_optiq: cmake build"
-        cmake --build {shlex.quote(build_dir_str)} \\
-          --target {shlex.quote(_TEST_BINARY_NAME)} \\
-          --parallel {jobs}
+            echo "roc_optiq: cmake build"
+            cmake --build {shlex.quote(build_dir_str)} \\
+              --target {shlex.quote(_TEST_BINARY_NAME)} \\
+              --parallel {jobs}
+
+            printf '%s' "$_STUB_HASH" > "$_HASH_FILE"
+            echo "roc_optiq: wrote stub hash to $_HASH_FILE"
+        fi
         """)
 
 
@@ -434,10 +708,8 @@ def roc_optiq_build(
     against remote paths.  Stub file contents are read from _TESTSTUB_DIR
     on the coordinator (always local) and embedded as heredocs in the script.
 
-    Prerequisites — install once per node with ``--pre-install``:
-
-        pytest ... --pre-install pkg=cmake,build-essential,xvfb,\\
-            libgl1-mesa-dev,libvulkan-dev,libglfw3-dev,ninja-build
+    OS build dependencies are installed automatically via OS_DEPS before the
+    build runs — no manual ``--pre-install`` flag is needed.
 
     Returns a dict with keys:
         ``build_dir`` (str): directory containing the roc-optiq-tests binary.
@@ -447,6 +719,49 @@ def roc_optiq_build(
     from framework.builder.binary_builder import resolve_parallel_jobs
 
     build_timeout = float(framework_config.therock.build_timeout_secs)
+
+    # Install all OS packages required to build roc-optiq-tests.
+    # _BUILD_DEPS_SPEC maps apt/dnf/zypper → correct package names per distro so
+    # OS_DEPS auto-selects the right names on Ubuntu, Fedora, and openSUSE.
+    _os_deps_result = OS_DEPS(_BUILD_DEPS_SPEC).install(executor=cmake_executor)
+    if not _os_deps_result.ok:
+        pytest.fail(
+            "roc_optiq: OS build-deps install failed — cmake will not find Vulkan/GLFW/etc.\n"
+            f"{_os_deps_result.stderr[-2000:]}"
+        )
+
+    # Install rocprof-compute analyze Python dependencies into the SAME Python
+    # interpreter that runs the analyze step (sys.executable = the active venv).
+    # We use sys.executable -m pip install directly (not OS_DEPS) so the packages
+    # land in the venv rather than the system Python, and version pinning is
+    # enforced exactly (rocprofiler-compute requires pyyaml==6.0.3, not 6.0.4).
+    _pip_packages = [
+        "numpy>=1.26.4,<2.6",
+        "pandas==2.2.3",
+        "plotly==6.9.0",
+        "pyyaml==6.0.3",
+        "rich==15.0.0",
+        "sqlalchemy==2.0.46",
+        "tabulate==0.9.0",
+    ]
+    _pip_cmd = f"{shlex.quote(sys.executable)} -m pip install --quiet " + " ".join(
+        shlex.quote(p) for p in _pip_packages
+    )
+    _pip_result = _blocking_stream_run(
+        command=_pip_cmd,
+        env=os.environ.copy(),
+        cwd=None,
+        timeout=300.0,
+        stream_stdout=False,
+        stream_stderr=False,
+        log_path=None,
+    )
+    if not _pip_result.ok:
+        pytest.fail(
+            f"roc_optiq: pip install of rocprof-compute analyze deps failed "
+            f"(exit={_pip_result.exit_code}) — rocprof-compute analyze will fail without them.\n"
+            f"{_pip_result.stderr[-500:]}"
+        )
 
     # Read stub file contents on the coordinator (always local).
     if not _TESTSTUB_DIR.is_dir():
@@ -494,7 +809,29 @@ def roc_optiq_build(
     log_path = os.path.join(log_dir, "roc-optiq-build.log")
 
     script = _build_script(repo_dir_str, build_dir_str, rock_dir, jobs, stub_contents)
-    cmd = f"bash -lc {shlex.quote(script)}"
+
+    # The script is too large to pass as a bash -lc argument (5 C++ stubs +
+    # the Python patch heredoc exceed ARG_MAX on Linux).  Write it to a file
+    # and run with "bash -l <file>" instead.  The -l flag preserves the
+    # login-shell environment (PATH to cmake, git, python3 etc.) exactly as
+    # bash -lc did before.
+    #
+    # For remote nodes: SshExecutor has upload_tree() (directory upload) but
+    # not upload_file().  Place the script in its own subdirectory so
+    # upload_tree() can stage it, then run via cmake_executor.run().
+    script_dir = pathlib.Path(log_dir) / "build-script"
+    script_dir.mkdir(parents=True, exist_ok=True)
+    script_path = script_dir / "roc-optiq-build.sh"
+    script_path.write_text(script, encoding="utf-8")
+
+    if cmake_executor is not None:
+        # upload_tree stages the directory on the remote node and returns
+        # the remote path to that directory.
+        remote_script_dir = cmake_executor.upload_tree(str(script_dir))
+        remote_script_path = f"{remote_script_dir}/roc-optiq-build.sh"
+        cmd = f"bash -l {shlex.quote(remote_script_path)}"
+    else:
+        cmd = f"bash -l {shlex.quote(str(script_path))}"
 
     logger.info("roc_optiq: running submodule init + stub inject + cmake on build node")
     _run_build(cmd, cmake_executor=cmake_executor, timeout=build_timeout, log_path=log_path)
