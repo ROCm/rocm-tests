@@ -156,6 +156,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # hipFile (GPU direct storage) system suites, built on the shared harness in
+    # tests/e2e/hipFile/common. Weekly cadence: the storage scenarios wipe the NVMe
+    # drives an operator lists and are marked gpu_state.mutating per test function.
+    "tests/e2e/hipFile": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # Media pipelines (rocDecode and later video paths). The rocDecode test
     # overrides hw.gpu with hw.multi_gpu + gpu_count("all") so every partition
     # on the node is visible.
@@ -163,6 +173,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.gpu",
         "layer.runtime",
         "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # DMA-BUF interoperability and VRAM-accounting tests spanning HIP exports,
+    # RDMA registration, peer-GPU imports, and the amdgpu/KFD driver path.
+    "tests/e2e/dmabuf": [
+        "hw.multi_gpu",
+        "layer.driver",
+        "ci.weekly",
         "e2e.stack",
         "os.linux",
     ],
@@ -422,6 +441,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.gpu",
         "layer.runtime",
         "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # ROCm tarball / pip install sanity: may install a full multi-arch nightly
+    # (~35 GB tarball or all device wheels), then runs every shipped tool; whole node, weekly.
+    "tests/e2e/system_tools/install_sanity": [
+        "hw.multi_gpu",
+        "layer.runtime",
+        "ci.weekly",
         "e2e.stack",
         "os.linux",
     ],
