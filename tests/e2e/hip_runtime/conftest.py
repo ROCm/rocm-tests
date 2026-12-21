@@ -515,6 +515,17 @@ def hip_device_count_binary(compile_binary) -> str:
 
 
 @pytest.fixture(scope="session")
+def capture_event_wait_probe_binary(compile_binary) -> str:
+    """Compile ``capture_event_wait_probe`` (HIP runtime API only; no ``--gpu-arch`` required)."""
+    return compile_binary(
+        src=f"{_SRC_DIR}/capture_event_wait_probe.cpp",
+        output_name="capture_event_wait_probe",
+        std="c++17",
+        subdir="hip_runtime",
+    )
+
+
+@pytest.fixture(scope="session")
 def _mixbench_repo(external_build, compiler_build_dir: str) -> str:
     """Clone ekondis/mixbench once per session; return the checkout path."""
     dest = pathlib.Path(compiler_build_dir) / "hip_runtime" / "mixbench"
