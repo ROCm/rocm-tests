@@ -211,7 +211,6 @@ def rochpl_build(
         mpi_home = rochpl_mpi_runtime.env.get("MPI_HOME", "")
         # rocHPL's install.sh reads ROCM_PATH/MPI_HOME and prepends mpi bin + rocm bin
         # to PATH so cmake FindMPI resolves correctly. build_hpc_env_prefix covers this.
-        mpi_home = rochpl_mpi_runtime.env.get("MPI_HOME", "")
         env_prefix = build_hpc_env_prefix(rocm_path, rochpl_mpi_runtime)
 
         # --- idempotency: skip rebuild when the launcher already exists -------
