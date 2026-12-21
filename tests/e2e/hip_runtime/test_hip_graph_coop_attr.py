@@ -16,6 +16,7 @@ _SKIP_EXIT_CODE = 77
 _TIMEOUT_SECS = 180
 
 
+@pytest.mark.ci.nightly
 @pytest.mark.runtime.fast
 @pytest.mark.xfail(reason="Existing defect", strict=False)
 def test_hip_graph_coop_attr(
