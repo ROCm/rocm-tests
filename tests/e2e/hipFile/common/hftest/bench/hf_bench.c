@@ -3,9 +3,14 @@
 
 // hf_bench: native load generator for the hipFile system tests.
 //
-//   hf_bench io       --path F --size N --threads T --seconds S [options]
-//   hf_bench idle     [--size N --threads T --device D --driver 0|1]
-//   hf_bench refcount --path F --size N [--threads T --iterations K --trials R --closers C]
+//   hf_bench io       --path F --size N --threads T --seconds S [--warmup S]
+//                     [--engine hipfile|pread|bounce] [--op read|write] [--pattern rand|seq]
+//                     [--handles shared|thread] [--register 0|1] [--host-mem pinned|pageable]
+//                     [--span N --offset N] [--lat-cap N] [--barrier FILE --parties P]
+//   hf_bench idle     [--size N --threads T --driver 0|1]
+//   hf_bench refcount --path F --size N [--threads T --iterations K --trials R --closers C
+//                     --refs N]
+// Every mode also takes --device D.
 //
 // io: T threads issue requests of N bytes for S seconds (after --warmup), through hipFile
 //     (--engine hipfile), plain O_DIRECT pread/pwrite into host memory (--engine pread), or
@@ -19,7 +24,8 @@
 //     its own reference, then races C threads closing (or opening) the driver at the same moment.
 //
 // Prints one JSON object on stdout. Exit status 0 when the run completed (I/O errors are counted
-// in the result), 2 on a usage or setup error.
+// in the result), 2 when it could not complete: a usage or setup error, a failed HIP call, a
+// thread or memory allocation failure, or a refcount step that does not finish.
 
 #define _GNU_SOURCE
 #define __HIP_PLATFORM_AMD__ 1
@@ -81,7 +87,22 @@ static void die(const char* fmt, ...) {
     vfprintf(stderr, fmt, ap);
     fputc('\n', stderr);
     va_end(ap);
-    exit(2);
+    // Worker threads can call die(): exit() is not thread-safe and would run the HIP and hipFile
+    // destructors while other threads are still inside those libraries.
+    _exit(2);
+}
+
+static void* xcalloc(size_t n, size_t size) {
+    void* p = calloc(n ? n : 1, size);
+    if (!p)
+        die("out of memory (%zu x %zu bytes)", n, size);
+    return p;
+}
+
+static void start_thread(pthread_t* tid, void* (*fn)(void*), void* arg) {
+    int rc = pthread_create(tid, NULL, fn, arg);
+    if (rc)
+        die("pthread_create: %s", strerror(rc));
 }
 
 static uint64_t now_ns(void) {
@@ -98,26 +119,47 @@ static void sleep_s(double s) {
 
 static uint64_t parse_size(const char* s) {
     char* end;
-    double v = strtod(s, &end);
+    double v = strtod(s, &end), unit = 1;
+    if (end == s || !(v >= 0))
+        die("bad size '%s'", s);
     switch (*end) {
         case 'k':
         case 'K':
-            v *= 1024.0;
+            unit = 1024.0;
+            end++;
             break;
         case 'm':
         case 'M':
-            v *= 1024.0 * 1024;
+            unit = 1024.0 * 1024;
+            end++;
             break;
         case 'g':
         case 'G':
-            v *= 1024.0 * 1024 * 1024;
+            unit = 1024.0 * 1024 * 1024;
+            end++;
             break;
-        case '\0':
-            break;
-        default:
-            die("bad size '%s'", s);
     }
-    return (uint64_t)v;
+    if (*end)
+        die("bad size '%s'", s);
+    return (uint64_t)(v * unit);
+}
+
+static long parse_long(const char* k, const char* s) {
+    char* end;
+    errno = 0;
+    long v = strtol(s, &end, 10);
+    if (errno || end == s || *end)
+        die("bad value '%s' for --%s", s, k);
+    return v;
+}
+
+static double parse_double(const char* k, const char* s) {
+    char* end;
+    errno = 0;
+    double v = strtod(s, &end);
+    if (errno || end == s || *end || !(v >= 0))
+        die("bad value '%s' for --%s", s, k);
+    return v;
 }
 
 static void parse(int argc, char** argv) {
@@ -150,34 +192,43 @@ static void parse(int argc, char** argv) {
         else if (!strcmp(k, "offset"))
             O.offset = parse_size(v);
         else if (!strcmp(k, "threads"))
-            O.threads = atol(v);
+            O.threads = parse_long(k, v);
         else if (!strcmp(k, "parties"))
-            O.parties = atol(v);
+            O.parties = parse_long(k, v);
         else if (!strcmp(k, "iterations"))
-            O.iterations = atol(v);
+            O.iterations = parse_long(k, v);
         else if (!strcmp(k, "trials"))
-            O.trials = atol(v);
+            O.trials = parse_long(k, v);
         else if (!strcmp(k, "closers"))
-            O.closers = atol(v);
+            O.closers = parse_long(k, v);
         else if (!strcmp(k, "refs"))
-            O.refs = atol(v);
+            O.refs = parse_long(k, v);
         else if (!strcmp(k, "lat-cap"))
-            O.lat_cap = atol(v);
+            O.lat_cap = parse_long(k, v);
         else if (!strcmp(k, "seconds"))
-            O.seconds = atof(v);
+            O.seconds = parse_double(k, v);
         else if (!strcmp(k, "warmup"))
-            O.warmup = atof(v);
+            O.warmup = parse_double(k, v);
         else if (!strcmp(k, "device"))
-            O.device = atoi(v);
+            O.device = (int)parse_long(k, v);
         else if (!strcmp(k, "register"))
-            O.reg = atoi(v);
+            O.reg = (int)parse_long(k, v);
         else if (!strcmp(k, "driver"))
-            O.driver = atoi(v);
+            O.driver = (int)parse_long(k, v);
         else
             die("unknown option --%s", k);
     }
     if (O.threads < 1 || O.size == 0)
         die("--threads and --size must be positive");
+    if (O.closers < 1 || O.lat_cap < 1 || O.iterations < 0 || O.trials < 0 || O.refs < 0)
+        die("--closers and --lat-cap must be positive, --iterations, --trials and --refs not "
+            "negative");
+    if (strcmp(O.op, "read") && strcmp(O.op, "write"))
+        die("--op must be read or write");
+    if (strcmp(O.pattern, "rand") && strcmp(O.pattern, "seq"))
+        die("--pattern must be rand or seq");
+    if (strcmp(O.handles, "shared") && strcmp(O.handles, "thread"))
+        die("--handles must be shared or thread");
 }
 
 #define HIPCHECK(call)                                                        \
@@ -446,7 +497,7 @@ static int mode_io(void) {
         die("--host-mem must be pinned or pageable");
     g_write = !strcmp(O.op, "write");
     bool per_thread = !strcmp(O.handles, "thread");
-    worker_t* w = calloc((size_t)O.threads, sizeof *w);
+    worker_t* w = xcalloc((size_t)O.threads, sizeof *w);
     uint64_t t_init = now_ns();
     if (g_gpu)
         HIPCHECK(hipSetDevice(O.device));
@@ -463,7 +514,7 @@ static int mode_io(void) {
     for (long i = 0; i < O.threads; i++) {
         w[i].id = (int)i, w[i].fd = -1,
         w[i].rng = 0x9E3779B97F4A7C15ull ^ ((uint64_t)i << 32 | (uint64_t)getpid());
-        w[i].lat = malloc(sizeof(uint64_t) * (size_t)O.lat_cap);
+        w[i].lat = xcalloc((size_t)O.lat_cap, sizeof(uint64_t));
         if (per_thread) {
             w[i].fd = open_target();
             if (g_engine == E_HIPFILE)
@@ -487,7 +538,7 @@ static int mode_io(void) {
     double init_s = (double)(now_ns() - t_init) / 1e9;
     pthread_barrier_init(&g_ready, NULL, (unsigned)O.threads + 1);
     for (long i = 0; i < O.threads; i++)
-        pthread_create(&w[i].tid, NULL, io_thread, &w[i]);
+        start_thread(&w[i].tid, io_thread, &w[i]);
     pthread_barrier_wait(&g_ready);
     process_barrier();
     atomic_store(&g_phase, PH_WARMUP);
@@ -508,7 +559,7 @@ static int mode_io(void) {
         ops += w[i].ops, bytes += w[i].bytes, errors += w[i].errors;
         nlat += w[i].nlat < (uint64_t)O.lat_cap ? w[i].nlat : (uint64_t)O.lat_cap;
     }
-    uint64_t *all = malloc(sizeof(uint64_t) * (nlat ? nlat : 1)), k = 0;
+    uint64_t *all = xcalloc(nlat, sizeof(uint64_t)), k = 0;
     long double sum = 0;
     for (long i = 0; i < O.threads; i++) {
         uint64_t n = w[i].nlat < (uint64_t)O.lat_cap ? w[i].nlat : (uint64_t)O.lat_cap;
@@ -593,7 +644,7 @@ static int mode_io(void) {
 
 static int mode_idle(void) {
     HIPCHECK(hipSetDevice(O.device));
-    void** bufs = calloc((size_t)O.threads, sizeof *bufs);
+    void** bufs = xcalloc((size_t)O.threads, sizeof *bufs);
     for (long i = 0; i < O.threads; i++) {
         HIPCHECK(hipMalloc(&bufs[i], O.size));
         HIPCHECK(hipMemset(bufs[i], 0, O.size));
@@ -625,12 +676,17 @@ typedef struct {
 
 static atomic_int g_churn_done;
 
+#define CHURN_TIMEOUT_NS (600ull * 1000000000ull)
+
 static void* churn_thread(void* arg) {
     churn_t* c = arg;
     c->min_seen = INT64_MAX, c->max_seen = INT64_MIN;
     for (long i = 0; i < O.iterations; i++) {
-        if (hipFileDriverOpen().err != hipFileSuccess)
+        // A failed open holds no reference, so closing would drop another holder's.
+        if (hipFileDriverOpen().err != hipFileSuccess) {
             c->open_err++;
+            continue;
+        }
         int64_t n = hipFileUseCount();
         c->min_seen = n < c->min_seen ? n : c->min_seen;
         c->max_seen = n > c->max_seen ? n : c->max_seen;
@@ -664,24 +720,45 @@ static void* racer(void* arg) {
     }
 }
 
+// Closes every reference left from a trial; the next trial needs the count back at 0, so a count
+// that does not drop stops the run instead of looping forever.
+static void drain(void) {
+    long calls = O.closers + O.refs + 1;
+    for (long k = 0; k < calls; k++) {
+        if (hipFileUseCount() <= 0)
+            return;
+        (void)hipFileDriverClose();
+    }
+    if (hipFileUseCount() > 0)
+        die("hipFileUseCount is still %" PRId64 " after %ld hipFileDriverClose calls",
+            hipFileUseCount(), calls);
+}
+
+#define RACE_TRIAL_TIMEOUT_NS (60ull * 1000000000ull)
+
 static void race(bool open_race, long* hist, long* bad_after, long* max_success) {
-    racer_t* r = calloc((size_t)O.closers, sizeof *r);
-    g_race_ret = calloc((size_t)O.closers, sizeof *g_race_ret);
+    racer_t* r = xcalloc((size_t)O.closers, sizeof *r);
+    g_race_ret = xcalloc((size_t)O.closers, sizeof *g_race_ret);
     g_race_open = open_race;
     atomic_store(&g_go, 0);
     atomic_store(&g_race_quit, 0);
-    for (long i = 0; i < O.closers; i++)
-        r[i].id = i, pthread_create(&r[i].tid, NULL, racer, &r[i]);
+    for (long i = 0; i < O.closers; i++) {
+        r[i].id = i;
+        start_thread(&r[i].tid, racer, &r[i]);
+    }
     for (long t = 1; t <= O.trials; t++) {
-        while (hipFileUseCount() > 0)
-            (void)hipFileDriverClose();
+        drain();
         if (!open_race)
             for (long k = 0; k < O.refs; k++)
                 HFCHECK(hipFileDriverOpen());
         atomic_store(&g_finished, 0);
         atomic_store_explicit(&g_go, t, memory_order_release);
-        while (atomic_load_explicit(&g_finished, memory_order_acquire) < O.closers) {
-        }
+        uint64_t deadline = now_ns() + RACE_TRIAL_TIMEOUT_NS;
+        while (atomic_load_explicit(&g_finished, memory_order_acquire) < O.closers)
+            if (now_ns() > deadline)
+                die("%s race, trial %ld: %ld of %ld hipFileDriver%s calls did not return in 60 s",
+                    open_race ? "open" : "close", t, O.closers - atomic_load(&g_finished),
+                    O.closers, open_race ? "Open" : "Close");
         long ok = 0;
         for (long i = 0; i < O.closers; i++)
             ok += g_race_ret[i] == hipFileSuccess;
@@ -694,8 +771,7 @@ static void race(bool open_race, long* hist, long* bad_after, long* max_success)
     atomic_store(&g_race_quit, 1);
     for (long i = 0; i < O.closers; i++)
         pthread_join(r[i].tid, NULL);
-    while (hipFileUseCount() > 0)
-        (void)hipFileDriverClose();
+    drain();
     free(g_race_ret);
     free(r);
 }
@@ -728,12 +804,17 @@ static int mode_refcount(void) {
     HIPCHECK(hipMalloc(&buf, O.size));
     HFCHECK(hipFileBufRegister(buf, O.size, 0));
 
-    churn_t* c = calloc((size_t)O.threads, sizeof *c);
+    churn_t* c = xcalloc((size_t)O.threads, sizeof *c);
     uint64_t t0 = now_ns(), reads = 0, read_err = 0;
     int64_t first_ret = 0;
-    for (long i = 0; i < O.threads; i++)
-        c[i].id = i, pthread_create(&c[i].tid, NULL, churn_thread, &c[i]);
+    for (long i = 0; i < O.threads; i++) {
+        c[i].id = i;
+        start_thread(&c[i].tid, churn_thread, &c[i]);
+    }
     while (atomic_load(&g_churn_done) < O.threads || reads == 0) {
+        if (now_ns() - t0 > CHURN_TIMEOUT_NS)
+            die("%ld of %ld hipFileDriverOpen/Close threads still running after 600 s",
+                O.threads - atomic_load(&g_churn_done), O.threads);
         ssize_t r = hipFileRead(fh, buf, O.size, (hoff_t)((reads % blocks) * O.size), 0);
         if (r != (ssize_t)O.size && !read_err++)
             first_ret = r;
@@ -757,8 +838,8 @@ static int mode_refcount(void) {
     hipFileError_t extra = hipFileDriverClose();
     int64_t after_extra = hipFileUseCount();
 
-    long* close_hist = calloc((size_t)O.closers + 1, sizeof(long));
-    long* open_hist = calloc((size_t)O.closers + 1, sizeof(long));
+    long* close_hist = xcalloc((size_t)O.closers + 1, sizeof(long));
+    long* open_hist = xcalloc((size_t)O.closers + 1, sizeof(long));
     long close_bad = 0, open_bad = 0, close_max = 0, open_max = 0;
     race(false, close_hist, &close_bad, &close_max);
     race(true, open_hist, &open_bad, &open_max);

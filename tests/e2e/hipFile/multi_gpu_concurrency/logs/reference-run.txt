@@ -1,0 +1,273 @@
+==============================================================================
+SUMMARY (summary.md)
+==============================================================================
+
+# hipFile Section 13.6 - Multi-GPU, Multi-Process, and Concurrency
+
+- **scale:** smoke
+- **scratch:** /tmp/hftest-<user>
+- **hipfile_version:** 0.6.0
+- **gpu_count:** 8
+- **gpu_name:** AMD Instinct MI325X
+- **fastpath_ok:** True
+- **fastpath_error:** None
+- **integrity_error:** None
+- **hip_runtime_version:** 71726413
+- **os:** Ubuntu 22.04.5 LTS
+- **kernel:** 6.8.0-138-generic
+- **rocm:** 10.2.0
+- **amdgpu:** 7.2.3.31700000
+- **scratch_fs:** ext4
+- **sudo:** True
+- **gpus_used:** 8
+- **Outcomes:** failed=4, passed=12
+
+## Results
+
+| Scenario | Test | Outcome | Regressions | Findings |
+| --- | --- | --- | --- | --- |
+| HF-MC-01 | `test_one_drive_per_gpu` | passed | 0 | 1 |
+| HF-MC-02 | `test_buffer_on_other_gpu[compat]` | failed | 1 | 1 |
+| HF-MC-02 | `test_buffer_on_other_gpu[fastpath_strict]` | failed | 1 | 1 |
+| HF-MC-03 | `test_numa_placement` | passed | 0 | 1 |
+| HF-MC-04 | `test_small_io_many_threads` | passed | 0 | 1 |
+| HF-MC-04 | `test_small_io_on_lvm` | failed | 1 | 0 |
+| HF-MC-05 | `test_processes_vs_threads` | passed (emulated) | 0 | 2 |
+| HF-MC-06 | `test_fd_limit[auto]` | passed | 0 | 2 |
+| HF-MC-06 | `test_fd_limit[compat]` | passed | 0 | 2 |
+| HF-MC-07 | `test_one_file_many_threads[mixed-interleaved-auto]` | passed | 0 | 0 |
+| HF-MC-07 | `test_one_file_many_threads[read-blocks-fastpath_strict]` | passed | 0 | 0 |
+| HF-MC-07 | `test_one_file_many_threads[read-interleaved-compat]` | passed | 0 | 0 |
+| HF-MC-07 | `test_one_file_many_threads[read-interleaved-fastpath_strict]` | passed | 0 | 0 |
+| HF-MC-07 | `test_one_file_many_threads[write-interleaved-fastpath_strict]` | passed | 0 | 0 |
+| HF-MC-08 | `test_refcount_across_threads` | failed | 1 | 0 |
+| HF-MC-08 | `test_refcount_steps` | passed | 0 | 2 |
+
+## Regressions and findings
+
+### HF-MC-01 - `test_one_drive_per_gpu`
+
+- Aggregate read bandwidth (4 threads x 16 MiB per GPU): 2 pairs 13.05 GB/s (100% of the singles); 4 pairs 26.04 GB/s (100% of the singles); 6 pairs 39.08 GB/s (100% of the singles); single pairs 6.52-6.58 GB/s
+
+### HF-MC-02 - `test_buffer_on_other_gpu[compat]`
+
+- **REGRESSION:** I/O with the buffer on GPU 1 [compat]: active device 0, buffer on GPU 1, async: write returned -5011 (HipDriverError), read -5011 (HipDriverError); 4177947 wrong bytes in GPU memory, 4177947 in the file; the failed read still read from the file (1 read system call during the request, as many as a successful fallback read makes) | HIP_VISIBLE_DEVICES=7,1: active device 0 (GPU 7), buffer on device 1 (GPU 1), async: write returned -5011 (HipDriverError), read -5011 (HipDriverError); 4177947 wrong bytes in GPU memory, 4177947 in the file; the failed read still read from the file (1 read system call during the request, as many as a successful fallback read makes). hipFile 0.5.0 changed only the synchronous fallback path to 'set the active HIP device to the buffer's GPU before hipMemcpy', fixing 'copies that could run against the wrong device context'; the asynchronous fallback launches its copy kernel on the buffer's stream without switching the active device
+- Async requests are not counted in the Level 3 statistics [compat] (reported under Section 13.4, HF-DP-01): active device 0, buffer on GPU 1, async; active device 1, buffer on GPU 1, async; HIP_VISIBLE_DEVICES=7,1: active device 0 (GPU 7), buffer on device 1 (GPU 1), async
+
+### HF-MC-02 - `test_buffer_on_other_gpu[fastpath_strict]`
+
+- **REGRESSION:** Level 3 statistics not attributed to GPU 1 (UUID 5d81ddfb079f55b3), which holds the buffer [fastpath_strict]: active device 0, buffer on GPU 1, sync: device 0 (UUID 9a5776bd97f2e233) 1 reads / 1 writes | active device 0, buffer on GPU 1, batch: device 0 (UUID 9a5776bd97f2e233) 1 reads / 1 writes | active device 1, buffer on GPU 1, batch: device 0 (UUID 9a5776bd97f2e233) 1 reads / 1 writes | HIP_VISIBLE_DEVICES=7,1: active device 0 (GPU 7), buffer on device 1 (GPU 1), sync: device 0 (UUID 306bcd12200845ca) 1 reads / 1 writes | HIP_VISIBLE_DEVICES=7,1: active device 0 (GPU 7), buffer on device 1 (GPU 1), batch: device 0 (UUID 306bcd12200845ca) 1 reads / 1 writes; the ais-stats reference: 'Data is provided per GPU and per backend' and 'Only GPUs that performed I/O operations appear in the report'
+- Async requests are not counted in the Level 3 statistics [fastpath_strict] (reported under Section 13.4, HF-DP-01): active device 0, buffer on GPU 1, async; active device 1, buffer on GPU 1, async; HIP_VISIBLE_DEVICES=7,1: active device 0 (GPU 7), buffer on device 1 (GPU 1), async
+
+### HF-MC-03 - `test_numa_placement`
+
+- nvme1n1 (NUMA node 1) read with 4 threads x 16 MiB into: same-switch GPU 5 (NUMA 1) 6.53 GB/s; same-numa GPU 4 (NUMA 1) 6.53 GB/s; cross-numa GPU 0 (NUMA 0) 6.53 GB/s. Cross-NUMA reached 100% of the same-switch placement (no topology effect at this load: the drive is the limit)
+
+### HF-MC-04 - `test_small_io_many_threads`
+
+- The documented small-I/O lock contention stayed within 20% of pread on XFS on nvme1n1: 4 KiB random reads, 16 threads, XFS on nvme1n1 93%; 4 KiB random reads, 64 threads, XFS on nvme1n1 96%; 16 KiB random reads, 16 threads, XFS on nvme1n1 97%; 16 KiB random reads, 64 threads, XFS on nvme1n1 99%; 4 KiB random reads, 16 processes, XFS on nvme1n1 94%
+
+### HF-MC-04 - `test_small_io_on_lvm`
+
+- **REGRESSION:** Fastpath reads on XFS on an LVM linear volume on nvme1n1 are serialized: with 16 threads hipFile completes 4,846 IOPS at 4 KiB (2% of O_DIRECT pread; median latency 3.3 ms vs 0.08 ms), 4,899 IOPS at 64 KiB (5% of O_DIRECT pread; median latency 3.2 ms vs 0.16 ms), 4,651 IOPS at 1 MiB (74% of O_DIRECT pread; median latency 3.5 ms vs 2.49 ms), fewer than one thread does (9,988 IOPS at 4 KiB, 74% of pread); on XFS on the raw namespace the same loads reached 4 KiB 93%, 64 KiB 100%, 1 MiB 102% of pread; the limit is shared by the whole system: LVM volumes on two drives, 16 threads each at 4 KiB, reach 5,152 IOPS together (1.1x one volume; pread 396,987, 2.0x); the hipFile limitations page: 'LVM (Logical Volume Manager) volumes are supported for the fastpath when their underlying physical volumes are all local NVMe devices'; the hipFile known-issues page limits the lock contention to 'I/O sizes < 64KiB and process/thread counts >= 16' and says that with I/O sizes >= 64KiB the IOPS 'are in line with expectations'
+
+### HF-MC-05 - `test_processes_vs_threads`
+
+- Emulated: fio is not installed: hftest.bench runs fio's numjobs=4 job (8 MiB sequential O_DIRECT reads) as 4 processes and as 4 threads of one process
+- Resident memory, 8 MiB sequential reads: 4 processes x 1 thread 432 MiB each (1727 MiB in total, PSS 1565 MiB); 1 process x 4 threads 432 MiB; a pread process 39 MiB. The HIP runtime alone (after the first kernel launch) holds 431 MiB; hipFileDriverOpen adds 0 MiB and the hipFile I/O 1 MiB; each process also holds 508 MiB of VRAM
+- the hipFile known-issues page shows each fio job process of the hipFile engine at ~200 MiB resident (psync engine: ~18 MiB) and says threads share the HIP runtime; here a hipFile reader process holds 432 MiB (2.2x the documented figure), of which the HIP runtime accounts for 431 MiB
+
+### HF-MC-06 - `test_fd_limit[auto]`
+
+- While initialisation keeps failing, hipFileUseCount returns -1; hipfile.h documents only 'The library's reference count'
+- RLIMIT_NOFILE 256 with 16 descriptors already open (and one spare to make the count odd): 119 files registered, the next hipFileHandleRegister returned GetNewFDFailed; hipFile holds 1.0 descriptor(s) per registered file
+
+### HF-MC-06 - `test_fd_limit[compat]`
+
+- While initialisation keeps failing, hipFileUseCount returns -1; hipfile.h documents only 'The library's reference count'
+- RLIMIT_NOFILE 256 with 16 descriptors already open (and one spare to make the count odd): 119 files registered, the next hipFileHandleRegister returned GetNewFDFailed; hipFile holds 1.0 descriptor(s) per registered file
+
+### HF-MC-08 - `test_refcount_across_threads`
+
+- **REGRESSION:** 8 threads calling hipFileDriverClose at the same moment with 1 reference: up to 6 calls returned hipFileSuccess, more than one in 250 of 300 trials (successes per trial: {1: 50, 2: 114, 3: 102, 4: 23, 5: 9, 6: 2}). hipFileDriverClose checks the count and decrements it in two separately locked steps, so the calls that lose the race still report success; the count itself stayed at 0. hipfile.h: 'Each call to hipFileDriverClose() decrements the library's reference count', and with no reference the call returns hipFileDriverNotInitialized
+
+### HF-MC-08 - `test_refcount_steps`
+
+- hipFileRead after the last hipFileDriverClose returns -1 with errno 22 (the source maps hipFileDriverNotInitialized to EINVAL to match cuFile); hipfile.h documents -1 as a system error
+- hipFileBufDeregister after the last hipFileDriverClose returns hipFileDriverClosing ('GPU IO driver is closing and not accepting new requests'), not hipFileDriverNotInitialized, although the library is fully closed
+
+## KPIs
+
+| Scenario | KPI | Value | Unit | Baseline | Change |
+| --- | --- | --- | --- | --- | --- |
+| HF-MC-01 | mc01_single_nvme1n1_gpu5_gbps | 6.516 | GB/s |  |  |
+| HF-MC-01 | mc01_single_nvme2n1_gpu4_gbps | 6.578 | GB/s |  |  |
+| HF-MC-01 | mc01_single_nvme3n1_gpu6_gbps | 6.536 | GB/s |  |  |
+| HF-MC-01 | mc01_single_nvme7n1_gpu2_gbps | 6.534 | GB/s |  |  |
+| HF-MC-01 | mc01_single_nvme8n1_gpu0_gbps | 6.533 | GB/s |  |  |
+| HF-MC-01 | mc01_single_nvme9n1_gpu3_gbps | 6.531 | GB/s |  |  |
+| HF-MC-01 | mc01_2_pairs_gbps | 13.05 | GB/s |  |  |
+| HF-MC-01 | mc01_2_pairs_efficiency | 0.997 |  |  |  |
+| HF-MC-01 | mc01_4_pairs_gbps | 26.04 | GB/s |  |  |
+| HF-MC-01 | mc01_4_pairs_efficiency | 0.995 |  |  |  |
+| HF-MC-01 | mc01_6_pairs_gbps | 39.08 | GB/s |  |  |
+| HF-MC-01 | mc01_6_pairs_efficiency | 0.996 |  |  |  |
+| HF-MC-03 | mc03_same_switch_gbps | 6.526 | GB/s |  |  |
+| HF-MC-03 | mc03_same_numa_gbps | 6.527 | GB/s |  |  |
+| HF-MC-03 | mc03_cross_numa_gbps | 6.526 | GB/s |  |  |
+| HF-MC-03 | mc03_cross_numa_ratio | 1 |  |  |  |
+| HF-MC-04 | mc04_4k_1t_hipfile_iops | 12781 | IOPS |  |  |
+| HF-MC-04 | mc04_4k_1t_vs_pread | 0.953 |  |  |  |
+| HF-MC-04 | mc04_4k_16t_hipfile_iops | 184002 | IOPS |  |  |
+| HF-MC-04 | mc04_4k_16t_vs_pread | 0.928 |  |  |  |
+| HF-MC-04 | mc04_4k_64t_hipfile_iops | 501325 | IOPS |  |  |
+| HF-MC-04 | mc04_4k_64t_vs_pread | 0.964 |  |  |  |
+| HF-MC-04 | mc04_16k_1t_hipfile_iops | 11367 | IOPS |  |  |
+| HF-MC-04 | mc04_16k_1t_vs_pread | 0.974 |  |  |  |
+| HF-MC-04 | mc04_16k_16t_hipfile_iops | 147127 | IOPS |  |  |
+| HF-MC-04 | mc04_16k_16t_vs_pread | 0.966 |  |  |  |
+| HF-MC-04 | mc04_16k_64t_hipfile_iops | 293413 | IOPS |  |  |
+| HF-MC-04 | mc04_16k_64t_vs_pread | 0.993 |  |  |  |
+| HF-MC-04 | mc04_64k_1t_hipfile_iops | 10123 | IOPS |  |  |
+| HF-MC-04 | mc04_64k_1t_vs_pread | 0.994 |  |  |  |
+| HF-MC-04 | mc04_64k_16t_hipfile_iops | 79818 | IOPS |  |  |
+| HF-MC-04 | mc04_64k_16t_vs_pread | 0.997 |  |  |  |
+| HF-MC-04 | mc04_64k_64t_hipfile_iops | 83545 | IOPS |  |  |
+| HF-MC-04 | mc04_64k_64t_vs_pread | 0.999 |  |  |  |
+| HF-MC-04 | mc04_1024k_1t_hipfile_iops | 3529 | IOPS |  |  |
+| HF-MC-04 | mc04_1024k_1t_vs_pread | 1.163 |  |  |  |
+| HF-MC-04 | mc04_1024k_16t_hipfile_iops | 6253 | IOPS |  |  |
+| HF-MC-04 | mc04_1024k_16t_vs_pread | 1.018 |  |  |  |
+| HF-MC-04 | mc04_1024k_64t_hipfile_iops | 6240 | IOPS |  |  |
+| HF-MC-04 | mc04_1024k_64t_vs_pread | 1.133 |  |  |  |
+| HF-MC-04 | mc04_4k_1t_16p_hipfile_iops | 187299 | IOPS |  |  |
+| HF-MC-04 | mc04_4k_1t_16p_vs_pread | 0.941 |  |  |  |
+| HF-MC-04 | mc04_64k_1t_16p_hipfile_iops | 80131 | IOPS |  |  |
+| HF-MC-04 | mc04_64k_1t_16p_vs_pread | 0.999 |  |  |  |
+| HF-MC-04 | mc04_lvm_4k_1t_hipfile_iops | 9988 | IOPS |  |  |
+| HF-MC-04 | mc04_lvm_4k_1t_vs_pread | 0.742 |  |  |  |
+| HF-MC-04 | mc04_lvm_4k_16t_hipfile_iops | 4846 | IOPS |  |  |
+| HF-MC-04 | mc04_lvm_4k_16t_vs_pread | 0.025 |  |  |  |
+| HF-MC-04 | mc04_lvm_64k_16t_hipfile_iops | 4899 | IOPS |  |  |
+| HF-MC-04 | mc04_lvm_64k_16t_vs_pread | 0.055 |  |  |  |
+| HF-MC-04 | mc04_lvm_1024k_16t_hipfile_iops | 4651 | IOPS |  |  |
+| HF-MC-04 | mc04_lvm_1024k_16t_vs_pread | 0.737 |  |  |  |
+| HF-MC-04 | mc04_lvm_two_volumes_hipfile_iops | 5152 | IOPS |  |  |
+| HF-MC-05 | mc05_process_rss_mib | 431.8 | MiB |  |  |
+| HF-MC-05 | mc05_hip_runtime_rss_mib | 431 | MiB |  |  |
+| HF-MC-05 | mc05_hipfile_added_rss_mib | 0.7 | MiB |  |  |
+| HF-MC-05 | mc05_extra_thread_rss_mib | 0.1 | MiB |  |  |
+| HF-MC-05 | mc05_vram_mib | 507.8 | MiB |  |  |
+| HF-MC-05 | mc05_4_processes_rss_mib | 1727 | MiB |  |  |
+| HF-MC-07 | mc07_mixed_interleaved_auto_gbps | 10.56 | GB/s |  |  |
+| HF-MC-07 | mc07_read_blocks_fastpath_strict_gbps | 6.183 | GB/s |  |  |
+| HF-MC-07 | mc07_read_interleaved_compat_gbps | 5.131 | GB/s |  |  |
+| HF-MC-07 | mc07_read_interleaved_fastpath_strict_gbps | 6.18 | GB/s |  |  |
+| HF-MC-07 | mc07_write_interleaved_fastpath_strict_gbps | 3.854 | GB/s |  |  |
+| HF-MC-08 | mc08_open_close_per_s | 410256 | pairs/s |  |  |
+
+==============================================================================
+CONSOLE (console.txt)
+==============================================================================
+
+============================= test session starts ==============================
+platform linux -- Python 3.10.12, pytest-9.0.2, pluggy-1.6.0 -- /usr/bin/python3
+hipFile 0.6.0; ROCm 10.2.0; Ubuntu 22.04.5 LTS kernel 6.8.0-138-generic
+results: results/20261028-215215
+metadata: {'Python': '3.10.12', 'Platform': 'Linux-6.8.0-138-generic-x86_64-with-glibc2.35', 'Packages': {'pytest': '9.0.2', 'pluggy': '1.6.0'}, 'Plugins': {'rerunfailures': '16.1', 'metadata': '3.1.1', 'allure-pytest': '2.15.3', 'json-report': '1.5.0'}}
+rootdir: <repo>/test_contents/hipFile_System_Tests/multi_gpu_concurrency
+configfile: pytest.ini
+testpaths: tests
+plugins: rerunfailures-16.1, metadata-3.1.1, allure-pytest-2.15.3, json-report-1.5.0
+collecting ... collected 16 items
+
+tests/test_multi_gpu_concurrency.py::test_one_drive_per_gpu PASSED       [  6%]
+tests/test_multi_gpu_concurrency.py::test_buffer_on_other_gpu[fastpath_strict] FAILED [ 12%]
+tests/test_multi_gpu_concurrency.py::test_buffer_on_other_gpu[compat] FAILED [ 18%]
+tests/test_multi_gpu_concurrency.py::test_numa_placement PASSED          [ 25%]
+tests/test_multi_gpu_concurrency.py::test_small_io_many_threads PASSED   [ 31%]
+tests/test_multi_gpu_concurrency.py::test_processes_vs_threads PASSED    [ 37%]
+tests/test_multi_gpu_concurrency.py::test_fd_limit[auto] PASSED          [ 43%]
+tests/test_multi_gpu_concurrency.py::test_fd_limit[compat] PASSED        [ 50%]
+tests/test_multi_gpu_concurrency.py::test_one_file_many_threads[read-interleaved-fastpath_strict] PASSED [ 56%]
+tests/test_multi_gpu_concurrency.py::test_one_file_many_threads[read-blocks-fastpath_strict] PASSED [ 62%]
+tests/test_multi_gpu_concurrency.py::test_one_file_many_threads[read-interleaved-compat] PASSED [ 68%]
+tests/test_multi_gpu_concurrency.py::test_one_file_many_threads[mixed-interleaved-auto] PASSED [ 75%]
+tests/test_multi_gpu_concurrency.py::test_one_file_many_threads[write-interleaved-fastpath_strict] PASSED [ 81%]
+tests/test_multi_gpu_concurrency.py::test_refcount_steps PASSED          [ 87%]
+tests/test_multi_gpu_concurrency.py::test_refcount_across_threads FAILED [ 93%]
+tests/test_multi_gpu_concurrency.py::test_small_io_on_lvm FAILED         [100%]
+hipFile results: results/20261028-215215/summary.md
+
+=================================== FAILURES ===================================
+__________________ test_buffer_on_other_gpu[fastpath_strict] ___________________
+
+item = <Function test_buffer_on_other_gpu[fastpath_strict]>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - Level 3 statistics not attributed to GPU 1 (UUID 5d81ddfb079f55b3), which holds the buffer [fastpath_strict]: active device 0, buffer on GPU 1, sync: device 0 (UUID 9a5776bd97f2e233) 1 reads / 1 writes | active device 0, buffer on GPU 1, batch: device 0 (UUID 9a5776bd97f2e233) 1 reads / 1 writes | active device 1, buffer on GPU 1, batch: device 0 (UUID 9a5776bd97f2e233) 1 reads / 1 writes | HIP_VISIBLE_DEVICES=7,1: active device 0 (GPU 7), buffer on device 1 (GPU 1), sync: device 0 (UUID 306bcd12200845ca) 1 reads / 1 writes | HIP_VISIBLE_DEVICES=7,1: active device 0 (GPU 7), buffer on device 1 (GPU 1), batch: device 0 (UUID 306bcd12200845ca) 1 reads / 1 writes; the ais-stats reference: 'Data is provided per GPU and per backend' and 'Only GPUs that performed I/O operations appear in the report'
+
+../common/hftest/plugin.py:284: AssertionError
+_______________________ test_buffer_on_other_gpu[compat] _______________________
+
+item = <Function test_buffer_on_other_gpu[compat]>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - I/O with the buffer on GPU 1 [compat]: active device 0, buffer on GPU 1, async: write returned -5011 (HipDriverError), read -5011 (HipDriverError); 4177947 wrong bytes in GPU memory, 4177947 in the file; the failed read still read from the file (1 read system call during the request, as many as a successful fallback read makes) | HIP_VISIBLE_DEVICES=7,1: active device 0 (GPU 7), buffer on device 1 (GPU 1), async: write returned -5011 (HipDriverError), read -5011 (HipDriverError); 4177947 wrong bytes in GPU memory, 4177947 in the file; the failed read still read from the file (1 read system call during the request, as many as a successful fallback read makes). hipFile 0.5.0 changed only the synchronous fallback path to 'set the active HIP device to the buffer's GPU before hipMemcpy', fixing 'copies that could run against the wrong device context'; the asynchronous fallback launches its copy kernel on the buffer's stream without switching the active device
+
+../common/hftest/plugin.py:284: AssertionError
+_________________________ test_refcount_across_threads _________________________
+
+item = <Function test_refcount_across_threads>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - 8 threads calling hipFileDriverClose at the same moment with 1 reference: up to 6 calls returned hipFileSuccess, more than one in 250 of 300 trials (successes per trial: {1: 50, 2: 114, 3: 102, 4: 23, 5: 9, 6: 2}). hipFileDriverClose checks the count and decrements it in two separately locked steps, so the calls that lose the race still report success; the count itself stayed at 0. hipfile.h: 'Each call to hipFileDriverClose() decrements the library's reference count', and with no reference the call returns hipFileDriverNotInitialized
+
+../common/hftest/plugin.py:284: AssertionError
+_____________________________ test_small_io_on_lvm _____________________________
+
+item = <Function test_small_io_on_lvm>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - Fastpath reads on XFS on an LVM linear volume on nvme1n1 are serialized: with 16 threads hipFile completes 4,846 IOPS at 4 KiB (2% of O_DIRECT pread; median latency 3.3 ms vs 0.08 ms), 4,899 IOPS at 64 KiB (5% of O_DIRECT pread; median latency 3.2 ms vs 0.16 ms), 4,651 IOPS at 1 MiB (74% of O_DIRECT pread; median latency 3.5 ms vs 2.49 ms), fewer than one thread does (9,988 IOPS at 4 KiB, 74% of pread); on XFS on the raw namespace the same loads reached 4 KiB 93%, 64 KiB 100%, 1 MiB 102% of pread; the limit is shared by the whole system: LVM volumes on two drives, 16 threads each at 4 KiB, reach 5,152 IOPS together (1.1x one volume; pread 396,987, 2.0x); the hipFile limitations page: 'LVM (Logical Volume Manager) volumes are supported for the fastpath when their underlying physical volumes are all local NVMe devices'; the hipFile known-issues page limits the lock contention to 'I/O sizes < 64KiB and process/thread counts >= 16' and says that with I/O sizes >= 64KiB the IOPS 'are in line with expectations'
+
+../common/hftest/plugin.py:284: AssertionError
+- generated xml file: <repo>/test_contents/hipFile_System_Tests/multi_gpu_concurrency/results/20261028-215215/junit.xml -
+=========================== short test summary info ============================
+FAILED tests/test_multi_gpu_concurrency.py::test_buffer_on_other_gpu[fastpath_strict]
+FAILED tests/test_multi_gpu_concurrency.py::test_buffer_on_other_gpu[compat]
+FAILED tests/test_multi_gpu_concurrency.py::test_refcount_across_threads - As...
+FAILED tests/test_multi_gpu_concurrency.py::test_small_io_on_lvm - AssertionE...
+=================== 4 failed, 12 passed in 253.83s (0:04:13) ===================
