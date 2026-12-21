@@ -49,7 +49,7 @@ source ~/venv-rocm-tests/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 export VLLM_DOCKER_IMAGE="rocm/vllm:latest"
 export VLLM_TEST_MODEL="TinyLlama/TinyLlama-1.1B-Chat-v1.0"
-pytest tests/e2e/profiler/rocprofiler_concurrent_3rdpartytools_tests/test_vllm_torch_profiler.py -v -s
+pytest tests/e2e/profiler/thirdpartytools/test_vllm_torch_profiler.py -v -s
 ```
 
 Use `export`, not a plain shell assignment. Otherwise the test process does not see the variable and

@@ -58,7 +58,7 @@ from tests.e2e.profiler._hf import (
     missing as hf_missing,
     serve_args as hf_serve_args,
 )
-from tests.e2e.profiler.rocprofiler_concurrent_3rdpartytools_tests.conftest import (
+from tests.e2e.profiler.thirdpartytools.conftest import (
     VLLM_MODEL,
     resolve_vllm_image,
 )
@@ -292,6 +292,15 @@ def build_verdict(
     ]
 
     if phase == "health":
+        crashes = find_crash_lines(serve_log, bench_log)
+        if crashes:
+            evidence["serve_log_tail"] = serve_log[-2000:]
+            return Verdict(
+                FAIL,
+                findings=[Finding("health", "crash", crashes[0])],
+                reported=reported,
+                evidence=evidence,
+            )
         why = "timed out waiting for /health" if timed_out else "exited before /health was ready"
         return Verdict(
             INFRA_ERROR,

@@ -1,7 +1,7 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""conftest.py -- Fixtures for tests/e2e/profiler/rocprofiler_concurrent_3rdpartytools_tests/.
+"""conftest.py -- Fixtures for tests/e2e/profiler/thirdpartytools/.
 
 The vLLM Docker image is configured via ``VLLM_DOCKER_IMAGE`` (or
 ``VLLM_CONTAINER_IMAGE``), defaulting to ``rocm/vllm:latest``, and managed by
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import subprocess
 
 import pytest
 
@@ -31,13 +32,32 @@ def resolve_vllm_image() -> str:
     return os.environ.get("VLLM_DOCKER_IMAGE") or os.environ.get("VLLM_CONTAINER_IMAGE") or DEFAULT_VLLM_IMAGE
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_fixture_setup(fixturedef, request):
+    """Convert container pull/run setup errors into BLOCKED skips for this suite."""
+    outcome = yield
+    if fixturedef.argname == "target_executor" and outcome.excinfo is not None:
+        exc_type, exc_val, _ = outcome.excinfo
+        msg = str(exc_val)
+        if exc_type is RuntimeError and ("Failed to start container" in msg or "Failed to pull container image" in msg):
+            outcome.force_exception(pytest.skip.Exception(f"BLOCKED: {msg}"))
+
+
 @pytest.fixture
 def require_docker(request: pytest.FixtureRequest) -> None:
-    """Skip with BLOCKED before container setup when docker is unavailable locally."""
+    """Skip with BLOCKED before container setup when docker or its daemon is unavailable locally."""
     if request.config.getoption("--remote-node", default=None):
         return
     if shutil.which("docker") is None:
         pytest.skip("BLOCKED: node tool docker is not available")
+    try:
+        res = subprocess.run(["docker", "info"], capture_output=True, text=True, timeout=15, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        pytest.skip(f"BLOCKED: docker daemon check failed: {exc}")
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout or "").strip().splitlines()
+        msg = detail[-1] if detail else f"exit={res.returncode}"
+        pytest.skip(f"BLOCKED: docker daemon is not accessible ({msg})")
 
 
 @pytest.fixture(scope="session")
