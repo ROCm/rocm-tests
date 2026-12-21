@@ -24,19 +24,19 @@ runtime.fast is declared explicitly.
 import pytest
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("subtest", ["LoadNonexistent", "RepeatedLoads", "ArchSpecificLoad"])
 def test_hip_invalid_codeobject_load(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     hip_invalid_codeobject_load_binary: str,
     rock_dir: str,
     subtest: str,
 ):
     """Validate HIP graceful error handling for invalid code object operations."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} ROCM_PATH={rock_dir}" f" {hip_invalid_codeobject_load_binary} -t {subtest}"
+        binary_cmd(hip_invalid_codeobject_load_binary, f"-t {subtest}", env={"ROCM_PATH": rock_dir}),
     )
     assert result.ok, (
         f"hip_invalid_codeobject_load subtest={subtest} failed"

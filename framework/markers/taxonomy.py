@@ -26,7 +26,7 @@ MARKER_SCHEMA: dict[str, set[str]] = {
     # Expected duration (optional but strongly recommended)
     "runtime": {"fast", "medium", "soak"},
     # Target platform (optional)
-    "os": {"linux", "windows"},
+    "os": {"linux", "windows", "both"},
     # Scenario type (optional)
     "e2e": {"stack", "multinode"},
     # Persistent GPU configuration or host driver changes (optional)
@@ -117,6 +117,17 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # hipstdpar zero-size allocation. Same dimensions as the compiler profile;
+    # registered on this directory so the suite does not depend on the parent
+    # prefix. runtime.* stays on each test: the header checks are fast and the
+    # probe runs are medium.
+    "tests/e2e/compiler/hipstdpar": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     "tests/e2e/hwq_heuristic": [
         "hw.gpu",
         "layer.runtime",
@@ -138,6 +149,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # hipFile (GPU direct storage) system suites, built on the shared harness in
+    # tests/e2e/hipFile/common. Weekly cadence: the storage scenarios wipe the NVMe
+    # drives an operator lists and are marked gpu_state.mutating per test function.
+    "tests/e2e/hipFile": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # Media pipelines (rocDecode and later video paths). The rocDecode test
     # overrides hw.gpu with hw.multi_gpu + gpu_count("all") so every partition
     # on the node is visible.
@@ -145,6 +166,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.gpu",
         "layer.runtime",
         "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # DMA-BUF interoperability and VRAM-accounting tests spanning HIP exports,
+    # RDMA registration, peer-GPU imports, and the amdgpu/KFD driver path.
+    "tests/e2e/dmabuf": [
+        "hw.multi_gpu",
+        "layer.driver",
+        "ci.weekly",
         "e2e.stack",
         "os.linux",
     ],
@@ -196,6 +226,18 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     "tests/e2e/hpc/kokkos": [
         "hw.gpu",
         "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # GROMACS HIP MPI functional suite: third-party build of UCX, Open MPI, and
+    # GROMACS with GMX_GPU=HIP, then ctest. layer.math_lib: the library's own
+    # HIP kernels are the thing validated. ci.weekly: the dependency build plus
+    # ctest exceeds the 30 min nightly threshold — runtime.soak pairs with
+    # ci.weekly per taxonomy. The build uses apt, so the test skips non-Debian.
+    "tests/e2e/hpc/gromacs": [
+        "hw.gpu",
+        "layer.math_lib",
         "ci.weekly",
         "e2e.stack",
         "os.linux",
@@ -296,6 +338,14 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # GPU robustness tests exercise long-running runtime stability scenarios.
+    "tests/e2e/robustness": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     "tests/e2e/hip_directed": [
         "hw.gpu",
         "layer.runtime",
@@ -348,6 +398,26 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # Orochi's unit suite uses the Windows premake/MSBuild toolchain and tests
+    # the ROCm runtime DLLs loaded by its GPU-backed HIP unit tests.
+    "tests/e2e/system_tools/orochi": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.windows",
+    ],
+    # rocm-cli system tool: validates that `rocm examine`'s AMD GPU detection
+    # and KFD driver-state reporting are consistent with the amd-smi/lsmod
+    # reference state. rocm-cli is a standalone tool, not part of any ROCm
+    # package.
+    "tests/e2e/system_tools/rocm_cli": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # ROCm Validation Suite modules: each test drives one RVS module against its
     # own conf and asserts on the verdicts RVS reports. Every module qualifies
     # the whole node, hence multi_gpu rather than the system_tools default.
@@ -355,6 +425,24 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "hw.multi_gpu",
         "layer.runtime",
         "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # rocprof-compute roofline HTML stable-frame check: profiles two kernels and
+    # verifies both reports share one machine-fixed decade-aligned frame.
+    "tests/e2e/system_tools/rocprof_compute": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
+    # ROCm tarball / pip install sanity: may install a full multi-arch nightly
+    # (~35 GB tarball or all device wheels), then runs every shipped tool; whole node, weekly.
+    "tests/e2e/system_tools/install_sanity": [
+        "hw.multi_gpu",
+        "layer.runtime",
+        "ci.weekly",
         "e2e.stack",
         "os.linux",
     ],

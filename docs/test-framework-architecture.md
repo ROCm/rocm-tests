@@ -498,6 +498,10 @@ pytest tests/ -m "hw.gpu" -n 4 --schedule-policy resource-least
 
 `--vram-headroom-gb 2.0` (default) reserves a buffer per GPU for OS/driver overhead. Tests marked `@pytest.mark.gpu_vram(N)` are only scheduled on GPUs where `total_vram_gb - headroom_gb >= N`.
 
+On Windows, if `amd-smi` is unavailable or reports incomplete VRAM, total VRAM and GPU
+architecture are read from `hipinfo.exe` (`totalGlobalMem` and `gcnArchName`), resolved
+from the `--rock-dir` `bin` directory first, then `PATH`.
+
 #### Recommended Worker Count
 
 At session start, `DynamicScheduler` prints the recommended `-n` value = total GPU slots across all nodes:
@@ -535,7 +539,7 @@ pytest tests/e2e/ -m "ci.nightly" --collect-runtimes build/runtimes.json
 `BinaryBuilder` (`framework/builder/binary_builder.py`) wraps `hipcc` for building HIP/C++ test binaries:
 
 - **xdist-safe:** uses `fcntl` file locking so parallel workers don't double-build the same binary
-- **Incremental:** skips rebuild if the binary is newer than its source file
+- **Incremental:** skips rebuild only if the binary is newer than its source file and was built with the same compile command (hipcc path, arch, flags); otherwise it rebuilds
 - **Arch-aware:** `arch` parameter passes `-offload-arch=<arch>` to `hipcc`; `None` = hipcc auto-detects
 
 #### Binary Fixture Pattern
