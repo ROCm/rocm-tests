@@ -337,9 +337,7 @@ def ipc_dup_import_module_load_binary(_ipc_module_load_build_dir: str, built_bin
 
 
 @pytest.fixture(scope="session")
-def _hipmempool_import_affinity_build_dir(
-    gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for
-) -> str:
+def _hipmempool_import_affinity_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
     """Build memPool import device-affinity binaries (requires ``--gpu-arch``)."""
     require_gpu_arch_for("hip_runtime/hipmempool_import_device_affinity")
     return cmake_build_dir(
@@ -354,9 +352,7 @@ def _hipmempool_import_affinity_build_dir(
 
 
 @pytest.fixture(scope="session")
-def mempool_import_residency_binary(
-    _hipmempool_import_affinity_build_dir: str, built_binary
-) -> str:
+def mempool_import_residency_binary(_hipmempool_import_affinity_build_dir: str, built_binary) -> str:
     """Compiled ``mempool_import_residency`` binary path."""
     return built_binary(
         os.path.join(_hipmempool_import_affinity_build_dir, "mempool_import_residency"),
@@ -365,9 +361,7 @@ def mempool_import_residency_binary(
 
 
 @pytest.fixture(scope="session")
-def mempool_ipc_producer_consumer_binary(
-    _hipmempool_import_affinity_build_dir: str, built_binary
-) -> str:
+def mempool_ipc_producer_consumer_binary(_hipmempool_import_affinity_build_dir: str, built_binary) -> str:
     """Compiled ``mempool_ipc_producer_consumer`` binary path."""
     return built_binary(
         os.path.join(_hipmempool_import_affinity_build_dir, "mempool_ipc_producer_consumer"),
