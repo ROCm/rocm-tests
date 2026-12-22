@@ -61,6 +61,7 @@ import logging
 import os
 import pathlib
 import shlex
+import shutil
 
 import pytest
 
@@ -175,18 +176,47 @@ def llvm_mem_intrinsic_stress_binary(compile_binary) -> str:
     return _build(compile_binary, "llvm_mem_intrinsic_stress")
 
 
+def _windows_hipcc_flags(rock_dir: str) -> list[str]:
+    """Extra hipcc flags the HIP SDK needs on Windows: the ROCm root and the device bitcode folder."""
+    flags = [f"--rocm-path={rock_dir}"]
+    for rel in ("lib/llvm/amdgcn/bitcode", "llvm/amdgcn/bitcode", "amdgcn/bitcode", "lib/amdgcn/bitcode"):
+        candidate = pathlib.Path(rock_dir) / rel
+        if candidate.is_dir():
+            flags.append(f"--rocm-device-lib-path={candidate}")
+            break
+    return flags
+
+
+def _copy_windows_runtime_dlls(rock_dir: str, exe: str) -> None:
+    """Copy the HIP runtime DLLs next to ``exe``.
+
+    Windows loads the exe folder and System32 before PATH, so a different HIP runtime in
+    System32 would otherwise be loaded instead of the one in ``rock_dir``.
+    """
+    dest = pathlib.Path(exe).parent
+    bin_dir = pathlib.Path(rock_dir) / "bin"
+    for pattern in ("amdhip64*.dll", "amd_comgr*.dll"):
+        for dll in bin_dir.glob(pattern):
+            shutil.copy2(dll, dest / dll.name)
+
+
 @pytest.fixture
-def hipcc_std_array_binary(request, compile_binary) -> str:
+def hipcc_std_array_binary(request, compile_binary, rock_dir: str) -> str:
     """Compile one std::array sample at the C++ standard selected by test_hipcc_std_array.py."""
     source = request.node.callspec.params["source"]
     std = request.node.callspec.params["std"]
-    return compile_binary(
+    on_windows = os.name == "nt"
+    binary = compile_binary(
         src=f"tests/e2e/compiler/src/{source}.hip",
-        output_name=f"hipcc_std_array_{source}_{std.replace('+', 'x')}",
+        output_name=f"hipcc_std_array_{source}_{std.replace('+', 'x')}" + (".exe" if on_windows else ""),
         std=std,
         opt="-O2",
+        extra_flags=_windows_hipcc_flags(rock_dir) if on_windows else None,
         subdir=_SUBDIR,
     )
+    if on_windows:
+        _copy_windows_runtime_dlls(rock_dir, binary)
+    return binary
 
 
 @pytest.fixture(scope="session")
