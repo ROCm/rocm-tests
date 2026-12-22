@@ -169,21 +169,21 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # DMA-BUF interoperability and VRAM-accounting tests spanning HIP exports,
+    # RDMA registration, peer-GPU imports, and the amdgpu/KFD driver path.
+    "tests/e2e/dmabuf": [
+        "hw.multi_gpu",
+        "layer.driver",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # KFD (Kernel Fusion Driver) — lowest layer of the ROCm stack, exercised via
     # the libhsakmt kfdtest GTest suite. layer.driver because KFD is the kernel
     # driver / thunk layer under the HIP runtime.
     "tests/e2e/kfd": [
         "hw.gpu",
         "layer.driver",
-        "ci.nightly",
-        "e2e.stack",
-        "os.linux",
-    ],
-    # hipFile (AMD Infinity Storage) direct GPU-to-storage I/O system tests. Needs an NVMe
-    # mount supplied by the node (ROCM_TEST_HIPFILE_NVME_PATH); runtime.* is per test function.
-    "tests/e2e/hipfile": [
-        "hw.gpu",
-        "layer.runtime",
         "ci.nightly",
         "e2e.stack",
         "os.linux",
