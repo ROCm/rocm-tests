@@ -73,7 +73,6 @@ echo DONE
 exit 0
 """
 
-_FILE_RE = re.compile(r"^FILE (\d+) (\d+) (\S+)$", re.MULTILINE)
 _DB_INDEX_RE = re.compile(r"-(\d+)\.db$")
 
 
