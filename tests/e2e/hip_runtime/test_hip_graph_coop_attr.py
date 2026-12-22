@@ -14,11 +14,18 @@ import pytest
 
 _SKIP_EXIT_CODE = 77
 _TIMEOUT_SECS = 180
+_KNOWN_FAIL_VERDICT = (
+    "VERDICT: FAIL - hipKernelNodeAttributeCooperative is accepted by "
+    "the node but ignored at launch"
+)
+_KNOWN_DEFECT_REASON = (
+    "Existing defect: hipKernelNodeAttributeCooperative is accepted by the "
+    "graph node but ignored at launch"
+)
 
 
 @pytest.mark.ci.nightly
 @pytest.mark.runtime.fast
-@pytest.mark.xfail(reason="Existing defect", strict=False)
 def test_hip_graph_coop_attr(
     target_executor,
     ld_path: dict,
@@ -34,6 +41,10 @@ def test_hip_graph_coop_attr(
 
     if result.exit_code == _SKIP_EXIT_CODE:
         pytest.skip("device does not support cooperative launch")
+
+    # Only the known coop-attribute defect is xfailed; ERROR / crash / timeout hard-fail.
+    if _KNOWN_FAIL_VERDICT in result.stdout:
+        pytest.xfail(_KNOWN_DEFECT_REASON)
 
     assert result.ok, (
         f"graph_coop_attr_test failed (exit={result.exit_code}):\n"

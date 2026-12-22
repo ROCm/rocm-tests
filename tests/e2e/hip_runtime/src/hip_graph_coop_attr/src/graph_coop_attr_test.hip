@@ -1,3 +1,6 @@
+// Copyright Advanced Micro Devices, Inc.
+// SPDX-License-Identifier: MIT
+
 #include <hip/hip_cooperative_groups.h>
 #include <hip/hip_runtime.h>
 
