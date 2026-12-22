@@ -97,6 +97,10 @@ cpu_histogram_even(const std::vector<float> &normalized, int num_bins,
 }
 
 static bool nearly_equal(float a, float b, float abs_tol, float rel_tol) {
+  // Reject NaN/Inf first: an infinite GPU result against a finite reference would otherwise
+  // satisfy the relative check (inf <= rel_tol * inf) and report QA PASS.
+  if (!std::isfinite(a) || !std::isfinite(b))
+    return false;
   float diff = std::fabs(a - b);
   if (diff <= abs_tol)
     return true;

@@ -75,16 +75,16 @@ def _run_windows_sample(target_executor, build_dir: str, sample: str) -> None:
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize(("gtest_filter", "windows_sample"), _SAMPLES)
 def test_rocprim_samples(
+    request: pytest.FixtureRequest,
     target_executor,
     ld_path: dict,
-    rocprim_tests_binary: str,
     rocprim_target_is_windows: bool,
     gtest_filter: str,
     windows_sample: str,
 ):
     """Run one rocPRIM sample workflow and validate its CPU-reference checks."""
+    # Resolve only the fixture that matches the target OS: each build fixture skips on the other one.
     if rocprim_target_is_windows:
-        # On Windows the fixture returns the build dir holding the standalone samples.
-        _run_windows_sample(target_executor, rocprim_tests_binary, windows_sample)
+        _run_windows_sample(target_executor, request.getfixturevalue("rocprim_samples_dir"), windows_sample)
     else:
-        _run_gtest_case(target_executor, ld_path, rocprim_tests_binary, gtest_filter)
+        _run_gtest_case(target_executor, ld_path, request.getfixturevalue("rocprim_tests_binary"), gtest_filter)

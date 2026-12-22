@@ -32,6 +32,9 @@ if(CMAKE_HOST_WIN32)
   # Windows loads the exe folder and System32 before PATH. A HIP runtime installed
   # by the display driver in System32 can differ from the SDK's and crash with an
   # access violation. Put the SDK runtime DLLs next to the exes so they load first.
+  # The pytest build cache skips CMake entirely on a fingerprint hit, so it passes a digest of these DLLs
+  # (ROCM_TEST_RUNTIME_DLL_STAMP, see conftest._runtime_dll_stamp) to re-run this copy after an SDK upgrade.
+  message(STATUS "Runtime DLL stamp: ${ROCM_TEST_RUNTIME_DLL_STAMP}")
   file(GLOB _rt_dlls "${ROCM_PATH}/bin/amdhip64*.dll" "${ROCM_PATH}/bin/amd_comgr*.dll")
   if(NOT _rt_dlls)
     message(WARNING "No amdhip64*.dll or amd_comgr*.dll found in ${ROCM_PATH}/bin.")

@@ -836,13 +836,17 @@ class SshExecutor(AbstractExecutor):
 
         Windows (OpenSSH default shell cmd.exe): no bash and no ``$$``. Variables are set
         with ``set "K=V" &&`` and the command is sent as-is, so there is no remote PID and
-        a timed-out command is abandoned by closing the channel.
+        a timed-out command is abandoned by closing the channel. The allocated GPUs are passed
+        as HIP_VISIBLE_DEVICES (Linux uses ROCR_VISIBLE_DEVICES).
         """
         windows = is_windows(self)
         effective_env: dict = {}
-        # ROCR_VISIBLE_DEVICES is a ROCm-on-Linux variable; it has no effect on Windows nodes.
-        if self.gpu_indices and not windows:
-            effective_env["ROCR_VISIBLE_DEVICES"] = ",".join(str(i) for i in self.gpu_indices)
+        if self.gpu_indices:
+            gpu_list = ",".join(str(i) for i in self.gpu_indices)
+            # ROCR_VISIBLE_DEVICES is read by ROCr, which only exists on Linux. The HIP runtime reads
+            # HIP_VISIBLE_DEVICES on both OSes, so that is how a Windows worker is pinned to the GPU its
+            # lock covers. Dropping it would send every worker to the default device (GPU 0).
+            effective_env["HIP_VISIBLE_DEVICES" if windows else "ROCR_VISIBLE_DEVICES"] = gpu_list
         if env_overrides:
             effective_env.update(env_overrides)
 

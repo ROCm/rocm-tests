@@ -4,26 +4,32 @@
 """
 conftest.py -- CMake build fixture for tests/e2e/rocprim/.
 
-Builds the ``rocprim_tests`` GTest binary via CMake.
+Two build fixtures, split by what they hand back so a consumer can never receive the wrong kind:
+
+- ``rocprim_tests_binary``: the ``rocprim_tests`` GTest binary (Linux target nodes only; it skips on a
+  Windows target). Invoked per test with ``--gtest_filter`` (SystemMultiStreamTests, MultiGPUHMMTests,
+  SystemStressTests, RocprimSampleTests).
+- ``rocprim_samples_dir``: the directory holding the four standalone ``sample_*.exe`` (Windows target
+  nodes only).
 
 Build output layout::
 
-    output/test-binaries/rocprim/build/rocprim_tests
-
-The binary is invoked per test with ``--gtest_filter`` (SystemMultiStreamTests,
-MultiGPUHMMTests, SystemStressTests, RocprimSampleTests).
+    output/test-binaries/rocprim/build/rocprim_tests          (Linux)
+    output/test-binaries/rocprim/build/sample_*.exe           (Windows)
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import ntpath
 import os
 import pathlib
 import sys
 
 import pytest
 
-from framework.common.remote_shell import is_windows, join_path, powershell_cmd
+from framework.common.remote_shell import is_windows, join_path, powershell_cmd, ps_quote
 
 logger = logging.getLogger(__name__)
 
@@ -73,10 +79,44 @@ def _require_windows_11(cmake_executor) -> None:
         )
 
 
-def _build_windows_samples(gpu_arch, cmake_executor, cmake_build_dir, built_binary) -> str:
+# SDK runtime DLLs the Windows build copies next to the exes. Keep in step with src/CMakeLists.txt.
+_RUNTIME_DLL_PATTERNS = ("amdhip64*.dll", "amd_comgr*.dll")
+
+
+def _runtime_dll_stamp(cmake_executor, rock_dir: str) -> str:
+    """Return a digest of the SDK runtime DLLs (name, size, mtime) on the node that builds and runs the samples.
+
+    ``cmake_build_dir`` returns without invoking CMake on a build-cache hit, and the DLLs are copied by CMake. Passing
+    this digest as a CMake argument puts it in the build fingerprint, so upgrading the HIP SDK at the same ``ROCM_PATH``
+    invalidates the cache and the copy runs again instead of leaving stale DLLs next to the exes.
+    """
+    if cmake_executor is None:
+        bin_dir = pathlib.Path(rock_dir) / "bin"
+        entries = sorted(
+            f"{p.name}:{p.stat().st_size}:{p.stat().st_mtime_ns}"
+            for pattern in _RUNTIME_DLL_PATTERNS
+            for p in bin_dir.glob(pattern)
+        )
+    else:
+        paths = ",".join(ps_quote(ntpath.join(rock_dir, "bin", pattern)) for pattern in _RUNTIME_DLL_PATTERNS)
+        script = (
+            f"Get-ChildItem -Path {paths} -ErrorAction SilentlyContinue | Sort-Object Name | "
+            "ForEach-Object { '{0}:{1}:{2}' -f $_.Name, $_.Length, $_.LastWriteTimeUtc.Ticks }"
+        )
+        result = cmake_executor.run(powershell_cmd(script), timeout=60.0)
+        if not result.ok:
+            pytest.fail(
+                f"Could not read the runtime DLLs under {rock_dir} on the target node "
+                f"(exit={result.exit_code}): stderr={result.stderr[:300]!r}"
+            )
+        entries = result.stdout.split()
+    return hashlib.sha256("\n".join(entries).encode()).hexdigest()[:16]
+
+
+def _build_windows_samples(gpu_arch, rock_dir, cmake_executor, cmake_build_dir, built_binary) -> str:
     """Build the four standalone samples with hipcc via CMake; return the directory holding the ``.exe`` files."""
     _require_windows_11(cmake_executor)
-    extra_cmake_args: list[str] = []
+    extra_cmake_args: list[str] = [f"-DROCM_TEST_RUNTIME_DLL_STAMP={_runtime_dll_stamp(cmake_executor, rock_dir)}"]
     # A remote SSH session has no Visual Studio developer environment, so CMake's default generator (NMake)
     # cannot find nmake. This project only runs custom hipcc commands (LANGUAGES NONE), so Ninja works; use it
     # when the node has it. Local runs keep CMake's Visual Studio generator.
@@ -98,6 +138,28 @@ def _build_windows_samples(gpu_arch, cmake_executor, cmake_build_dir, built_bina
 
 
 @pytest.fixture(scope="session")
+def rocprim_samples_dir(
+    gpu_arch: str | None,
+    rock_dir: str,
+    cmake_executor,
+    cmake_build_dir,
+    built_binary,
+    require_gpu_arch_for,
+    rocprim_target_is_windows: bool,
+) -> str:
+    """Windows target nodes only: build the four standalone samples and return the directory holding them.
+
+    The HIP SDK has no CMake HIP language support, so the CMake project builds only the four
+    ``sample_*.exe`` files with hipcc. Kept apart from ``rocprim_tests_binary`` so that GTest-only
+    consumers can never be handed this directory.
+    """
+    if not rocprim_target_is_windows:
+        pytest.skip("rocprim_samples_dir applies to Windows target nodes only.")
+    require_gpu_arch_for("rocprim")
+    return _build_windows_samples(gpu_arch, rock_dir, cmake_executor, cmake_build_dir, built_binary)
+
+
+@pytest.fixture(scope="session")
 def rocprim_tests_binary(
     gpu_arch: str | None,
     rock_dir: str,
@@ -107,19 +169,16 @@ def rocprim_tests_binary(
     require_gpu_arch_for,
     rocprim_target_is_windows: bool,
 ) -> str:
-    """Build the rocPRIM test binary via CMake.
+    """Build the ``rocprim_tests`` GTest binary via CMake and return its absolute path (Linux target nodes only).
 
-    Linux: builds the ``rocprim_tests`` GTest binary and returns its absolute path.
-
-    Windows: the HIP SDK has no CMake HIP language support, so the CMake project builds
-    only the four standalone ``sample_*.exe`` files with hipcc. Returns the build
-    directory that holds them.
+    Skips when the target node is Windows. The decision follows the *target* OS, not the coordinator's: the
+    ``os.*`` markers are evaluated on the coordinator, so without this a Linux coordinator driving a Windows node
+    would send a Linux GTest command line to cmd.exe.
     """
+    if rocprim_target_is_windows:
+        pytest.skip("rocprim_tests is a Linux GTest binary; the target node is Windows (see rocprim_samples_dir).")
     require_gpu_arch_for("rocprim")
     rocm_path = os.path.realpath(rock_dir)
-
-    if rocprim_target_is_windows:
-        return _build_windows_samples(gpu_arch, cmake_executor, cmake_build_dir, built_binary)
 
     if cmake_executor is None:
         rocprim_cmake_paths = [
