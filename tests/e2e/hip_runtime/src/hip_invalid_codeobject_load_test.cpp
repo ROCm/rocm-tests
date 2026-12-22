@@ -27,9 +27,6 @@ THE SOFTWARE.
 
 #include <cstdio>
 #include <cstdlib>
-#ifndef _WIN32
-#include <dirent.h>
-#endif
 #include <string>
 #include <sys/stat.h>
 #include <vector>
@@ -82,14 +79,18 @@ std::string getRocmPath() {
 #endif
 }
 
-// hipBLASLt ships HSACO files under a per-arch subdirectory:
-//   ${ROCM_PATH}/lib/hipblaslt/library/<arch>/Kernels.so-000-<arch>.hsaco
-std::string getHipblasltLibDir(const std::string& arch) {
 #ifdef _WIN32
-    // On Windows the hipBLASLt code objects live under bin/hipblaslt/library/<arch>.
-    return getRocmPath() + "\\bin\\hipblaslt\\library\\" + arch;
+constexpr const char* kPathSep = "\\";
 #else
-    return getRocmPath() + "/lib/hipblaslt/library/" + arch;
+constexpr const char* kPathSep = "/";
+#endif
+
+std::string getHipblasltLibDir() {
+#ifdef _WIN32
+    // On Windows the hipBLASLt code objects live under bin/hipblaslt/library.
+    return getRocmPath() + "\\bin\\hipblaslt\\library";
+#else
+    return getRocmPath() + "/lib/hipblaslt/library";
 #endif
 }
 
@@ -157,22 +158,27 @@ void test_RepeatedFailedLoads_ReturnConsistentError_NoCrashOnCleanup() {
 void test_ArchSpecificKernelFile_LoadsSuccessfully() {
     printf("[RUN ] ArchSpecificKernelFile_LoadsSuccessfully\n");
 
-    std::string arch = getGpuArch();
-    CHECK(!arch.empty(), "Could not detect GPU architecture");
-
-    // hipBLASLt stores HSACO files under a per-arch subdirectory
-    std::string libDir = getHipblasltLibDir(arch);
+    std::string libDir = getHipblasltLibDir();
 
     if (!fileExists(libDir)) {
         printf("[SKIP] %s not found\n", libDir.c_str());
         return;
     }
 
+    std::string arch = getGpuArch();
+    CHECK(!arch.empty(), "Could not detect GPU architecture");
+
     std::string filename = "Kernels.so-000-" + arch + ".hsaco";
-    std::string path = libDir + "/" + filename;
+    std::string path = libDir + kPathSep + filename;
+    // Older ROCm keeps the file directly under library, newer ROCm in a
+    // per-arch folder under it.
+    const std::string archPath = libDir + kPathSep + arch + kPathSep + filename;
+    if (!fileExists(path) && fileExists(archPath))
+        path = archPath;
 
     CHECK(fileExists(path),
-          (std::string("Kernel file not found: ") + path).c_str());
+          (std::string("Kernel file not found: ") + path +
+           " or " + archPath).c_str());
 
     hipModule_t module;
     hipError_t err = hipModuleLoad(&module, path.c_str());
