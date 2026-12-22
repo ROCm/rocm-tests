@@ -26,13 +26,23 @@ THE SOFTWARE.
  * Usage:
  *   ./concurrent_collectives sanity   [iterations] [data_size_mb]
  *   ./concurrent_collectives weekly   [iterations] [data_size_mb]
+ *   ./concurrent_collectives shm_proxy_pool [world_comms] [split_rounds]
  */
 
 #include "test_utils.hpp"
+#include <dirent.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
+
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
+#include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
+#include <sstream>
 #include <limits>
 #include <numeric>
 #include <string>
@@ -648,16 +658,409 @@ static int runWeekly(int argc, char* argv[], const char* prog) {
     }
 }
 
+// ============================================================================
+// shm: hold many communicators and 1-rank split children, then check /dev/shm
+// ============================================================================
+
+namespace {
+
+constexpr uint64_t kShmMountLoBytes = 9ull << 30;    // 9 GiB
+constexpr uint64_t kShmMountHiBytes = 11ull << 30;   // 11 GiB
+constexpr uint64_t kLeakSlackBytes = 4ull << 20;     // 4 MiB
+// Below a 1-rank proxy-ops pool on either a WARP or a non-WARP build.
+// A 0 reading means the measurement missed the reservation.
+constexpr uint64_t kMinPerRankBytes = 256ull << 10;  // 256 KiB
+// A 1-rank pool is about 0.55–1.1 MiB (ncclProxyOpsPoolSize(1)). 4 MiB sits above that
+// and below a child sized for every GPU on the node, or for NCCL_MAX_LOCAL_RANKS.
+constexpr uint64_t kSplitPerRankCeilingBytes = 4ull << 20;
+constexpr int kDefaultWorldComms = 32;
+constexpr int kDefaultSplitRounds = 4;
+constexpr size_t kAllreduceCount = 4096;
+
+struct ShmScan {
+    uint64_t totalBytes = 0;
+    uint64_t maxFile = 0;
+    int files = 0;
+};
+
+struct RankBarrier {
+    explicit RankBarrier(int ranks) : ranks(ranks) {}
+
+    void wait() {
+        const int seen = phase.load();
+        if (count.fetch_add(1) + 1 == ranks) {
+            count.store(0);
+            phase.fetch_add(1);
+        } else {
+            while (phase.load() == seen) {
+                std::this_thread::yield();
+            }
+        }
+    }
+
+    int ranks;
+    std::atomic<int> count{0};
+    std::atomic<int> phase{0};
+};
+
+// 2 MiB × GPUs tracks a fixed pool (about 0.55–1.1 MiB per local rank). Cap at 64 MiB so the
+// ceiling stays under a pool sized for NCCL_MAX_LOCAL_RANKS (about 83 MiB per rank). Without
+// the cap, 2 MiB × GPUs passes that pool once the node has about 40 GPUs.
+uint64_t segmentCeilingBytes(int numGpus) {
+    const uint64_t floorBytes = 16ull << 20;
+    const uint64_t capBytes = 64ull << 20;
+    const uint64_t scaled = (2ull << 20) * static_cast<uint64_t>(numGpus);
+    return std::min(capBytes, std::max(floorBytes, scaled));
+}
+
+ShmScan scanNcclShm() {
+    ShmScan scan;
+    DIR* dir = opendir("/dev/shm");
+    if (!dir) {
+        throw std::runtime_error(std::string("failed to open /dev/shm: ") + std::strerror(errno));
+    }
+    while (dirent* ent = readdir(dir)) {
+        const char* name = ent->d_name;
+        if (std::strncmp(name, "nccl-", 5) != 0) {
+            continue;
+        }
+        const std::string path = std::string("/dev/shm/") + name;
+        struct stat st {};
+        if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) {
+            continue;
+        }
+        const auto bytes = static_cast<uint64_t>(st.st_size);
+        scan.totalBytes += bytes;
+        scan.maxFile = std::max(scan.maxFile, bytes);
+        scan.files++;
+    }
+    closedir(dir);
+    return scan;
+}
+
+struct statvfs shmVfs() {
+    struct statvfs vfs {};
+    if (statvfs("/dev/shm", &vfs) != 0) {
+        throw std::runtime_error(std::string("statvfs /dev/shm failed: ") + std::strerror(errno));
+    }
+    if (vfs.f_frsize == 0 || vfs.f_bfree > vfs.f_blocks) {
+        throw std::runtime_error("statvfs /dev/shm returned an unusable block count");
+    }
+    return vfs;
+}
+
+uint64_t shmMountBytes() {
+    const struct statvfs vfs = shmVfs();
+    return static_cast<uint64_t>(vfs.f_blocks) * static_cast<uint64_t>(vfs.f_frsize);
+}
+
+// Bytes reserved on the mount, including segments RCCL has already unlinked.
+// The mapping stays charged until the last rank closes it.
+uint64_t shmUsedBytes() {
+    const struct statvfs vfs = shmVfs();
+    return (static_cast<uint64_t>(vfs.f_blocks) - static_cast<uint64_t>(vfs.f_bfree)) *
+           static_cast<uint64_t>(vfs.f_frsize);
+}
+
+void destroyCommSet(std::vector<std::vector<ncclComm_t>>& comms) {
+    for (auto& ranks : comms) {
+        for (auto& comm : ranks) {
+            if (comm) {
+                (void)ncclCommDestroy(comm);
+                comm = nullptr;
+            }
+        }
+    }
+}
+
+void initWorld(std::vector<ncclComm_t>& rankComms, int numGpus) {
+    ncclUniqueId uniqueId;
+    RCCL_CHECK(ncclGetUniqueId(&uniqueId));
+    RCCL_CHECK(ncclGroupStart());
+    for (int rank = 0; rank < numGpus; rank++) {
+        HIP_CHECK(hipSetDevice(rank));
+        RCCL_CHECK(ncclCommInitRank(&rankComms[static_cast<size_t>(rank)], numGpus, uniqueId, rank));
+    }
+    RCCL_CHECK(ncclGroupEnd());
+}
+
+// True when the mount's used bytes grew by a per-rank amount inside [floor, ceiling].
+// Directory names are not the measurement: RCCL unlinks nccl-* after mapping it.
+// A visible nccl-* file larger than the ceiling still fails.
+bool segmentsWithinCeiling(const char* what, uint64_t usedBefore, int numGpus, uint64_t ceiling,
+                           std::string& why) {
+    const uint64_t usedNow = shmUsedBytes();
+    const uint64_t delta = usedNow > usedBefore ? usedNow - usedBefore : 0;
+    const uint64_t perRank = delta / static_cast<uint64_t>(numGpus);
+    const ShmScan named = scanNcclShm();
+    std::cout << "  " << what << ": used " << (perRank / 1024ull) << " KiB/rank"
+              << " (floor " << (kMinPerRankBytes / 1024ull) << " KiB, ceiling "
+              << (ceiling / 1024ull) << " KiB), named files " << named.files << std::endl;
+    if (perRank < kMinPerRankBytes) {
+        std::ostringstream oss;
+        oss << what << " reserved " << (perRank / 1024ull)
+            << " KiB per rank, below the " << (kMinPerRankBytes / 1024ull)
+            << " KiB floor. /dev/shm did not grow by a proxy-ops pool.";
+        why = oss.str();
+        return false;
+    }
+    if (perRank > ceiling || named.maxFile > ceiling) {
+        std::ostringstream oss;
+        oss << what << " reserved " << (perRank / 1024ull)
+            << " KiB per rank (largest visible nccl-* file " << (named.maxFile / 1024ull)
+            << " KiB), ceiling is " << (ceiling / 1024ull) << " KiB";
+        why = oss.str();
+        return false;
+    }
+    return true;
+}
+
+void splitRound(const std::vector<ncclComm_t>& parents, std::vector<ncclComm_t>& children, int numGpus) {
+    RankBarrier barrier(numGpus);
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+    threads.reserve(static_cast<size_t>(numGpus));
+    for (int rank = 0; rank < numGpus; rank++) {
+        threads.emplace_back([&, rank]() {
+            try {
+                HIP_CHECK(hipSetDevice(rank));
+            } catch (const std::exception& e) {
+                failures.fetch_add(1);
+                std::cerr << "split rank " << rank << ": " << e.what() << std::endl;
+            }
+            barrier.wait();
+            if (failures.load() != 0) {
+                return;
+            }
+            try {
+                // color = rank => one rank per child. Every rank must enter together.
+                RCCL_CHECK(ncclCommSplit(parents[static_cast<size_t>(rank)], rank, rank,
+                                         &children[static_cast<size_t>(rank)], nullptr));
+            } catch (const std::exception& e) {
+                failures.fetch_add(1);
+                std::cerr << "split rank " << rank << ": " << e.what() << std::endl;
+            }
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    if (failures.load() != 0) {
+        throw std::runtime_error("ncclCommSplit failed");
+    }
+}
+
+bool checkAllreduce(const std::vector<ncclComm_t>& rankComms, int numGpus) {
+    RankBarrier barrier(numGpus);
+    std::atomic<int> failures{0};
+    std::vector<std::thread> threads;
+    threads.reserve(static_cast<size_t>(numGpus));
+    for (int rank = 0; rank < numGpus; rank++) {
+        threads.emplace_back([&, rank]() {
+            float* send = nullptr;
+            float* recv = nullptr;
+            hipStream_t stream = nullptr;
+            bool ready = false;
+            try {
+                HIP_CHECK(hipSetDevice(rank));
+                HIP_CHECK(hipStreamCreate(&stream));
+                HIP_CHECK(hipMalloc(&send, kAllreduceCount * sizeof(float)));
+                HIP_CHECK(hipMalloc(&recv, kAllreduceCount * sizeof(float)));
+                initDataGPU(send, kAllreduceCount, rank, stream);
+                HIP_CHECK(hipStreamSynchronize(stream));
+                ready = true;
+            } catch (const std::exception& e) {
+                failures.fetch_add(1);
+                std::cerr << "allreduce rank " << rank << ": " << e.what() << std::endl;
+            }
+            barrier.wait();
+            if (ready && failures.load() == 0) {
+                try {
+                    RCCL_CHECK(ncclAllReduce(send, recv, kAllreduceCount, ncclFloat, ncclSum,
+                                             rankComms[static_cast<size_t>(rank)], stream));
+                    HIP_CHECK(hipStreamSynchronize(stream));
+                    std::vector<float> host(kAllreduceCount);
+                    HIP_CHECK(hipMemcpy(host.data(), recv, kAllreduceCount * sizeof(float),
+                                        hipMemcpyDeviceToHost));
+                    const VerificationResult result = verifyAllReduce(host.data(), kAllreduceCount, numGpus);
+                    if (!result.passed) {
+                        failures.fetch_add(1);
+                        if (rank == 0) {
+                            result.print("shm AllReduce");
+                        }
+                    }
+                } catch (const std::exception& e) {
+                    failures.fetch_add(1);
+                    std::cerr << "allreduce rank " << rank << ": " << e.what() << std::endl;
+                }
+            }
+            if (send) (void)hipFree(send);
+            if (recv) (void)hipFree(recv);
+            if (stream) (void)hipStreamDestroy(stream);
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    return failures.load() == 0;
+}
+
+}  // namespace
+
+static int runShm(int argc, char* argv[], const char* prog) {
+    int worldComms = kDefaultWorldComms;
+    int splitRounds = kDefaultSplitRounds;
+    try {
+        if (argc > 0) {
+            long long worlds = std::stoll(std::string(argv[0]));
+            if (worlds <= 0 || worlds > static_cast<long long>(std::numeric_limits<int>::max())) {
+                throw std::out_of_range("world_comms must be in range [1, INT_MAX]");
+            }
+            worldComms = static_cast<int>(worlds);
+        }
+        if (argc > 1) {
+            long long rounds = std::stoll(std::string(argv[1]));
+            if (rounds < 0 || rounds > static_cast<long long>(std::numeric_limits<int>::max())) {
+                throw std::out_of_range("split_rounds must be >= 0");
+            }
+            splitRounds = static_cast<int>(rounds);
+        }
+    } catch (const std::exception& e) {
+        std::cerr << "Usage: " << prog << " shm_proxy_pool [world_comms] [split_rounds]\n"
+                  << "Error: " << e.what() << std::endl;
+        return EXIT_FAILURE;
+    }
+
+    // Children must allocate their own proxy-ops pool. A container env of 1 would hide the bug.
+    setenv("NCCL_COMM_SPLIT_SHARE_RESOURCES", "0", 1);
+
+    std::vector<std::vector<ncclComm_t>> worlds;
+    std::vector<std::vector<ncclComm_t>> children;
+    int rc = EXIT_SUCCESS;
+    std::string why;
+    uint64_t baseline = 0;
+    uint64_t namedBaseline = 0;
+    bool baselineCaptured = false;
+
+    try {
+        int numGpus = 0;
+        HIP_CHECK(hipGetDeviceCount(&numGpus));
+        if (numGpus < 2) {
+            throw std::runtime_error("at least 2 GPUs are required, visible count is " +
+                                     std::to_string(numGpus));
+        }
+
+        const uint64_t mountBytes = shmMountBytes();
+        const uint64_t ceiling = segmentCeilingBytes(numGpus);
+        std::cout << "========================================" << std::endl;
+        std::cout << "RCCL COMMUNICATOR SHM HOLD" << std::endl;
+        std::cout << "========================================" << std::endl;
+        std::cout << "World communicators: " << worldComms << std::endl;
+        std::cout << "1-rank split rounds: " << splitRounds << std::endl;
+        std::cout << "World ceiling: " << (ceiling / (1024ull * 1024ull)) << " MiB per rank" << std::endl;
+        std::cout << "Split ceiling: " << (kSplitPerRankCeilingBytes / (1024ull * 1024ull))
+                  << " MiB per rank" << std::endl;
+        std::cout << "Segment floor: " << (kMinPerRankBytes / 1024ull) << " KiB per rank" << std::endl;
+        std::cout << "/dev/shm mount: " << (mountBytes / (1024ull * 1024ull * 1024ull)) << " GiB" << std::endl;
+        std::cout << "NCCL_COMM_SPLIT_SHARE_RESOURCES=0" << std::endl;
+
+        if (mountBytes < kShmMountLoBytes || mountBytes > kShmMountHiBytes) {
+            throw std::runtime_error(
+                "/dev/shm must be about 10 GiB (docker run --shm-size=10g). Refusing to run on this mount.");
+        }
+
+        printSystemInfo(numGpus);
+        namedBaseline = scanNcclShm().totalBytes;
+        baseline = shmUsedBytes();
+        baselineCaptured = true;
+
+        worlds.assign(static_cast<size_t>(worldComms),
+                      std::vector<ncclComm_t>(static_cast<size_t>(numGpus), nullptr));
+        for (int i = 0; i < worldComms; i++) {
+            const uint64_t before = shmUsedBytes();
+            initWorld(worlds[static_cast<size_t>(i)], numGpus);
+            const std::string label = "world communicator " + std::to_string(i + 1);
+            if (!segmentsWithinCeiling(label.c_str(), before, numGpus, ceiling, why)) {
+                rc = EXIT_FAILURE;
+                break;
+            }
+        }
+
+        if (rc == EXIT_SUCCESS && splitRounds > 0) {
+            children.assign(static_cast<size_t>(splitRounds),
+                            std::vector<ncclComm_t>(static_cast<size_t>(numGpus), nullptr));
+            for (int round = 0; round < splitRounds; round++) {
+                const uint64_t before = shmUsedBytes();
+                splitRound(worlds[0], children[static_cast<size_t>(round)], numGpus);
+                const std::string label = "split round " + std::to_string(round + 1);
+                if (!segmentsWithinCeiling(label.c_str(), before, numGpus, kSplitPerRankCeilingBytes, why)) {
+                    rc = EXIT_FAILURE;
+                    break;
+                }
+            }
+        }
+
+        if (rc == EXIT_SUCCESS) {
+            std::cout << "  allreduce on the last world communicator" << std::endl;
+            if (!checkAllreduce(worlds.back(), numGpus)) {
+                rc = EXIT_FAILURE;
+                why = "allreduce mismatch or runtime error on the last world communicator";
+            }
+        }
+    } catch (const std::exception& e) {
+        rc = EXIT_FAILURE;
+        why = e.what();
+    }
+
+    destroyCommSet(children);
+    destroyCommSet(worlds);
+
+    // A failure before the baseline is recorded has nothing to compare. Checking then
+    // would treat the rest of the mount as a leak.
+    if (baselineCaptured) {
+        const uint64_t usedAfter = shmUsedBytes();
+        const uint64_t usedLeft = usedAfter > baseline ? usedAfter - baseline : 0;
+        const uint64_t namedAfter = scanNcclShm().totalBytes;
+        const uint64_t namedLeft = namedAfter > namedBaseline ? namedAfter - namedBaseline : 0;
+        std::cout << "  /dev/shm still in use: " << (usedLeft / 1024ull) << " KiB above baseline" << std::endl;
+        std::cout << "  nccl-* bytes after destroy: " << (namedLeft / 1024ull) << " KiB above baseline" << std::endl;
+        if (usedLeft > kLeakSlackBytes || namedLeft > kLeakSlackBytes) {
+            const std::string leak = "shared memory remained in /dev/shm after destroy";
+            if (why.empty()) {
+                why = leak;
+            } else {
+                why += "; " + leak;
+            }
+            rc = EXIT_FAILURE;
+        }
+    }
+
+    std::cout << "\n========================================" << std::endl;
+    std::cout << "SHM HOLD SUMMARY" << std::endl;
+    std::cout << "========================================" << std::endl;
+    if (rc != EXIT_SUCCESS) {
+        std::cout << "Failure: " << why << std::endl;
+    }
+    std::cout << "Overall: " << (rc == EXIT_SUCCESS ? "PASSED" : "FAILED") << std::endl;
+    std::cout << "========================================" << std::endl;
+    return rc;
+}
+
 static void printUsage(const char* prog) {
     std::cerr
         << "Usage:\n"
         << "  " << prog << " sanity   [iterations] [data_size_mb]   (defaults: 100 iters, 16 MB)\n"
         << "  " << prog << " weekly   [iterations] [data_size_mb]   (defaults: 1000 iters, 256 MB)\n"
+        << "  " << prog << " shm_proxy_pool [world_comms] [split_rounds]  (defaults: 32 comms, 4 rounds)\n"
         << "  " << prog << " --help | -h | help\n"
         << "\n"
         << "Model: ncclGroupStart/End only around ncclCommInitRank; collectives use separate HIP\n"
-        << "streams with no collective-side grouping. Each mode runs float32, float64, int32;\n"
-        << "warmup iterations are 10 (fixed).\n";
+        << "streams with no collective-side grouping. sanity and weekly run float32, float64, int32;\n"
+        << "warmup iterations are 10 (fixed).\n"
+        << "shm_proxy_pool holds world communicators and 1-rank ncclCommSplit children. A world rank fails\n"
+        << "above min(64 MiB, max(16 MiB, 2 MiB * GPUs)); a 1-rank split fails above 4 MiB. After destroy,\n"
+        << "including a failed run, /dev/shm used bytes must return to the baseline (4 MiB slack).\n"
+        << "Run shm_proxy_pool inside Docker with --shm-size=10g. The host /dev/shm mount is not changed.\n";
 }
 
 int main(int argc, char* argv[]) {
@@ -676,6 +1079,9 @@ int main(int argc, char* argv[]) {
     }
     if (mode == "weekly" || mode == "--weekly") {
         return runWeekly(argc - 2, argv + 2, argv[0]);
+    }
+    if (mode == "shm_proxy_pool" || mode == "--shm_proxy_pool") {
+        return runShm(argc - 2, argv + 2, argv[0]);
     }
 
     std::cerr << "Unknown mode: " << mode << "\n";
