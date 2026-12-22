@@ -25,6 +25,7 @@ Explicit markers:
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 
@@ -35,6 +36,8 @@ _IPC_TIMEOUT = 30
 # Wall budget for concurrent producer/consumer pairs (per-pair TC timeout + buffer).
 _IPC_PAIR_TIMEOUT = _TC_TIMEOUT + 30.0
 _IPC_STRESS_TIMEOUT = 180.0
+# AF_UNIX sun_path is typically 108 bytes; keep IPC coord dirs under /tmp.
+_IPC_COORD_ROOT = "/tmp/hipmempool_ipc"
 
 _RESIDENCY_OK_RE = re.compile(r"^RESIDENCY-OK device=(\d+)$", re.MULTILINE)
 _FUNCTIONAL_OK_RE = re.compile(r"^FUNCTIONAL-OK device=(\d+)$", re.MULTILINE)
@@ -52,6 +55,12 @@ def _require_multi_gpu(target_executor) -> int:
     return avail
 
 
+def _rock_ld(ld_path: dict) -> str:
+    """Use only the rock_dir lib entry to avoid mixed ROCm installs on the SUT."""
+    raw = ld_path["LD_LIBRARY_PATH"]
+    return raw.split(os.pathsep)[0] if raw else raw
+
+
 def _run_residency(
     target_executor,
     ld_path: dict,
@@ -59,7 +68,7 @@ def _run_residency(
     *args: str,
 ) -> object:
     """Run mempool_import_residency with quoted paths and a TC wall timeout."""
-    ld = shlex.quote(ld_path["LD_LIBRARY_PATH"])
+    ld = shlex.quote(_rock_ld(ld_path))
     bin_q = shlex.quote(binary)
     arg_str = " ".join(shlex.quote(a) for a in args)
     return target_executor.run(
@@ -92,13 +101,14 @@ def _run_ipc_pair(
     coord_parent: str,
 ) -> object:
     """Run one producer/consumer pair; emit PRODUCER_RC / CONSUMER_RC lines."""
-    ld = shlex.quote(ld_path["LD_LIBRARY_PATH"])
+    ld = shlex.quote(_rock_ld(ld_path))
     bin_q = shlex.quote(binary)
     parent_q = shlex.quote(coord_parent)
     ipc_to = _IPC_TIMEOUT
     cons_dev = int(consumer_device)
     script = f"""
 set -u
+mkdir -p {parent_q}
 COORD=$(mktemp -d {parent_q}/coord_XXXXXX)
 cleanup() {{ rm -rf "$COORD"; }}
 trap cleanup EXIT
@@ -144,21 +154,17 @@ def test_tc2_cross_process_ipc_import_residency(
     target_executor,
     ld_path: dict,
     mempool_ipc_producer_consumer_binary: str,
-    _hipmempool_import_affinity_build_dir: str,
 ):
     """Producer on device 0; consumer on the last visible device in a separate process."""
     avail = _require_multi_gpu(target_executor)
     consumer_device = avail - 1
-    build_dir = shlex.quote(_hipmempool_import_affinity_build_dir)
-    mkdir = target_executor.run(f"mkdir -p {build_dir}", timeout=30.0)
-    assert mkdir.ok, f"failed to ensure build dir: {mkdir.stderr[:500]}"
 
     result = _run_ipc_pair(
         target_executor,
         ld_path,
         mempool_ipc_producer_consumer_binary,
         consumer_device,
-        _hipmempool_import_affinity_build_dir,
+        _IPC_COORD_ROOT,
     )
     prod = _PRODUCER_RC_RE.search(result.stdout)
     cons = _CONSUMER_RC_RE.search(result.stdout)
@@ -247,17 +253,13 @@ def test_tc6_concurrent_multiprocess_multidevice_stress(
     target_executor,
     ld_path: dict,
     mempool_ipc_producer_consumer_binary: str,
-    _hipmempool_import_affinity_build_dir: str,
 ):
     """Launch one producer/consumer pair per non-zero visible device concurrently."""
     avail = _require_multi_gpu(target_executor)
-    build_dir = shlex.quote(_hipmempool_import_affinity_build_dir)
-    mkdir = target_executor.run(f"mkdir -p {build_dir}", timeout=30.0)
-    assert mkdir.ok, f"failed to ensure build dir: {mkdir.stderr[:500]}"
 
-    ld = shlex.quote(ld_path["LD_LIBRARY_PATH"])
+    ld = shlex.quote(_rock_ld(ld_path))
     bin_q = shlex.quote(mempool_ipc_producer_consumer_binary)
-    parent_q = shlex.quote(_hipmempool_import_affinity_build_dir)
+    parent_q = shlex.quote(_IPC_COORD_ROOT)
 
     ipc_to = _IPC_TIMEOUT
     launch_blocks = []
@@ -276,6 +278,7 @@ DEVICES+=({device})
 
     script = f"""
 set -u
+mkdir -p {parent_q}
 PROD_PIDS=()
 CONS_PIDS=()
 DEVICES=()

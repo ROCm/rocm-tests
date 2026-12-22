@@ -66,6 +66,12 @@ inline void signal_file(const std::string &path) {
 }
 
 inline int unix_listen(const std::string &path) {
+    // sockaddr_un.sun_path is typically 108 bytes; reject oversize paths early.
+    if (path.size() >= sizeof(sockaddr_un{}.sun_path)) {
+        std::fprintf(stderr, "unix_listen: path too long (%zu >= %zu): %s\n", path.size(),
+                     sizeof(sockaddr_un{}.sun_path), path.c_str());
+        return -1;
+    }
     unlink(path.c_str());
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return -1;

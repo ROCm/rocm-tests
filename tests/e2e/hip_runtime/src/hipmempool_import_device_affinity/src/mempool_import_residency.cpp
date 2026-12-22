@@ -18,6 +18,7 @@
 
 #include <hip/hip_runtime.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <string>
 #include <vector>
@@ -61,9 +62,13 @@ static bool check_device(int device) {
         return false;
     }
 
+    // POSIX-fd import takes the fd value cast to void*, not &fd (pointer-to-int).
+    // Passing &fd makes the runtime treat a stack address as an fd and fails with
+    // hipErrorOutOfMemory on current HIP.
     hipMemPool_t imported_pool;
-    hipError_t import_err =
-        hipMemPoolImportFromShareableHandle(&imported_pool, &fd, hipMemHandleTypePosixFileDescriptor, 0);
+    hipError_t import_err = hipMemPoolImportFromShareableHandle(
+        &imported_pool, reinterpret_cast<void *>(static_cast<uintptr_t>(fd)),
+        hipMemHandleTypePosixFileDescriptor, 0);
     close(fd);
     if (import_err != hipSuccess) {
         std::printf("RESIDENCY-FAIL device=%d detail=hipMemPoolImportFromShareableHandle failed (%s)\n",

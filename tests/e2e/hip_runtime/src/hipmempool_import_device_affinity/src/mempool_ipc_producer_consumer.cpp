@@ -15,6 +15,7 @@
 
 #include <hip/hip_runtime.h>
 
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -131,9 +132,11 @@ static int run_consumer(int device, const std::string &coord_dir, int timeout_se
 
     HIP_CHECK(hipSetDevice(device));
 
+    // POSIX-fd import takes the fd value cast to void*, not &received_fd.
     hipMemPool_t pool;
-    hipError_t import_err =
-        hipMemPoolImportFromShareableHandle(&pool, &received_fd, hipMemHandleTypePosixFileDescriptor, 0);
+    hipError_t import_err = hipMemPoolImportFromShareableHandle(
+        &pool, reinterpret_cast<void *>(static_cast<uintptr_t>(received_fd)),
+        hipMemHandleTypePosixFileDescriptor, 0);
     close(received_fd);
     if (import_err != hipSuccess) {
         std::fprintf(stderr, "[consumer] hipMemPoolImportFromShareableHandle failed: %s\n",
