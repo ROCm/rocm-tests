@@ -16,7 +16,7 @@ import pytest
 
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("stage", ["training", "serving"])
-def test_mlp_request_server(target_executor, binary_cmd, mlp_request_server_binary: str, stage: str):
+def test_mlp_request_server_stream_capture(target_executor, binary_cmd, mlp_request_server_binary: str, stage: str):
     """Validate one HIP stream-capture scenario of the MLP request server."""
     result = target_executor.run(binary_cmd(mlp_request_server_binary, f"--stage {stage}"))
     assert result.ok, f"{stage} failed (exit={result.exit_code}):\n{result.stdout[-2000:]}\n{result.stderr[-500:]}"
