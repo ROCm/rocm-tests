@@ -49,12 +49,6 @@ enum class WorkerLifetime {
   kPersistent,
 };
 
-enum class RunStage {
-  kAll,
-  kTraining,
-  kServing,
-};
-
 struct StreamHandle {
   hipStream_t handle = nullptr;
 
@@ -944,37 +938,17 @@ ServerOutcome reportResult(const std::vector<std::string>& failures,
   return ServerOutcome::kPass;
 }
 
-bool parseStage(int argc, char** argv, RunStage* stageOut) {
-  *stageOut = RunStage::kAll;
-  if (argc == 1) {
-    return true;
-  }
-  if (argc == 3 && std::strcmp(argv[1], "--stage") == 0) {
-    if (std::strcmp(argv[2], "all") == 0) {
-      return true;
-    }
-    if (std::strcmp(argv[2], "training") == 0) {
-      *stageOut = RunStage::kTraining;
-      return true;
-    }
-    if (std::strcmp(argv[2], "serving") == 0) {
-      *stageOut = RunStage::kServing;
-      return true;
-    }
-  }
-  std::fprintf(stderr, "Usage: %s [--stage all|training|serving]\n", argv[0]);
-  return false;
-}
-
 }  // namespace
 
 int main(int argc, char** argv) {
-  RunStage stage = RunStage::kAll;
-  if (!parseStage(argc, argv, &stage)) {
+  const bool stageGiven = argc == 3 && std::strcmp(argv[1], "--stage") == 0;
+  const char* stage = stageGiven ? argv[2] : "all";
+  const bool runTraining = std::strcmp(stage, "training") == 0 || std::strcmp(stage, "all") == 0;
+  const bool runServing = std::strcmp(stage, "serving") == 0 || std::strcmp(stage, "all") == 0;
+  if ((argc != 1 && !stageGiven) || (!runTraining && !runServing)) {
+    std::fprintf(stderr, "Usage: %s [--stage all|training|serving]\n", argv[0]);
     return static_cast<int>(ServerOutcome::kBlocked);
   }
-  const bool runTraining = stage != RunStage::kServing;
-  const bool runServing = stage != RunStage::kTraining;
 
   int deviceCount = 0;
   hipError_t err = hipGetDeviceCount(&deviceCount);
@@ -1100,7 +1074,6 @@ int main(int argc, char** argv) {
   }
 
   if (runServing) {
-    // hostRef mirrors the device weights whether or not training ran, so CPU scores stay valid.
     const std::vector<float> cpuScores = computeCpuScores(hostRef, hostRequests);
 
     std::printf("\n[RequestServer] Beginning Global capture of scoring graph on coordinatorStream "
