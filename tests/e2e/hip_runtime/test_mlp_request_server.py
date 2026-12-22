@@ -9,7 +9,7 @@ Runs ``mlp_request_server`` once per stage (``--stage training|serving``):
 - ``serving``: worker streams destroyed after recording join events must keep the join.
 
 Exit code 2 (``BLOCKED``: setup or a scenario precondition failed) maps to ``pytest.skip``. A failure whose
-only reason is the stage's known runtime anomaly maps to ``pytest.xfail``; any other failure stays red.
+only reason is the stage's known runtime anomaly (ROCM-37453) maps to ``pytest.xfail``; any other failure stays red.
 
 ``runtime.fast`` is declared explicitly; the rest comes from the ``hip_runtime`` profile.
 """
@@ -18,6 +18,7 @@ import pytest
 
 _BLOCKED_EXIT_CODE = 2
 _REASON_PREFIX = "Reason: "
+_DEFECT_ID = "ROCM-37453"
 
 _KNOWN_ANOMALIES = {
     "training": "hipEventRecord(stepStop) returned hipSuccess after the capture was invalidated",
@@ -40,7 +41,7 @@ def test_mlp_request_server_stream_capture(target_executor, binary_cmd, mlp_requ
 
     reasons = _failure_reasons(result.stdout)
     if result.exit_code == 1 and len(reasons) == 1 and _KNOWN_ANOMALIES[stage] in reasons[0]:
-        pytest.xfail(f"Known HIP runtime anomaly: {reasons[0]}")
+        pytest.xfail(f"{_DEFECT_ID}: {reasons[0]}")
 
     assert result.ok, f"{stage} failed (exit={result.exit_code}):\n{result.stdout[-2000:]}\n{result.stderr[-500:]}"
     assert "RESULT: PASS" in result.stdout, f"{stage}: expected 'RESULT: PASS':\n{result.stdout[-2000:]}"
