@@ -372,7 +372,7 @@ def _multi_instance_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu
         compiler_mode="optional_cxx_hip",
         label="hip_runtime/multi_instance",
         sync_dirs=[_SRC_DIR],
-        artifact="hip_multi_instance_app",
+        artifact="hip_multi_instance_app" + _EXE,
         target="hip_multi_instance_app",
     )
 
@@ -380,7 +380,7 @@ def _multi_instance_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu
 @pytest.fixture(scope="session")
 def hip_multi_instance_app_binary(_multi_instance_build_dir: str, built_binary) -> str:
     """Compiled ``hip_multi_instance_app`` binary path."""
-    return built_binary(os.path.join(_multi_instance_build_dir, "hip_multi_instance_app"), "hip_multi_instance_app")
+    return built_binary(os.path.join(_multi_instance_build_dir, "hip_multi_instance_app" + _EXE), "hip_multi_instance_app")
 
 
 # Each HIP sample is its own CMake project, built with CMAKE_PREFIX_PATH pointing at
