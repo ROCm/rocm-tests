@@ -19,6 +19,9 @@ only the required target rather than compiling unrelated HIP runtime binaries:
 - ``_ipc_module_load_build_dir``  — builds ``ipc_alltoall_module_load``,
   ``ipc_dup_import_module_load``, and ``noop.hsaco`` (HIP IPC regression tests;
   requires ``--gpu-arch``).
+- ``_hipmempool_import_affinity_build_dir`` — builds ``mempool_import_residency``
+  and ``mempool_ipc_producer_consumer`` (memPool import device affinity;
+  requires ``--gpu-arch``).
 - ``_device_alloc_build_dir``     — builds ``device_side_alloc`` (in-kernel
   ``malloc``/``free`` from device code; requires ``--gpu-arch``).
 - ``_multi_instance_build_dir``   — builds ``hip_multi_instance_app`` (self-
@@ -49,6 +52,8 @@ Build output layout::
     output/test-binaries/hip_runtime/ipc_module_load/ipc_alltoall_module_load
     output/test-binaries/hip_runtime/ipc_module_load/ipc_dup_import_module_load
     output/test-binaries/hip_runtime/ipc_module_load/noop.hsaco
+    output/test-binaries/hip_runtime/hipmempool_import_device_affinity/mempool_import_residency
+    output/test-binaries/hip_runtime/hipmempool_import_device_affinity/mempool_ipc_producer_consumer
     output/test-binaries/hip_runtime/device_alloc_build/device_side_alloc
     output/test-binaries/hip_runtime/multi_instance_build/hip_multi_instance_app
     output/test-binaries/hip_runtime/partition_isolation/golden_workload
@@ -86,6 +91,7 @@ _CGROUP_MEM_LIMIT_BYTES = 32 * 1024**3
 _CGROUP_MEM_MIN_AVAILABLE_KIB = _CGROUP_MEM_LIMIT_BYTES // 1024
 _MULTI_STREAM_QUEUE_HANG_SRC_DIR = "tests/e2e/hip_runtime/src/multi_stream_queue_hang"
 _IPC_MODULE_LOAD_SRC_DIR = "tests/e2e/hip_runtime/src/ipc_module_load"
+_HIPMEMPOOL_IMPORT_AFFINITY_SRC_DIR = "tests/e2e/hip_runtime/src/hipmempool_import_device_affinity"
 _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
 _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
@@ -327,6 +333,45 @@ def ipc_dup_import_module_load_binary(_ipc_module_load_build_dir: str, built_bin
     return built_binary(
         os.path.join(_ipc_module_load_build_dir, "ipc_dup_import_module_load"),
         "ipc_dup_import_module_load",
+    )
+
+
+@pytest.fixture(scope="session")
+def _hipmempool_import_affinity_build_dir(
+    gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for
+) -> str:
+    """Build memPool import device-affinity binaries (requires ``--gpu-arch``)."""
+    require_gpu_arch_for("hip_runtime/hipmempool_import_device_affinity")
+    return cmake_build_dir(
+        src=_HIPMEMPOOL_IMPORT_AFFINITY_SRC_DIR,
+        subdir="hip_runtime/hipmempool_import_device_affinity",
+        gpu_arch=gpu_arch,
+        compiler_mode="optional_cxx_hip",
+        label="hip_runtime/hipmempool_import_device_affinity",
+        sync_dirs=[_HIPMEMPOOL_IMPORT_AFFINITY_SRC_DIR],
+        artifact="mempool_import_residency",
+    )
+
+
+@pytest.fixture(scope="session")
+def mempool_import_residency_binary(
+    _hipmempool_import_affinity_build_dir: str, built_binary
+) -> str:
+    """Compiled ``mempool_import_residency`` binary path."""
+    return built_binary(
+        os.path.join(_hipmempool_import_affinity_build_dir, "mempool_import_residency"),
+        "mempool_import_residency",
+    )
+
+
+@pytest.fixture(scope="session")
+def mempool_ipc_producer_consumer_binary(
+    _hipmempool_import_affinity_build_dir: str, built_binary
+) -> str:
+    """Compiled ``mempool_ipc_producer_consumer`` binary path."""
+    return built_binary(
+        os.path.join(_hipmempool_import_affinity_build_dir, "mempool_ipc_producer_consumer"),
+        "mempool_ipc_producer_consumer",
     )
 
 
