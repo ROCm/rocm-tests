@@ -24,6 +24,8 @@ constexpr float kLearningRate = 0.05f;
 constexpr float kRequestScale = 0.8f;
 constexpr float kRequestBias = 0.05f;
 constexpr float kTolerance = 1e-4f;
+// Per-element updates are far smaller than kTolerance, which would hide a skipped update.
+constexpr float kParamTolerance = 1e-7f;
 constexpr size_t kMessageBufferSize = 512;
 
 constexpr size_t kRequestBytes = static_cast<size_t>(kNumRequests) * kInputDim * sizeof(float);
@@ -174,6 +176,19 @@ struct TrainingStepStatus {
   hipError_t stopRecordErr = hipSuccess;
 };
 
+struct ParameterCheck {
+  hipError_t err = hipSuccess;
+  float w1Diff = 0.0f;
+  float b1Diff = 0.0f;
+  float w2Diff = 0.0f;
+  float b2Diff = 0.0f;
+
+  bool within(float tolerance) const {
+    return err == hipSuccess && w1Diff <= tolerance && b1Diff <= tolerance &&
+           w2Diff <= tolerance && b2Diff <= tolerance;
+  }
+};
+
 struct TrainingCapture {
   hipError_t beginErr = hipSuccess;
   TrainingStepStatus step;
@@ -182,6 +197,7 @@ struct TrainingCapture {
   bool hasGraph = false;
   hipError_t leakErr = hipSuccess;
   float leakMs = -1.0f;
+  ParameterCheck params;
 };
 
 struct PipelineErrors {
@@ -207,7 +223,7 @@ struct EagerTrainingResult {
   hipError_t err = hipSuccess;
   float firstLoss = 0.0f;
   float lastLoss = 0.0f;
-  float maxWeightDiff = 0.0f;
+  ParameterCheck params;
   bool verified = false;
 };
 
@@ -517,6 +533,38 @@ hipError_t verifyScores(const float* dScores, const std::vector<float>& cpuScore
   return hipSuccess;
 }
 
+hipError_t maxParameterDiff(const float* device, const std::vector<float>& expected,
+                            float* maxDiffOut) {
+  std::vector<float> actual(expected.size());
+  const hipError_t err = hipMemcpy(actual.data(), device, actual.size() * sizeof(float),
+                                   hipMemcpyDeviceToHost);
+  if (err != hipSuccess) {
+    return err;
+  }
+  for (size_t i = 0; i < actual.size(); ++i) {
+    const float diff = std::fabs(actual[i] - expected[i]);
+    // fmax drops NaN, so map non-finite differences to infinity.
+    *maxDiffOut = std::fmax(*maxDiffOut, std::isfinite(diff) ? diff : INFINITY);
+  }
+  return hipSuccess;
+}
+
+ParameterCheck compareParameters(const MlpDeviceState& model, const MlpHostState& expected) {
+  ParameterCheck c;
+  if ((c.err = maxParameterDiff(model.w1, expected.w1, &c.w1Diff)) != hipSuccess ||
+      (c.err = maxParameterDiff(model.b1, expected.b1, &c.b1Diff)) != hipSuccess ||
+      (c.err = maxParameterDiff(model.w2, expected.w2, &c.w2Diff)) != hipSuccess) {
+    return c;
+  }
+  c.err = maxParameterDiff(model.b2, expected.b2, &c.b2Diff);
+  return c;
+}
+
+std::string describeParameters(const ParameterCheck& c) {
+  return formatMessage("readback=%s, max diff w1=%.3e b1=%.3e w2=%.3e b2=%.3e",
+                       hipGetErrorName(c.err), c.w1Diff, c.b1Diff, c.w2Diff, c.b2Diff);
+}
+
 // Same-thread heartbeat query against a non-capturing stream; forbidden during Global capture.
 hipError_t checkHealthMonitorHeartbeat(hipEvent_t heartbeatEv, const char* phase) {
   const hipError_t err = hipEventQuery(heartbeatEv);
@@ -572,7 +620,8 @@ TrainingStepStatus launchTrainingStep(hipStream_t stream, hipEvent_t startEv, hi
 
 TrainingCapture captureTrainingStep(hipStream_t trainStream, hipEvent_t baselineEv,
                                     hipEvent_t startEv, hipEvent_t stopEv,
-                                    hipEvent_t heartbeatEv, const MlpDeviceState& model) {
+                                    hipEvent_t heartbeatEv, const MlpDeviceState& model,
+                                    const MlpHostState& initialParams) {
   TrainingCapture r;
   r.beginErr = hipEventRecord(baselineEv, trainStream);
   if (r.beginErr == hipSuccess) {
@@ -597,6 +646,7 @@ TrainingCapture captureTrainingStep(hipStream_t trainStream, hipEvent_t baseline
   (void)hipStreamSynchronize(trainStream);
   r.leakErr = hipEventElapsedTime(&r.leakMs, baselineEv, stopEv);
   (void)hipGetLastError();
+  r.params = compareParameters(model, initialParams);
   return r;
 }
 
@@ -634,15 +684,9 @@ EagerTrainingResult runEagerTraining(hipStream_t trainStream, hipEvent_t startEv
     r.lastLoss = loss;
   }
 
-  std::vector<float> gpuW2(hostRef.w2.size());
-  r.err = hipMemcpy(gpuW2.data(), model.w2, gpuW2.size() * sizeof(float), hipMemcpyDeviceToHost);
-  if (r.err != hipSuccess) {
-    return r;
-  }
-  for (size_t i = 0; i < gpuW2.size(); ++i) {
-    r.maxWeightDiff = std::fmax(r.maxWeightDiff, std::fabs(gpuW2[i] - hostRef.w2[i]));
-  }
-  r.verified = r.maxWeightDiff <= kTolerance && r.lastLoss < r.firstLoss;
+  r.params = compareParameters(model, hostRef);
+  r.err = r.params.err;
+  r.verified = r.params.within(kParamTolerance) && r.lastLoss < r.firstLoss;
   return r;
 }
 
@@ -836,6 +880,15 @@ void reportTrainingCapture(const TrainingCapture& r, StageVerdict verdict,
   std::printf("[ModelRefresh] End capture -> %s (%d), graph=%s\n",
               hipGetErrorName(r.endErr), r.endErr, r.hasGraph ? "created" : "discarded");
 
+  if (r.beginErr == hipSuccess) {
+    const std::string params = describeParameters(r.params);
+    std::printf("[ModelRefresh] Parameters vs pre-capture values: %s\n", params.c_str());
+    if (!r.params.within(0.0f)) {
+      failures->push_back("Training graph capture: parameters not verified unchanged after the "
+                          "aborted capture (" + params + ")");
+    }
+  }
+
   switch (verdict) {
     case StageVerdict::kPass:
       std::printf("[ModelRefresh] Step stop-event record rejected with %s; no live GPU marker\n",
@@ -947,7 +1000,7 @@ int main(int argc, char** argv) {
   const bool runServing = std::strcmp(stage, "serving") == 0 || std::strcmp(stage, "all") == 0;
   if ((argc != 1 && !stageGiven) || (!runTraining && !runServing)) {
     std::fprintf(stderr, "Usage: %s [--stage all|training|serving]\n", argv[0]);
-    return static_cast<int>(ServerOutcome::kBlocked);
+    return static_cast<int>(ServerOutcome::kFail);
   }
 
   int deviceCount = 0;
@@ -1053,7 +1106,7 @@ int main(int argc, char** argv) {
     std::printf("\n[ModelRefresh] Beginning Global capture of MLP training step on trainStream...\n");
     const TrainingCapture trainCapture = captureTrainingStep(
         trainStream.handle, baselineEv.handle, stepStartEv.handle, stepStopEv.handle,
-        heartbeatEv.handle, model);
+        heartbeatEv.handle, model, hostRef);
     reportTrainingCapture(trainCapture, classifyTraining(trainCapture), &failures, &blockers);
 
     std::printf("\n[Trainer] Training graph aborted; falling back to eager execution for %d steps\n",
@@ -1061,13 +1114,14 @@ int main(int argc, char** argv) {
     const EagerTrainingResult eagerTraining = runEagerTraining(
         trainStream.handle, stepStartEv.handle, stepStopEv.handle, heartbeatEv.handle,
         model, hostRef);
-    std::printf("[Trainer] Eager training summary: loss %.6f -> %.6f (max weight diff vs CPU: %.6f)\n",
-                eagerTraining.firstLoss, eagerTraining.lastLoss, eagerTraining.maxWeightDiff);
+    const std::string eagerParams = describeParameters(eagerTraining.params);
+    std::printf("[Trainer] Eager training summary: loss %.6f -> %.6f (vs CPU: %s)\n",
+                eagerTraining.firstLoss, eagerTraining.lastLoss, eagerParams.c_str());
     if (eagerTraining.err != hipSuccess || !eagerTraining.verified) {
       failures.push_back(formatMessage(
-          "Eager training fallback: %s, loss %.6f -> %.6f, max weight diff vs CPU %.6f",
+          "Eager training fallback: %s, loss %.6f -> %.6f, vs CPU: %s",
           hipGetErrorName(eagerTraining.err), eagerTraining.firstLoss, eagerTraining.lastLoss,
-          eagerTraining.maxWeightDiff));
+          eagerParams.c_str()));
     }
     std::printf("\n[Summary] Model refresh completed in eager mode (loss %.6f -> %.6f)\n",
                 eagerTraining.firstLoss, eagerTraining.lastLoss);
