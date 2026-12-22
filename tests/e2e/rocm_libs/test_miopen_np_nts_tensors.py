@@ -13,8 +13,7 @@ non-trivial (non-packed) strides.  The binary runs three convolution variants:
 
 The binary prints "W00t!" when the NP-NTS convolution matches the packed
 reference. The test passes when the output (stdout and stderr) has "W00t!" and
-neither "this is BAD" nor "This is a BAD thing"; the exit status is not part of
-the verdict.
+neither "this is BAD" nor "This is a BAD thing", and the binary exits 0.
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/rocm_libs/:
     hw.gpu, layer.math_lib, ci.nightly, e2e.stack, os.linux
@@ -25,8 +24,8 @@ Explicit markers:
 
 import pytest
 
-# No run limit in practice; the CI job timeout ends a hung run first.
-_RUN_TIMEOUT = 600 * 60.0
+# The binary runs in seconds; a hang fails this test instead of holding the GPU.
+_RUN_TIMEOUT = 10 * 60.0
 
 
 @pytest.mark.os.both
@@ -48,3 +47,4 @@ def test_miopen_np_nts_tensors(
     assert "W00t!" in output, f"Expected 'W00t!' in the output:\n{detail}"
     assert "this is BAD" not in output, f"Output reports 'this is BAD':\n{detail}"
     assert "This is a BAD thing" not in output, f"Output reports 'This is a BAD thing':\n{detail}"
+    assert result.exit_code == 0, f"Binary exited non-zero:\n{detail}"
