@@ -119,7 +119,8 @@ def _report_mem_metrics(verdicts: dict[tuple, collections.Counter], gpus: dict[s
     )
 
 
-@pytest.mark.gpu_count("ALL")
+@pytest.mark.hw.gpu
+@pytest.mark.gpu_count(1)
 @pytest.mark.runtime.medium
 def test_rvs_mem(target_executor, rvs_binary, rvs_find_conf, gpu_conf_dir, rvs_env):
     """Every MEM test must pass on every participating GPU."""
