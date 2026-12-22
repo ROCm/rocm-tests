@@ -305,10 +305,4 @@ def mpi_runtime(external_build, cmake_executor):
     return ensure_mpi_runtime(external_build, executor=cmake_executor, version=version)
 
 
-@pytest.fixture(scope="session")
-def require_mpirun(mpi_runtime):
-    """Backward-compatible prerequisite fixture for MPI-mode tests."""
-    return mpi_runtime
-
-
 # requested_gpu_count is provided by the shared suite-level conftest (tests/conftest.py).
