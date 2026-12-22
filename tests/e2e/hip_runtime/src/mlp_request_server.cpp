@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <utility>
 #include <vector>
@@ -46,6 +47,12 @@ enum class StageVerdict {
 enum class WorkerLifetime {
   kShortLived,
   kPersistent,
+};
+
+enum class RunStage {
+  kAll,
+  kTraining,
+  kServing,
 };
 
 struct StreamHandle {
@@ -937,9 +944,38 @@ ServerOutcome reportResult(const std::vector<std::string>& failures,
   return ServerOutcome::kPass;
 }
 
+bool parseStage(int argc, char** argv, RunStage* stageOut) {
+  *stageOut = RunStage::kAll;
+  if (argc == 1) {
+    return true;
+  }
+  if (argc == 3 && std::strcmp(argv[1], "--stage") == 0) {
+    if (std::strcmp(argv[2], "all") == 0) {
+      return true;
+    }
+    if (std::strcmp(argv[2], "training") == 0) {
+      *stageOut = RunStage::kTraining;
+      return true;
+    }
+    if (std::strcmp(argv[2], "serving") == 0) {
+      *stageOut = RunStage::kServing;
+      return true;
+    }
+  }
+  std::fprintf(stderr, "Usage: %s [--stage all|training|serving]\n", argv[0]);
+  return false;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  RunStage stage = RunStage::kAll;
+  if (!parseStage(argc, argv, &stage)) {
+    return static_cast<int>(ServerOutcome::kBlocked);
+  }
+  const bool runTraining = stage != RunStage::kServing;
+  const bool runServing = stage != RunStage::kTraining;
+
   int deviceCount = 0;
   hipError_t err = hipGetDeviceCount(&deviceCount);
   if (err != hipSuccess || deviceCount == 0) {
@@ -1039,61 +1075,65 @@ int main() {
               kInputDim, kHiddenDim, kOutputDim, kTrainBatch, kLearningRate,
               kNumRequests, kNumWorkers);
 
-  std::printf("\n[ModelRefresh] Beginning Global capture of MLP training step on trainStream...\n");
-  const TrainingCapture trainCapture = captureTrainingStep(
-      trainStream.handle, baselineEv.handle, stepStartEv.handle, stepStopEv.handle,
-      heartbeatEv.handle, model);
-  reportTrainingCapture(trainCapture, classifyTraining(trainCapture), &failures, &blockers);
+  if (runTraining) {
+    std::printf("\n[ModelRefresh] Beginning Global capture of MLP training step on trainStream...\n");
+    const TrainingCapture trainCapture = captureTrainingStep(
+        trainStream.handle, baselineEv.handle, stepStartEv.handle, stepStopEv.handle,
+        heartbeatEv.handle, model);
+    reportTrainingCapture(trainCapture, classifyTraining(trainCapture), &failures, &blockers);
 
-  std::printf("\n[Trainer] Training graph aborted; falling back to eager execution for %d steps\n",
-              kEagerTrainSteps);
-  const EagerTrainingResult eagerTraining = runEagerTraining(
-      trainStream.handle, stepStartEv.handle, stepStopEv.handle, heartbeatEv.handle,
-      model, hostRef);
-  std::printf("[Trainer] Eager training summary: loss %.6f -> %.6f (max weight diff vs CPU: %.6f)\n",
-              eagerTraining.firstLoss, eagerTraining.lastLoss, eagerTraining.maxWeightDiff);
-  if (eagerTraining.err != hipSuccess || !eagerTraining.verified) {
-    failures.push_back(formatMessage(
-        "Eager training fallback: %s, loss %.6f -> %.6f, max weight diff vs CPU %.6f",
-        hipGetErrorName(eagerTraining.err), eagerTraining.firstLoss, eagerTraining.lastLoss,
-        eagerTraining.maxWeightDiff));
+    std::printf("\n[Trainer] Training graph aborted; falling back to eager execution for %d steps\n",
+                kEagerTrainSteps);
+    const EagerTrainingResult eagerTraining = runEagerTraining(
+        trainStream.handle, stepStartEv.handle, stepStopEv.handle, heartbeatEv.handle,
+        model, hostRef);
+    std::printf("[Trainer] Eager training summary: loss %.6f -> %.6f (max weight diff vs CPU: %.6f)\n",
+                eagerTraining.firstLoss, eagerTraining.lastLoss, eagerTraining.maxWeightDiff);
+    if (eagerTraining.err != hipSuccess || !eagerTraining.verified) {
+      failures.push_back(formatMessage(
+          "Eager training fallback: %s, loss %.6f -> %.6f, max weight diff vs CPU %.6f",
+          hipGetErrorName(eagerTraining.err), eagerTraining.firstLoss, eagerTraining.lastLoss,
+          eagerTraining.maxWeightDiff));
+    }
+    std::printf("\n[Summary] Model refresh completed in eager mode (loss %.6f -> %.6f)\n",
+                eagerTraining.firstLoss, eagerTraining.lastLoss);
   }
 
-  const std::vector<float> cpuScores = computeCpuScores(hostRef, hostRequests);
+  if (runServing) {
+    // hostRef mirrors the device weights whether or not training ran, so CPU scores stay valid.
+    const std::vector<float> cpuScores = computeCpuScores(hostRef, hostRequests);
 
-  std::printf("\n[RequestServer] Beginning Global capture of scoring graph on coordinatorStream "
-              "(short-lived worker streams)...\n");
-  const ServingCapture shortLived = captureServingPipeline(
-      coordinatorStream.handle, forkEv.handle, joinEvents, model, serving, cpuScores,
-      WorkerLifetime::kShortLived);
-  reportShortLivedCapture(shortLived);
+    std::printf("\n[RequestServer] Beginning Global capture of scoring graph on coordinatorStream "
+                "(short-lived worker streams)...\n");
+    const ServingCapture shortLived = captureServingPipeline(
+        coordinatorStream.handle, forkEv.handle, joinEvents, model, serving, cpuScores,
+        WorkerLifetime::kShortLived);
+    reportShortLivedCapture(shortLived);
 
-  std::printf("\n[RequestServer] %s; serving current batch in eager mode\n",
-              shortLived.hasGraph ? "Cross-checking scoring graph" : "Scoring graph unavailable");
-  const EagerServingResult eagerServing = serveEagerRequests(
-      coordinatorStream.handle, forkEv.handle, joinEvents, model, serving, cpuScores);
-  std::printf("[RequestServer] Eager batch scored %d requests -> %s (max diff vs CPU: %.6f)\n",
-              kNumRequests, eagerServing.err == hipSuccess && eagerServing.verified
-                                ? "verified" : "FAILED",
-              eagerServing.maxDiff);
-  if (eagerServing.err != hipSuccess || !eagerServing.verified) {
-    failures.push_back(formatMessage("Eager serving fallback: %s, max diff vs CPU %.6f",
-                                     hipGetErrorName(eagerServing.err), eagerServing.maxDiff));
+    std::printf("\n[RequestServer] %s; serving current batch in eager mode\n",
+                shortLived.hasGraph ? "Cross-checking scoring graph" : "Scoring graph unavailable");
+    const EagerServingResult eagerServing = serveEagerRequests(
+        coordinatorStream.handle, forkEv.handle, joinEvents, model, serving, cpuScores);
+    std::printf("[RequestServer] Eager batch scored %d requests -> %s (max diff vs CPU: %.6f)\n",
+                kNumRequests, eagerServing.err == hipSuccess && eagerServing.verified
+                                  ? "verified" : "FAILED",
+                eagerServing.maxDiff);
+    if (eagerServing.err != hipSuccess || !eagerServing.verified) {
+      failures.push_back(formatMessage("Eager serving fallback: %s, max diff vs CPU %.6f",
+                                       hipGetErrorName(eagerServing.err), eagerServing.maxDiff));
+    }
+
+    std::printf("\n[RequestServer] Rebuilding scoring graph with pinned worker pool "
+                "(streams held until capture ends)...\n");
+    const ServingCapture pinned = captureServingPipeline(
+        coordinatorStream.handle, forkEv.handle, joinEvents, model, serving, cpuScores,
+        WorkerLifetime::kPersistent);
+    reportPinnedCapture(pinned);
+    recordServingOutcome(classifyServing(pinned, shortLived), shortLived, pinned,
+                         &failures, &blockers);
+    std::printf("\n[Summary] Request serving completed in eager mode; pinned-pool scoring graph %s\n",
+                servingSucceeded(pinned) ? "ready" : "unavailable");
   }
-
-  std::printf("\n[RequestServer] Rebuilding scoring graph with pinned worker pool "
-              "(streams held until capture ends)...\n");
-  const ServingCapture pinned = captureServingPipeline(
-      coordinatorStream.handle, forkEv.handle, joinEvents, model, serving, cpuScores,
-      WorkerLifetime::kPersistent);
-  reportPinnedCapture(pinned);
-  recordServingOutcome(classifyServing(pinned, shortLived), shortLived, pinned,
-                       &failures, &blockers);
-
-  std::printf("\n[Summary] Model refresh completed in eager mode (loss %.6f -> %.6f)\n",
-              eagerTraining.firstLoss, eagerTraining.lastLoss);
-  std::printf("[Summary] Request serving completed in eager mode; pinned-pool scoring graph %s\n",
-              servingSucceeded(pinned) ? "ready" : "unavailable");
 
   return static_cast<int>(reportResult(failures, blockers));
 }
