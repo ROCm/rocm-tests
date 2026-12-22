@@ -60,3 +60,7 @@ target_link_libraries(hwq_per_device_independence_test PRIVATE hip::host)
 add_executable(hwq_stream_priority hwq_stream_priority.cpp)
 target_compile_options(hwq_stream_priority PRIVATE -O3 "--offload-arch=${GPU_ARCH}")
 target_link_libraries(hwq_stream_priority PRIVATE hip::host)
+
+add_executable(hwq_multistream_throughput_bench hwq_multistream_throughput_bench.cpp)
+target_compile_options(hwq_multistream_throughput_bench PRIVATE -O3 "--offload-arch=${GPU_ARCH}")
+target_link_libraries(hwq_multistream_throughput_bench PRIVATE hip::host)
