@@ -112,8 +112,10 @@ static bool check_device(int device) {
         HIP_CHECK(hipMemsetAsync(d_errors, 0, sizeof(unsigned int), stream));
 
         fill_pattern<<<blocks, threads, 0, stream>>>(static_cast<unsigned int *>(dptr), count, seed);
+        HIP_CHECK(hipGetLastError());
         verify_pattern<<<blocks, threads, 0, stream>>>(static_cast<const unsigned int *>(dptr), count,
                                                         seed, d_errors);
+        HIP_CHECK(hipGetLastError());
 
         unsigned int h_errors = 0;
         HIP_CHECK(hipMemcpyAsync(&h_errors, d_errors, sizeof(unsigned int), hipMemcpyDeviceToHost, stream));

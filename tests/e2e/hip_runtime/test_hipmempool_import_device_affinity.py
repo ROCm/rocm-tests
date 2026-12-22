@@ -9,12 +9,13 @@ Validates that an imported mempool binds to the caller's active HIP device,
 not a hardcoded device 0. Linux-only (AF_UNIX SCM_RIGHTS, prctl).
 
 Validates:
-    1. Non-zero device residency (device 1 + device-0 control).
+    1. Non-zero device residency (last visible device + device-0 control).
     2. Cross-process IPC producer/consumer with UNIX fd pass.
-    3. Functional alloc+kernel on imported device 1 (FUNCTIONAL-OK).
+    3. Functional alloc+kernel on imported last visible device (FUNCTIONAL-OK).
     4. Full visible-device sweep (--sweep).
     5. Single-GPU sanity / multi-GPU skip gating.
-    6. Concurrent producer/consumer pairs for each non-zero device.
+    6. Concurrent producer/consumer pairs for each non-zero device
+       (functional-only under concurrency; residency covered by TC-2).
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/hip_runtime/:
     hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
@@ -48,10 +49,15 @@ _PAIR_FAIL_RE = re.compile(r"^PAIR_FAIL device=(\d+)", re.MULTILINE)
 
 
 def _require_multi_gpu(target_executor) -> int:
-    """Return visible GPU count; skip when fewer than 2 GPUs are allocated."""
+    """Return visible GPU count after ``gpu_count(2)`` allocation.
+
+    Fewer than two visible devices here is an infrastructure failure (allocator
+    claimed multi-GPU), not a capability skip — fail so CI surfaces the broken
+    setup instead of silently suppressing the run.
+    """
     avail = int(target_executor.visible_gpu_count)
     if avail < 2:
-        pytest.skip(f"need >=2 GPUs, found {avail}")
+        pytest.fail(f"need >=2 GPUs after gpu_count(2) allocation, found {avail}")
     return avail
 
 
@@ -135,13 +141,17 @@ def test_tc1_nonzero_device_import_residency(
     ld_path: dict,
     mempool_import_residency_binary: str,
 ):
-    """Export/import on device 1 and device 0; residency must match the active device."""
-    _require_multi_gpu(target_executor)
+    """Export/import on the last visible device and device 0; residency must match."""
+    avail = _require_multi_gpu(target_executor)
+    nonzero = avail - 1
 
-    result1 = _run_residency(target_executor, ld_path, mempool_import_residency_binary, "--device", "1")
-    if result1.exit_code == 2:
-        pytest.skip("device 1 not visible")
-    _assert_residency_ok(result1, 1)
+    result_nz = _run_residency(target_executor, ld_path, mempool_import_residency_binary, "--device", str(nonzero))
+    if result_nz.exit_code == 2:
+        pytest.fail(
+            f"device {nonzero} not visible after gpu_count(2) allocation:\n"
+            f"stdout: {result_nz.stdout[:2000]}\nstderr: {result_nz.stderr[:500]}"
+        )
+    _assert_residency_ok(result_nz, nonzero)
 
     result0 = _run_residency(target_executor, ld_path, mempool_import_residency_binary, "--device", "0")
     _assert_residency_ok(result0, 0)
@@ -186,17 +196,21 @@ def test_tc3_import_then_allocate_functional_check(
     ld_path: dict,
     mempool_import_residency_binary: str,
 ):
-    """Import on device 1 then alloc+kernel must report FUNCTIONAL-OK device=1."""
-    _require_multi_gpu(target_executor)
+    """Import on the last visible device then alloc+kernel must report FUNCTIONAL-OK."""
+    avail = _require_multi_gpu(target_executor)
+    nonzero = avail - 1
 
-    result = _run_residency(target_executor, ld_path, mempool_import_residency_binary, "--device", "1")
+    result = _run_residency(target_executor, ld_path, mempool_import_residency_binary, "--device", str(nonzero))
     if result.exit_code == 2:
-        pytest.skip("device 1 not visible")
+        pytest.fail(
+            f"device {nonzero} not visible after gpu_count(2) allocation:\n"
+            f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
+        )
     assert result.ok, (
         f"mempool_import_residency failed (exit={result.exit_code}):\n"
         f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
     )
-    _assert_functional_ok(result, 1)
+    _assert_functional_ok(result, nonzero)
 
 
 @pytest.mark.hw.multi_gpu
@@ -232,10 +246,10 @@ def test_tc5_single_gpu_sanity_and_skip_gating(
     ld_path: dict,
     mempool_import_residency_binary: str,
 ):
-    """On one GPU, device-0 import must pass; with >=2 GPUs this case is a no-op pass."""
+    """On one GPU, device-0 import must pass; multi-GPU nodes skip (covered by TC1-TC4)."""
     avail = int(target_executor.visible_gpu_count)
     if avail >= 2:
-        return
+        pytest.skip(f"multi-GPU node ({avail} devices); single-GPU sanity covered by TC1-TC4")
 
     result = _run_residency(target_executor, ld_path, mempool_import_residency_binary, "--device", "0")
     assert result.ok, (
@@ -254,7 +268,11 @@ def test_tc6_concurrent_multiprocess_multidevice_stress(
     ld_path: dict,
     mempool_ipc_producer_consumer_binary: str,
 ):
-    """Launch one producer/consumer pair per non-zero visible device concurrently."""
+    """Launch one producer/consumer pair per non-zero visible device concurrently.
+
+    Consumers use ``--no-residency-check`` so concurrent hipMemGetInfo deltas on
+    shared device 0 cannot flake the stress case; TC-2 still validates residency.
+    """
     avail = _require_multi_gpu(target_executor)
 
     ld = shlex.quote(_rock_ld(ld_path))
@@ -271,7 +289,7 @@ env LD_LIBRARY_PATH={ld} {bin_q} --role producer --device 0 \\
   --coord-dir "$COORD" --timeout {ipc_to} &
 PROD_PIDS+=($!)
 env LD_LIBRARY_PATH={ld} {bin_q} --role consumer --device {device} \\
-  --coord-dir "$COORD" --timeout {ipc_to} &
+  --coord-dir "$COORD" --timeout {ipc_to} --no-residency-check &
 CONS_PIDS+=($!)
 DEVICES+=({device})
 """)

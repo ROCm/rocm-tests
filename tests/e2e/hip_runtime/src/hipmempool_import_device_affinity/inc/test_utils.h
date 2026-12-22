@@ -97,6 +97,12 @@ inline int accept_with_timeout(int listen_fd, int timeout_sec) {
 }
 
 inline int unix_connect(const std::string &path, int timeout_sec) {
+    // Match unix_listen: reject oversize sun_path early (typically 108 bytes).
+    if (path.size() >= sizeof(sockaddr_un{}.sun_path)) {
+        std::fprintf(stderr, "unix_connect: path too long (%zu >= %zu): %s\n", path.size(),
+                     sizeof(sockaddr_un{}.sun_path), path.c_str());
+        return -1;
+    }
     auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout_sec);
     while (std::chrono::steady_clock::now() < deadline) {
         int fd = socket(AF_UNIX, SOCK_STREAM, 0);

@@ -9,7 +9,8 @@
 // --coord-dir (SCM_RIGHTS fd pass). prctl(PR_SET_PDEATHSIG, SIGTERM) avoids
 // orphaning a waiter if the parent is killed mid-handshake.
 //
-// Exit: 0 = PASS, 1 = FAIL, 2 = SKIP or setup/timeout error.
+// Exit: 0 = PASS, 1 = FAIL, 2 = SKIP (device not visible / bad args),
+//       3 = setup/timeout (handshake or socket timed out).
 
 #include "test_utils.h"
 
@@ -58,7 +59,7 @@ static int run_producer(int device, const std::string &coord_dir, int timeout_se
     int fd = -1;
     if (hipMemPoolExportToShareableHandle(&fd, pool, hipMemHandleTypePosixFileDescriptor, 0) != hipSuccess) {
         std::fprintf(stderr, "[producer] hipMemPoolExportToShareableHandle failed\n");
-        hipMemPoolDestroy(pool);
+        HIP_CHECK(hipMemPoolDestroy(pool));
         return 1;
     }
 
@@ -67,7 +68,7 @@ static int run_producer(int device, const std::string &coord_dir, int timeout_se
     if (listen_fd < 0) {
         std::fprintf(stderr, "[producer] unix_listen(%s) failed\n", sock_path.c_str());
         close(fd);
-        hipMemPoolDestroy(pool);
+        HIP_CHECK(hipMemPoolDestroy(pool));
         return 1;
     }
 
@@ -81,8 +82,8 @@ static int run_producer(int device, const std::string &coord_dir, int timeout_se
     if (conn_fd < 0) {
         std::fprintf(stderr, "[producer] timeout waiting for consumer to connect\n");
         close(fd);
-        hipMemPoolDestroy(pool);
-        return 2;
+        HIP_CHECK(hipMemPoolDestroy(pool));
+        return 3;
     }
 
     bool sent = send_fd(conn_fd, fd);
@@ -91,7 +92,7 @@ static int run_producer(int device, const std::string &coord_dir, int timeout_se
 
     if (!sent) {
         std::fprintf(stderr, "[producer] send_fd failed\n");
-        hipMemPoolDestroy(pool);
+        HIP_CHECK(hipMemPoolDestroy(pool));
         return 1;
     }
 
@@ -99,8 +100,8 @@ static int run_producer(int device, const std::string &coord_dir, int timeout_se
 
     if (!wait_for_file(coord_dir + "/consumer_done", timeout_sec)) {
         std::fprintf(stderr, "[producer] timeout waiting for consumer_done\n");
-        hipMemPoolDestroy(pool);
-        return 2;
+        HIP_CHECK(hipMemPoolDestroy(pool));
+        return 3;
     }
 
     HIP_CHECK(hipMemPoolDestroy(pool));
@@ -108,18 +109,19 @@ static int run_producer(int device, const std::string &coord_dir, int timeout_se
     return 0;
 }
 
-static int run_consumer(int device, const std::string &coord_dir, int timeout_sec) {
+static int run_consumer(int device, const std::string &coord_dir, int timeout_sec,
+                        bool check_residency) {
     std::string sock_path = coord_dir + "/fd.sock";
 
     if (!wait_for_file(coord_dir + "/producer_ready", timeout_sec)) {
         std::fprintf(stderr, "[consumer] timeout waiting for producer_ready\n");
-        return 2;
+        return 3;
     }
 
     int conn_fd = unix_connect(sock_path, timeout_sec);
     if (conn_fd < 0) {
         std::fprintf(stderr, "[consumer] could not connect to %s\n", sock_path.c_str());
-        return 2;
+        return 3;
     }
 
     int received_fd = recv_fd(conn_fd);
@@ -149,10 +151,12 @@ static int run_consumer(int device, const std::string &coord_dir, int timeout_se
     HIP_CHECK(hipGetDevice(&orig_device));
 
     size_t free0_before = 0, freeD_before = 0, total = 0;
-    HIP_CHECK(hipSetDevice(0));
-    HIP_CHECK(hipMemGetInfo(&free0_before, &total));
-    HIP_CHECK(hipSetDevice(device));
-    HIP_CHECK(hipMemGetInfo(&freeD_before, &total));
+    if (check_residency) {
+        HIP_CHECK(hipSetDevice(0));
+        HIP_CHECK(hipMemGetInfo(&free0_before, &total));
+        HIP_CHECK(hipSetDevice(device));
+        HIP_CHECK(hipMemGetInfo(&freeD_before, &total));
+    }
 
     hipStream_t stream;
     HIP_CHECK(hipStreamCreate(&stream));
@@ -177,8 +181,10 @@ static int run_consumer(int device, const std::string &coord_dir, int timeout_se
         HIP_CHECK(hipMemsetAsync(d_errors, 0, sizeof(unsigned int), stream));
 
         fill_pattern<<<blocks, threads, 0, stream>>>(static_cast<unsigned int *>(dptr), count, seed);
+        HIP_CHECK(hipGetLastError());
         verify_pattern<<<blocks, threads, 0, stream>>>(static_cast<const unsigned int *>(dptr), count,
                                                         seed, d_errors);
+        HIP_CHECK(hipGetLastError());
 
         unsigned int h_errors = 0;
         HIP_CHECK(hipMemcpyAsync(&h_errors, d_errors, sizeof(unsigned int), hipMemcpyDeviceToHost, stream));
@@ -189,23 +195,25 @@ static int run_consumer(int device, const std::string &coord_dir, int timeout_se
             detail = "pattern mismatch (" + std::to_string(h_errors) + " errors)";
         }
 
-        size_t free0_after = 0, freeD_after = 0;
-        HIP_CHECK(hipSetDevice(0));
-        HIP_CHECK(hipMemGetInfo(&free0_after, &total));
-        HIP_CHECK(hipSetDevice(device));
-        HIP_CHECK(hipMemGetInfo(&freeD_after, &total));
+        if (check_residency) {
+            size_t free0_after = 0, freeD_after = 0;
+            HIP_CHECK(hipSetDevice(0));
+            HIP_CHECK(hipMemGetInfo(&free0_after, &total));
+            HIP_CHECK(hipSetDevice(device));
+            HIP_CHECK(hipMemGetInfo(&freeD_after, &total));
 
-        long long delta0 = static_cast<long long>(free0_before) - static_cast<long long>(free0_after);
-        long long deltaD = static_cast<long long>(freeD_before) - static_cast<long long>(freeD_after);
+            long long delta0 = static_cast<long long>(free0_before) - static_cast<long long>(free0_after);
+            long long deltaD = static_cast<long long>(freeD_before) - static_cast<long long>(freeD_after);
 
-        bool residency_ok = (deltaD > 0) && (delta0 <= deltaD / 4);
-        if (!residency_ok) {
-            fail = true;
-            if (!detail.empty()) detail += "; ";
-            detail += "residency mismatch: delta(dev0)=" + std::to_string(delta0) + "B delta(dev" +
-                      std::to_string(device) + ")=" + std::to_string(deltaD) +
-                      "B (expected consumption on dev" + std::to_string(device) +
-                      ", not dev0 or the producer's device)";
+            bool residency_ok = (deltaD > 0) && (delta0 <= deltaD / 4);
+            if (!residency_ok) {
+                fail = true;
+                if (!detail.empty()) detail += "; ";
+                detail += "residency mismatch: delta(dev0)=" + std::to_string(delta0) + "B delta(dev" +
+                          std::to_string(device) + ")=" + std::to_string(deltaD) +
+                          "B (expected consumption on dev" + std::to_string(device) +
+                          ", not dev0 or the producer's device)";
+            }
         }
 
         HIP_CHECK(hipFreeAsync(dptr, stream));
@@ -223,7 +231,11 @@ static int run_consumer(int device, const std::string &coord_dir, int timeout_se
         std::fprintf(stderr, "[consumer] FAIL: %s\n", detail.c_str());
         return 1;
     }
-    std::printf("[consumer] PASS: imported pool resident on device %d (not device 0)\n", device);
+    if (check_residency)
+        std::printf("[consumer] PASS: imported pool resident on device %d (not device 0)\n", device);
+    else
+        std::printf("[consumer] PASS: functional alloc+kernel on device %d (residency not checked)\n",
+                    device);
     return 0;
 }
 
@@ -236,11 +248,14 @@ int main(int argc, char **argv) {
     const char *coord_dir = arg_str(argc, argv, "--coord-dir", nullptr);
     int device = arg_int(argc, argv, "--device", -1);
     int timeout_sec = arg_int(argc, argv, "--timeout", 30);
+    // Concurrent stress (TC-6) skips hipMemGetInfo residency — deltas race across pairs.
+    bool check_residency = !arg_flag(argc, argv, "--no-residency-check");
 
     if (!role || !coord_dir || device < 0 ||
         (std::strcmp(role, "producer") != 0 && std::strcmp(role, "consumer") != 0)) {
         std::fprintf(stderr,
-                     "usage: %s --role producer|consumer --device N --coord-dir DIR [--timeout SEC]\n",
+                     "usage: %s --role producer|consumer --device N --coord-dir DIR "
+                     "[--timeout SEC] [--no-residency-check]\n",
                      argv[0]);
         return 2;
     }
@@ -252,5 +267,5 @@ int main(int argc, char **argv) {
     }
 
     if (std::strcmp(role, "producer") == 0) return run_producer(device, coord_dir, timeout_sec);
-    return run_consumer(device, coord_dir, timeout_sec);
+    return run_consumer(device, coord_dir, timeout_sec, check_residency);
 }
