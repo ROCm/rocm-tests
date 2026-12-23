@@ -138,8 +138,14 @@ def vram_used(bdfs: list[str], timeout: float = AMD_SMI_TIMEOUT_SEC) -> dict[str
 
 
 def dmesg_lines() -> list[str] | None:
-    proc = subprocess.run(["dmesg"], capture_output=True, text=True, check=False)
-    return proc.stdout.splitlines() if proc.returncode == 0 else None
+    for cmd in (["dmesg"], ["sudo", "-n", "dmesg"]):
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=20)
+            if proc.returncode == 0:
+                return proc.stdout.splitlines()
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return None
 
 
 def gpu_error_lines(lines: list[str]) -> list[str]:
@@ -643,8 +649,12 @@ def scenario_reset(gpus: list[int], bdfs: list[str], work: Path, args: argparse.
         }
     exe = amd_smi()
     smi_index = smi_index_by_bdf().get(reset_bdf)
-    if os.geteuid() != 0 or exe is None or smi_index is None:
-        return {"status": "FAIL", "reason": "amd-smi reset needs root and amd-smi must list the GPU to reset"}
+    can_sudo = os.geteuid() == 0 or subprocess.run(["sudo", "-n", "true"], check=False).returncode == 0
+    if not can_sudo or exe is None or smi_index is None:
+        return {
+            "status": "FAIL",
+            "reason": "amd-smi reset needs root or passwordless sudo and amd-smi must list the GPU to reset",
+        }
 
     reference = run_job("reference", gpus, work, args)
     reset_reference = run_job("reset_gpu_reference", [reset_gpu], work, args, "--alloc-frac", str(args.alloc_frac))
@@ -655,9 +665,12 @@ def scenario_reset(gpus: list[int], bdfs: list[str], work: Path, args: argparse.
     users = gpus_in_use(bdfs)
     if users:
         return {"status": "FAIL", "reason": "GPUs are in use; not resetting", "kfd_clients": users}
+    reset_cmd = [exe, "reset", "-G", "-g", str(smi_index)]
+    if os.geteuid() != 0:
+        reset_cmd = ["sudo", "-n", *reset_cmd]
     try:
         reset = subprocess.run(
-            [exe, "reset", "-G", "-g", str(smi_index)],
+            reset_cmd,
             capture_output=True,
             text=True,
             check=False,
@@ -902,7 +915,7 @@ def _preflight(args: argparse.Namespace) -> tuple[list[int], list[str]] | None:
         print(f"FAIL {problem}")
         return None
     if dmesg_lines() is None:
-        print("FAIL dmesg is not readable; run as root or grant CAP_SYSLOG")
+        print("FAIL dmesg is not readable; run as root, grant CAP_SYSLOG, or allow passwordless sudo")
         return None
     return _check_gpus_idle(gpus)
 

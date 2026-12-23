@@ -5,9 +5,9 @@
 A PyTorch training job that runs out of VRAM, loses one DDP rank, or hits allocator
 fragmentation must fail cleanly, free its GPU memory, and let a new job on the same GPUs
 match a checksum. The reset scenario resets one idle GPU, so the node must run no other
-ROCm process during it. dmesg must be readable (root or CAP_SYSLOG) and the GPUs must be
-in SPX mode. The scenarios run in ``tools/suite.py``; this module only runs them and judges
-the report.
+ROCm process during it. dmesg must be readable (root, CAP_SYSLOG, or passwordless sudo) and
+the GPUs must be in SPX mode. The scenarios run in ``tools/suite.py``; this module only runs
+them and judges the report.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from tests.e2e.recovery.training_job_failure_recovery._constants import (
 )
 from tests.e2e.recovery.training_job_failure_recovery._helpers import check_report, run_scenario
 
-pytestmark = pytest.mark.usefixtures("require_torch")
+pytestmark = [pytest.mark.usefixtures("require_torch")]
 
 
 @pytest.mark.runtime.medium
