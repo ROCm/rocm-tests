@@ -376,6 +376,7 @@ class NodePool:
                 user=spec.username,
                 key_path=spec.ssh_key,
                 password=spec.password,
+                remote_platform=spec.platform,
             )
             self._ssh_sessions[spec.label] = ssh
             logger.info("NodePool: opened SSH session to %s (%s)", spec.label, spec.hostname)
@@ -384,7 +385,7 @@ class NodePool:
             rock_dir=self._rock_dir,
             ssh_executor=ssh,
             artifact_dir=self._artifact_dir,
-            remote_platform=spec.platform if ssh is not None else None,
+            remote_platform=ssh.remote_platform if ssh is not None else None,
         )
         gpus = detector.detect()
 
@@ -1110,6 +1111,7 @@ class NodePool:
             user=spec.username,
             key_path=spec.ssh_key,
             password=spec.password,
+            remote_platform=spec.platform,
         )
         self._ssh_sessions[spec.label] = ssh
         logger.info("NodePool: opened SSH session to %s (%s)", spec.label, spec.hostname)

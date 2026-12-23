@@ -42,6 +42,7 @@ from framework.builder.binary_builder import (
     write_build_fingerprint,
 )
 from framework.common.helpers import windows_shell_command
+from framework.common.remote_shell import join_path
 from framework.common.workspace_layout import local_external_clone_dest
 
 logger = logging.getLogger(__name__)
@@ -75,7 +76,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
 
 
 @pytest.fixture(scope="session")
-def rock_dir(request: pytest.FixtureRequest, framework_config) -> str:
+def rock_dir(request: pytest.FixtureRequest, framework_config, cmake_executor) -> str:
     """Resolve the TheRock/ROCm installation path.
 
     Resolution order (first non-empty wins):
@@ -85,7 +86,9 @@ def rock_dir(request: pytest.FixtureRequest, framework_config) -> str:
         4. ``framework_config.therock.rock_dir`` (rocm-test.toml or defaults)
 
     Returns:
-        Absolute, realpath-resolved path string.
+        Absolute, realpath-resolved path string. When builds run on a remote node the path names a directory
+        on that node, so it is returned as given (minus trailing separators): resolving it here would apply
+        this machine's OS rules, e.g. turn ``/opt/rocm`` into a drive path on a Windows coordinator.
 
     Raises:
         pytest.fail.Exception: When no path is available from any source — this is
@@ -103,7 +106,7 @@ def rock_dir(request: pytest.FixtureRequest, framework_config) -> str:
             "rock_dir not configured — pass --rock-dir=<path>, "
             "set ROCK_DIR=<path>, or set [therock] rock_dir in rocm-test.toml"
         )
-    resolved = os.path.realpath(path)
+    resolved = (path.rstrip("/\\") or path) if cmake_executor is not None else os.path.realpath(path)
     logger.info("rock_dir resolved to: %s", resolved)
     return resolved
 
@@ -292,7 +295,7 @@ def cmake_build_dir(
     the old "use clang++ if present, otherwise let CMake fall back" behavior, and
     ``none`` leaves compiler discovery entirely to the upstream CMake project.
     """
-    rocm_path = os.path.realpath(rock_dir)
+    rocm_path = rock_dir if cmake_executor is not None else os.path.realpath(rock_dir)
     session_gpu_arch = gpu_arch
 
     def _build(
@@ -317,10 +320,11 @@ def cmake_build_dir(
         # and build under the managed work workspace. In both cases this fixture
         # computes the final remote path up front so fingerprint checks, cmake,
         # and returned binary paths all point at the same location.
+        # A remote build dir is a path on the node: keep it a string (a Windows coordinator's pathlib would
+        # render it with backslashes).
+        build_dir: str | pathlib.Path
         if cmake_executor is not None:
-            build_dir = pathlib.Path(
-                cmake_executor.workspace_path_for(pathlib.Path(compiler_build_dir) / subdir / "build")
-            )
+            build_dir = cmake_executor.workspace_path_for(pathlib.Path(compiler_build_dir) / subdir / "build")
         else:
             build_dir = pathlib.Path(compiler_build_dir) / subdir / "build"
         local_source_dirs: list[str | os.PathLike] = [src, *list(sync_dirs or [])]
@@ -354,7 +358,7 @@ def cmake_build_dir(
                     "Verify ROCK_DIR / --rock-dir points to a complete ROCm install."
                 )
             if clangpp is not None or not optional_compiler:
-                compiler_path = clangpp or (pathlib.Path(rocm_path) / "lib" / "llvm" / "bin" / "clang++")
+                compiler_path = clangpp or join_path(cmake_executor, rocm_path, "lib", "llvm", "bin", "clang++")
                 compiler_args = [f"-DCMAKE_CXX_COMPILER={compiler_path}"]
                 if compiler_mode in ("cxx_hip", "optional_cxx_hip"):
                     compiler_args.append(f"-DCMAKE_HIP_COMPILER={compiler_path}")
