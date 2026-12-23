@@ -14,13 +14,9 @@ import pytest
 
 _SKIP_EXIT_CODE = 77
 _TIMEOUT_SECS = 180
-_KNOWN_FAIL_VERDICT = (
-    "VERDICT: FAIL - hipKernelNodeAttributeCooperative is accepted by "
-    "the node but ignored at launch"
-)
+_KNOWN_FAIL_VERDICT = "VERDICT: FAIL - hipKernelNodeAttributeCooperative is accepted by the node but ignored at launch"
 _KNOWN_DEFECT_REASON = (
-    "Existing defect: hipKernelNodeAttributeCooperative is accepted by the "
-    "graph node but ignored at launch"
+    "Existing defect: hipKernelNodeAttributeCooperative is accepted by the graph node but ignored at launch"
 )
 
 
