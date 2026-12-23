@@ -585,6 +585,10 @@ def capture_event_wait_probe_binary(compile_binary) -> str:
         output_name="capture_event_wait_probe",
         std="c++17",
         subdir="hip_runtime",
+    )
+
+
+@pytest.fixture(scope="session")
 def mlp_request_server_binary(compile_binary, require_gpu_arch_for) -> str:
     """Compile ``mlp_request_server`` (HIP stream capture / graph runtime test)."""
     require_gpu_arch_for("hip_runtime/mlp_request_server")
