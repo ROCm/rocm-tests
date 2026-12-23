@@ -27,32 +27,27 @@ def stage_tools(target_executor) -> str:
 
 
 def _env_prefix(rock_dir: str, ld_path: dict) -> str:
-    """Shell prefix: drop the GPU-selection variables and put the ROCm tools on PATH."""
+    """Shell prefix: drop the GPU-selection variables (suite.py takes --gpus) and put the ROCm tools on PATH."""
     rocm = shlex.quote(rock_dir)
     ld = shlex.quote(ld_path["LD_LIBRARY_PATH"])
     unset = " ".join(f"-u {name}" for name in REJECTED_ENV)
     return f"env {unset} ROCM_PATH={rocm} LD_LIBRARY_PATH={ld} PATH={rocm}/bin:$PATH"
 
 
-def visible_gpu_count(target_executor, torch_python: str, rock_dir: str, ld_path: dict) -> int:
-    """Number of GPUs PyTorch sees on the node."""
-    result = target_executor.run(
-        f"{_env_prefix(rock_dir, ld_path)} {shlex.quote(torch_python)} "
-        "-c 'import torch; print(torch.cuda.device_count())'",
-        timeout=SHORT_TIMEOUT,
-    )
-    if not result.ok or not (result.stdout or "").strip():
-        pytest.fail(f"could not count GPUs with PyTorch (exit={result.exit_code}):\n{result.stderr[-1000:]}")
-    return int(result.stdout.strip().splitlines()[-1])
+def leased_gpus(target_executor) -> str:
+    """Comma-separated ROCr indexes of the GPUs the framework reserved for this test."""
+    result = target_executor.run("printenv ROCR_VISIBLE_DEVICES", timeout=SHORT_TIMEOUT)
+    lines = (result.stdout or "").strip().splitlines()
+    indexes = [part.strip() for part in lines[-1].split(",")] if lines else []
+    if not result.ok or not indexes or not all(index.isdigit() for index in indexes):
+        pytest.fail(f"no usable GPU indexes in ROCR_VISIBLE_DEVICES (exit={result.exit_code}): {result.stdout!r}")
+    return ",".join(indexes)
 
 
 def run_scenario(target_executor, torch_python: str, rock_dir: str, ld_path: dict, scenario: str) -> dict[str, Any]:
-    """Run one scenario with every GPU on the node and return its report from summary.json."""
+    """Run one scenario on the GPUs reserved for the test and return its report from summary.json."""
     tools = stage_tools(target_executor)
-    count = visible_gpu_count(target_executor, torch_python, rock_dir, ld_path)
-    if count < 1:
-        pytest.fail("PyTorch sees no GPU on the node")
-    gpus = ",".join(str(index) for index in range(count))
+    gpus = leased_gpus(target_executor)
     made = target_executor.run("mktemp -d /tmp/tjfr.XXXXXX", timeout=SHORT_TIMEOUT)
     assert made.ok, f"could not create a scratch directory (exit={made.exit_code})"
     workdir = made.stdout.strip().splitlines()[-1]

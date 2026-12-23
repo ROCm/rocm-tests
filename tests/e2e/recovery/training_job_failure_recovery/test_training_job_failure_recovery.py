@@ -42,7 +42,7 @@ def test_ddp_rank_stall_timeout(torch_python: str, target_executor, rock_dir: st
 @pytest.mark.runtime.medium
 @pytest.mark.gpu_state.mutating
 @pytest.mark.hw.multi_gpu
-@pytest.mark.gpu_count(2)
+@pytest.mark.gpu_count("all")  # a reset disturbs every ROCm process on the node
 def test_reset_idle_gpu_then_next_job(torch_python: str, target_executor, rock_dir: str, ld_path: dict) -> None:
     """amd-smi resets one idle GPU; no new GPU error appears and every job afterwards matches. Skips on XGMI."""
     check_report(run_scenario(target_executor, torch_python, rock_dir, ld_path, RESET_IDLE), RESET_IDLE)
