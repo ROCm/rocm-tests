@@ -33,6 +33,7 @@ option(BUILD_HIP_KERNEL_TESTS "Build HIP-kernel (offload) tests"    ON)
 # the existing subset fixtures above are unaffected).
 option(BUILD_DEVICE_ALLOC_TEST   "Build device_side_alloc"      OFF)
 option(BUILD_MULTI_INSTANCE_TEST "Build hip_multi_instance_app" OFF)
+option(BUILD_CONCURRENT_MEM_TEST "Build concurrent_mem"         OFF)
 
 # Windows: the HIP SDK has no CMake HIP language support, so the binaries below
 # are built with hipcc directly through the shared helper. Only the binaries
@@ -51,13 +52,20 @@ if(CMAKE_HOST_WIN32)
   if(BUILD_DEVICE_ALLOC_TEST)
     rocm_win_hipcc_exe(device_side_alloc device_side_alloc.cpp)
   endif()
+  if(BUILD_CONCURRENT_MEM_TEST)
+    rocm_win_hipcc_exe(concurrent_mem concurrent_mem.cc)
+    # 60 s, 4 threads, 5 MiB chunks. Run with: ctest -C Debug -R rocm_concurrent_mem_test
+    enable_testing()
+    add_test(NAME rocm_concurrent_mem_test
+             COMMAND "${CMAKE_CURRENT_BINARY_DIR}/concurrent_mem.exe" 60 4 5242880)
+  endif()
   return()
 endif()
 
 # The HIP language is only needed when building kernel tests.
 # Declaring it unconditionally causes cmake to require HIP_ARCHITECTURES even
 # for the host-only target, which fails when GPU_ARCH is not supplied.
-if(BUILD_HIP_KERNEL_TESTS OR BUILD_DEVICE_ALLOC_TEST OR BUILD_MULTI_INSTANCE_TEST)
+if(BUILD_HIP_KERNEL_TESTS OR BUILD_DEVICE_ALLOC_TEST OR BUILD_MULTI_INSTANCE_TEST OR BUILD_CONCURRENT_MEM_TEST)
   if(NOT GPU_ARCH)
     message(FATAL_ERROR "GPU_ARCH is not set. Pass -DGPU_ARCH=<arch> (e.g. gfx942) to cmake.")
   endif()
@@ -88,6 +96,17 @@ if(BUILD_DEVICE_ALLOC_TEST)
   add_executable(device_side_alloc device_side_alloc.cpp)
   target_compile_options(device_side_alloc PRIVATE -O2 "--offload-arch=${GPU_ARCH}")
   target_link_libraries(device_side_alloc PRIVATE hip::host)
+endif()
+
+if(BUILD_CONCURRENT_MEM_TEST)
+  find_package(Threads REQUIRED)
+  set_source_files_properties(concurrent_mem.cc PROPERTIES LANGUAGE HIP)
+  add_executable(concurrent_mem concurrent_mem.cc)
+  target_compile_options(concurrent_mem PRIVATE -O2 "--offload-arch=${GPU_ARCH}")
+  target_link_libraries(concurrent_mem PRIVATE hip::host Threads::Threads)
+  # 60 s, 4 threads, 5 MiB chunks. Run with: ctest -R rocm_concurrent_mem_test
+  enable_testing()
+  add_test(NAME rocm_concurrent_mem_test COMMAND concurrent_mem 60 4 5242880)
 endif()
 
 if(BUILD_MULTI_INSTANCE_TEST)

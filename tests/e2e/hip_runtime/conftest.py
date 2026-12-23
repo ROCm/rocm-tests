@@ -21,6 +21,8 @@ only the required target rather than compiling unrelated HIP runtime binaries:
   requires ``--gpu-arch``).
 - ``_device_alloc_build_dir``     — builds ``device_side_alloc`` (in-kernel
   ``malloc``/``free`` from device code; requires ``--gpu-arch``).
+- ``_concurrent_mem_build_dir``   — builds ``concurrent_mem`` (multi-thread
+  hipMalloc/hipMemset/hipFree soak; requires ``--gpu-arch``).
 - ``_multi_instance_build_dir``   — builds ``hip_multi_instance_app`` (self-
   verifying vector-add run as concurrent processes to exercise
   ``HIP_VISIBLE_DEVICES`` placement; requires ``--gpu-arch``).
@@ -355,6 +357,33 @@ def _device_alloc_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_a
 def device_side_alloc_binary(_device_alloc_build_dir: str, built_binary) -> str:
     """Compiled ``device_side_alloc`` binary path."""
     return built_binary(os.path.join(_device_alloc_build_dir, "device_side_alloc" + _EXE), "device_side_alloc")
+
+
+@pytest.fixture(scope="session")
+def _concurrent_mem_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
+    """Build ``concurrent_mem`` (concurrent hipMalloc soak; pass ``--gpu-arch``)."""
+    require_gpu_arch_for("hip_runtime/concurrent_mem")
+    return cmake_build_dir(
+        src=_SRC_DIR,
+        subdir="hip_runtime/concurrent_mem",
+        gpu_arch=gpu_arch,
+        extra_cmake_args=[
+            "-DBUILD_HOST_ONLY_TESTS=OFF",
+            "-DBUILD_HIP_KERNEL_TESTS=OFF",
+            "-DBUILD_CONCURRENT_MEM_TEST=ON",
+        ],
+        compiler_mode="optional_cxx_hip",
+        label="hip_runtime/concurrent_mem",
+        sync_dirs=[_SRC_DIR],
+        artifact="concurrent_mem" + _EXE,
+        target="concurrent_mem",
+    )
+
+
+@pytest.fixture(scope="session")
+def concurrent_mem_binary(_concurrent_mem_build_dir: str, built_binary) -> str:
+    """Compiled ``concurrent_mem`` binary path."""
+    return built_binary(os.path.join(_concurrent_mem_build_dir, "concurrent_mem" + _EXE), "concurrent_mem")
 
 
 @pytest.fixture(scope="session")
