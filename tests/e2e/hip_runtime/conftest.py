@@ -113,7 +113,7 @@ _HIP_SAMPLES_SUBTREE = "projects/hip-tests/samples"
 # ekondis/mixbench mixed compute/memory throughput microbenchmark.
 # Cloned at runtime (never vendored) at a pinned commit; ROCM_TEST_MIXBENCH_REF overrides it.
 _MIXBENCH_URL = "https://github.com/ekondis/mixbench.git"
-_MIXBENCH_REF = os.environ.get("ROCM_TEST_MIXBENCH_REF", "e08a88bd367a1309f0c052dbfa40f02e659f49d2")
+_MIXBENCH_REF = os.environ.get("ROCM_TEST_MIXBENCH_REF", "06297d6b4882729079fef586407e3ff7ecba437b")
 
 
 @pytest.fixture(scope="session")
