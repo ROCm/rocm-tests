@@ -313,9 +313,7 @@ def judge(
     if value_fits:
         # In range for this API, so an overflow diagnostic is wrong whatever the case expected.
         if parsed.overflow_arg:
-            return done(
-                "UNEXPECTED_REJECT", f"overflow diagnostic fired for {parsed.overflow_arg}, which fits int32"
-            )
+            return done("UNEXPECTED_REJECT", f"overflow diagnostic fired for {parsed.overflow_arg}, which fits int32")
         if expect == "accept":
             return done("UNEXPECTED_REJECT", "no row and no overflow diagnostic for a case that must be accepted")
         return done("REJECTED_AT_BOUNDARY", "rejected without the overflow diagnostic; value fits int32")
