@@ -48,6 +48,7 @@ import pytest
 _ALL_SCENARIOS = ("A", "B", "C", "D")
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize(
     ("dq_mode", "scenario"),
@@ -56,15 +57,18 @@ _ALL_SCENARIOS = ("A", "B", "C", "D")
 )
 def test_hwq_heuristic(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     hwq_heuristic_binary: str,
     dq_mode: int,
     scenario: str,
 ):
     """Validate HIP queue-selection heuristic for the given queue mode and scenario."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} DEBUG_HIP_DYNAMIC_QUEUES={dq_mode} " f"{hwq_heuristic_binary} --scenario={scenario}"
+        binary_cmd(
+            hwq_heuristic_binary,
+            f"--scenario={scenario}",
+            env={"DEBUG_HIP_DYNAMIC_QUEUES": str(dq_mode)},
+        )
     )
     label = f"hwq_heuristic mode {dq_mode} scenario {scenario}"
     assert result.ok, (
