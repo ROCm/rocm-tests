@@ -63,7 +63,6 @@ _PRECONDITION_EXIT = 2
 pytestmark = [
     pytest.mark.hw.multi_gpu,
     pytest.mark.gpu_count("all"),
-    pytest.mark.xdist_group("partition_gemm_autotune"),
 ]
 
 
