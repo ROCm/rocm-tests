@@ -149,6 +149,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # Partition GEMM autotune. Switches the node's compute mode and runs GEMM tuning on every
+    # slice, so it runs weekly rather than nightly. The test module overrides hw.gpu with
+    # hw.multi_gpu + gpu_count("all").
+    "tests/e2e/hip_runtime/partition_gemm_autotune": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.weekly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # hipFile (GPU direct storage) system suites, built on the shared harness in
     # tests/e2e/hipFile/common. Weekly cadence: the storage scenarios wipe the NVMe
     # drives an operator lists and are marked gpu_state.mutating per test function.
