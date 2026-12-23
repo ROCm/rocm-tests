@@ -1,0 +1,20 @@
+[1148318.128699] amdgpu 0000:f5:00.0: GPU reset begin!. Source:  5
+[1148318.813525] amdgpu 0000:65:00.0: MODE1 reset
+[1148318.813540] amdgpu 0000:f5:00.0: GPU mode1 reset
+[1148318.817418] amdgpu 0000:f5:00.0: GPU smu mode1 reset
+[1148325.360118] amdgpu 0000:f5:00.0: GPU reset succeeded, trying to resume
+[1148325.384938] amdgpu 0000:f5:00.0: VRAM is lost due to GPU reset!
+[1148351.359783] amdgpu 0000:05:00.0: GPU reset(1) succeeded!
+[  812.113372] amdgpu 0000:03:00.0: amdgpu: GPU fault detected: 146 0x0c80480c for process rccl_health_ran pid 4242 thread rccl_health_ran pid 4242
+[  812.113380] amdgpu 0000:03:00.0: amdgpu:   VM_CONTEXT1_PROTECTION_FAULT_ADDR   0x00001000
+[  812.113390] amdgpu 0000:03:00.0: amdgpu: [gfxhub] page fault (src_id:0 ring:24 vmid:8 pasid:32770, for process rccl_health_ran pid 4242 thread rccl_health_ran pid 4242)
+[  812.113400] amdgpu 0000:03:00.0: amdgpu: VM_L2_PROTECTION_FAULT_STATUS:0x00801031
+[  813.201114] [drm:amdgpu_job_timedout [amdgpu]] *ERROR* ring gfx_0.0.0 timeout, signaled seq=1024, emitted seq=1026
+[  814.000001] amdgpu: HW Exception by GPU node-1 (agent ID: 0x0) reset cause: Unknown
+[  814.000010] amdgpu 0000:03:00.0: amdgpu: uncorrectable hardware error(ERREVENT_ATHUB_INTERRUPT) detected!
+[  814.100001] amdgpu 0000:03:00.0: amdgpu:   MORE_FAULTS: 0x1
+[  814.100002] ih_fifo overflow on IH ring 0
+[  814.100003] kfd kfd: amdgpu: Interrupt ring overflow, dropping interrupt 4
+[  814.100004] amdgpu 0000:03:00.0: amdgpu: IH ring buffer overflow (0x00083E00, 0x00003F00, 0x00003E20)
+[  814.100005] Memory Fault Error on GPU node-1 for process gpu_steady_work pid 4242
+[  814.100006] sdma_v4_4_2: SDMA0 fault on ring sdma0.0

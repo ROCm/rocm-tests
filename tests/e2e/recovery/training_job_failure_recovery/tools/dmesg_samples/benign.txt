@@ -1,0 +1,9 @@
+[1157767.101040] amdgpu 0000:95:00.0: renderD186 partition 2 not valid!
+[1148325.369533] amdgpu 0000:f5:00.0: [drm] PCIE GART of 512M enabled.
+[1148327.667274] amdgpu 0000:f5:00.0: SMU is resuming...
+[1148327.678327] amdgpu 0000:f5:00.0: SMU is resumed successfully!
+[1148327.775701] amdgpu 0000:f5:00.0: ring comp_0.1.0.0 uses VM inv eng 0 on hub 0
+[   13.001234] [drm] Initialized amdgpu 3.64.0 20150101 for 0000:03:00.0 on minor 1
+[   13.003456] amdgpu 0000:03:00.0: amdgpu: RAS INFO: ras initialized successfully, hardware ability[0x0] ras_mask[0x0]
+[   13.006789] kfd kfd: amdgpu: added device 1002:7480
+[  900.930000] nvme 0000:01:00.0: AMD-Vi: Event logged [IO_PAGE_FAULT domain=0x0000 address=0x1000 flags=0x0000]
