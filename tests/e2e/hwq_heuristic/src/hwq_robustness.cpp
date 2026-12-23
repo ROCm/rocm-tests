@@ -24,6 +24,12 @@ THE SOFTWARE.
 #include <string>
 #include <vector>
 
+#ifdef _WIN32
+#define NOMINMAX
+#include <windows.h>
+#include <psapi.h>
+#endif
+
 __global__ void stress_kernel(float *a, int n, int iters) {
   int i = blockIdx.x * blockDim.x + threadIdx.x;
   if (i >= n) return;
@@ -32,7 +38,13 @@ __global__ void stress_kernel(float *a, int n, int iters) {
   a[i] = x;
 }
 
+// Resident set size of this process in kB, or -1 when it cannot be read.
 static long parse_vm_rss_kb() {
+#ifdef _WIN32
+  PROCESS_MEMORY_COUNTERS pmc{};
+  if (!GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) return -1;
+  return static_cast<long>(pmc.WorkingSetSize / 1024);
+#else
   std::ifstream f("/proc/self/status");
   std::string line;
   while (std::getline(f, line)) {
@@ -46,6 +58,7 @@ static long parse_vm_rss_kb() {
     }
   }
   return -1;
+#endif
 }
 
 int main(int argc, char **argv) {

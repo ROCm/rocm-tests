@@ -22,21 +22,20 @@ import pytest
 
 def _run_per_device_independence(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     binary: str,
     *,
     gpu_count: int,
     p2p: bool,
 ) -> None:
     """Run the per-device independence binary for a specific visible GPU count."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     p2p_arg = " --p2p" if p2p else ""
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld}"
-        f" DEBUG_HIP_DYNAMIC_QUEUES=2"
-        f" {binary}"
-        f" --gpus={gpu_count} --streams=8"
-        f"{p2p_arg}",
+        binary_cmd(
+            binary,
+            f"--gpus={gpu_count} --streams=8{p2p_arg}",
+            env={"DEBUG_HIP_DYNAMIC_QUEUES": "2"},
+        ),
         timeout=300.0,
     )
     assert result.ok, (
@@ -63,16 +62,17 @@ def _run_per_device_independence(
             )
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 def test_hwq_per_device_independence_single_gpu(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     hwq_per_device_independence_binary: str,
 ):
     """Run the single-GPU per-device queue independence variant."""
     _run_per_device_independence(
         target_executor,
-        ld_path,
+        binary_cmd,
         hwq_per_device_independence_binary,
         gpu_count=1,
         p2p=False,
@@ -84,14 +84,14 @@ def test_hwq_per_device_independence_single_gpu(
 @pytest.mark.runtime.medium
 def test_hwq_per_device_independence_two_gpu_p2p(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     requested_gpu_count: int,
     hwq_per_device_independence_binary: str,
 ):
     """Run the 2-GPU queue independence variant with peer copy exercised."""
     _run_per_device_independence(
         target_executor,
-        ld_path,
+        binary_cmd,
         hwq_per_device_independence_binary,
         gpu_count=requested_gpu_count,
         p2p=True,
@@ -104,14 +104,14 @@ def test_hwq_per_device_independence_two_gpu_p2p(
 @pytest.mark.runtime.medium
 def test_hwq_per_device_independence_eight_gpu_p2p(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     requested_gpu_count: int,
     hwq_per_device_independence_binary: str,
 ):
     """Run the 8-GPU queue independence variant with peer copy exercised."""
     _run_per_device_independence(
         target_executor,
-        ld_path,
+        binary_cmd,
         hwq_per_device_independence_binary,
         gpu_count=requested_gpu_count,
         p2p=True,

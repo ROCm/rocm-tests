@@ -30,12 +30,13 @@ runtime.fast is declared explicitly.
 import pytest
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 @pytest.mark.retry(count=1)
 @pytest.mark.parametrize("dq_mode", [0, 1, 2])
 def test_hwq_compute_copy_overlap(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     hwq_compute_copy_overlap_binary: str,
     dq_mode: int,
 ):
@@ -44,12 +45,12 @@ def test_hwq_compute_copy_overlap(
     Uses --check-overlap to make pass/fail deterministic: fails if
     t_mixed >= t_compute + t_copy (i.e., operations are not truly overlapping).
     """
-    ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld}"
-        f" DEBUG_HIP_DYNAMIC_QUEUES={dq_mode}"
-        f" {hwq_compute_copy_overlap_binary}"
-        f" --compute-streams=4 --copy-streams=4 --check-overlap"
+        binary_cmd(
+            hwq_compute_copy_overlap_binary,
+            "--compute-streams=4 --copy-streams=4 --check-overlap",
+            env={"DEBUG_HIP_DYNAMIC_QUEUES": str(dq_mode)},
+        )
     )
     assert result.ok, (
         f"hwq_compute_copy_overlap dq_mode={dq_mode} failed"
