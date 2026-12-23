@@ -446,6 +446,16 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # Omnistat 1.16 extras system tests: live RCCL/kernel tracing, device masking,
+    # job-dashboard PromQL queries, and allowed_ips enforcement.
+    # runtime.* and hw.multi_gpu / gpu_count(2) are set per test function.
+    "tests/e2e/system_tools/omnistat": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # System tools (rocminfo, amd-smi, etc.): validate ROCm stack enumeration and diagnostics.
     "tests/e2e/system_tools": [
         "hw.gpu",
