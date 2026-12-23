@@ -154,6 +154,7 @@ def _summary_failures(text: str) -> list[str]:
     return failed
 
 
+@pytest.mark.usefixtures("rvs_single_gpu_arch")
 @pytest.mark.hw.gpu
 @pytest.mark.gpu_count(1)
 @pytest.mark.runtime.fast
