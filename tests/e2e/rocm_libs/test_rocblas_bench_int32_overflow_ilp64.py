@@ -65,7 +65,7 @@ def test_customer_command_accepted_with_api_1(rocblas_bench):
 
 @pytest.mark.runtime.medium
 @pytest.mark.os.both
-@pytest.mark.parametrize("trans", ("N", "T"))
+@pytest.mark.parametrize("trans", ["N", "T"])
 def test_gemv_accepts_large_dimension(rocblas_bench, trans: str):
     """``gemv --api 1`` accepts ``n`` past ``INT32_MAX`` at precision ``s``."""
     rocblas_bench.require_fit("gemv", "s", m=_GEMV_M, n=_GEMV_N)
@@ -109,7 +109,7 @@ def _error_columns(text: str) -> dict[str, str]:
             for candidate in lines[i + 1 :]:
                 values = [c.strip() for c in candidate.split(",")]
                 if len(values) == len(header):
-                    return {name: val for name, val in zip(header, values) if "error" in name}
+                    return {name: val for name, val in zip(header, values, strict=True) if "error" in name}
             break
     return {}
 

@@ -47,10 +47,12 @@ def _run_dot(rocblas_bench, precision: str, n: int, api: int) -> None:
     text = rocblas_bench.run(f"{api_args}-f dot -r {precision} -n {n} -i {_PERF_ITERS} -j {_PERF_COLD}")
     verdict = rocblas_bench.judge(text, "dot", precision, "accept", n=n, api=api)
     rocblas_bench.assert_ok(verdict)
-    assert _is_number(verdict.gbps) and _is_number(verdict.gflops), (
+    parse_msg = (
         f"{verdict}: row accepted but rocblas-GB/s or rocblas-Gflops did not parse as a number "
         f"(gbps={verdict.gbps!r}, gflops={verdict.gflops!r})"
     )
+    assert _is_number(verdict.gbps), parse_msg
+    assert _is_number(verdict.gflops), parse_msg
 
 
 @pytest.mark.runtime.fast

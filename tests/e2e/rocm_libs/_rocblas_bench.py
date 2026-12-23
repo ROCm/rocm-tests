@@ -16,12 +16,11 @@ Nothing here talks to a GPU; it only reads text.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import logging
 import math
 import os
 import re
-from dataclasses import dataclass, field
-from typing import Optional
 
 import pytest
 
@@ -79,13 +78,13 @@ VERDICTS_SKIP = frozenset({"SKIPPED_VRAM"})
 class Parsed:
     """What was found in one captured rocblas-bench run."""
 
-    row: Optional[dict[str, str]] = None
-    overflow_arg: Optional[str] = None
+    row: dict[str, str] | None = None
+    overflow_arg: str | None = None
     api_hint: bool = False
-    skip_marker: Optional[str] = None
-    crash_marker: Optional[str] = None
+    skip_marker: str | None = None
+    crash_marker: str | None = None
 
-    def echo(self, key: str) -> Optional[str]:
+    def echo(self, key: str) -> str | None:
         if self.row is None:
             return None
         for k, v in self.row.items():
@@ -93,7 +92,7 @@ class Parsed:
                 return v.strip()
         return None
 
-    def numeric(self, key: str) -> Optional[float]:
+    def numeric(self, key: str) -> float | None:
         v = self.echo(key)
         if v is None or v == "":
             return None
@@ -130,13 +129,13 @@ def parse_output(text: str) -> Parsed:
                 row_cols = [c.strip() for c in candidate.split(",")]
                 if len(row_cols) != len(header_cols):
                     continue
-                out.row = dict(zip(header_cols, row_cols))
+                out.row = dict(zip(header_cols, row_cols, strict=True))
                 break
             break
     return out
 
 
-def parse_vram_gib(text: str) -> Optional[float]:
+def parse_vram_gib(text: str) -> float | None:
     """Return the device memory in GiB from the startup banner, or ``None``."""
     match = _VRAM_LINE_RE.search(text)
     if not match:
@@ -145,7 +144,7 @@ def parse_vram_gib(text: str) -> Optional[float]:
     return float(match.group(1)) * 1e9 / (1024**3)
 
 
-def element_counts(routine: str, n: Optional[int], m: Optional[int], k: Optional[int]) -> tuple[int, int]:
+def element_counts(routine: str, n: int | None, m: int | None, k: int | None) -> tuple[int, int]:
     """Return ``(elements_moved, flops)`` for the routine's working set."""
     if routine == "dot":
         assert n is not None
@@ -154,10 +153,13 @@ def element_counts(routine: str, n: Optional[int], m: Optional[int], k: Optional
         assert n is not None
         return 3 * n, 2 * n
     if routine == "gemv":
-        assert m is not None and n is not None
+        assert m is not None
+        assert n is not None
         return (m * n + m + n), 2 * m * n
     if routine == "gemm":
-        assert m is not None and n is not None and k is not None
+        assert m is not None
+        assert n is not None
+        assert k is not None
         return (m * k + k * n + m * n), 2 * m * n * k
     raise ValueError(f"unknown routine: {routine}")
 
@@ -176,7 +178,7 @@ def _gflops_ceiling(peak_gflops: float, gbs_ceiling: float, working_set_bytes: i
     return (flops / float(working_set_bytes)) * gbs_ceiling
 
 
-def _bad_metric(value: Optional[float], echoed: Optional[str], require_positive: bool = False) -> bool:
+def _bad_metric(value: float | None, echoed: str | None, require_positive: bool = False) -> bool:
     """True when a metric column is present but missing, non-finite or out of range.
 
     A column the routine's CSV simply lacks (gemm has no GB/s column) is not a defect.
@@ -188,7 +190,7 @@ def _bad_metric(value: Optional[float], echoed: Optional[str], require_positive:
     return value <= 0 if require_positive else value < 0
 
 
-def _fits_int32(api: int, *values: Optional[int]) -> bool:
+def _fits_int32(api: int, *values: int | None) -> bool:
     if api != 0:
         return True
     return all(v is None or INT32_MIN <= v <= INT32_MAX for v in values)
@@ -217,17 +219,17 @@ class Verdict:
         return f"{self.verdict}: {self.detail}"
 
 
-def judge(
+def judge(  # noqa: C901
     text: str,
     routine: str,
     precision: str,
     expect: str,
     *,
-    n: Optional[int] = None,
-    m: Optional[int] = None,
-    k: Optional[int] = None,
+    n: int | None = None,
+    m: int | None = None,
+    k: int | None = None,
     api: int = 0,
-    expect_arg: Optional[str] = None,
+    expect_arg: str | None = None,
     hbm_peak_gbs: float = _DEFAULT_HBM_PEAK_GBS,
     peak_gflops: float = _DEFAULT_PEAK_GFLOPS,
     consistency_tol: float = 0.05,
@@ -363,7 +365,7 @@ def host_available_gib(executor) -> float:
 class RocblasBench:
     """Runs ``rocblas-bench`` on the target and judges the output."""
 
-    def __init__(self, target_executor, binary_cmd, binary: str, gpu_arch: Optional[str]) -> None:
+    def __init__(self, target_executor, binary_cmd, binary: str, gpu_arch: str | None) -> None:
         self._executor = target_executor
         self._binary_cmd = binary_cmd
         self._binary = binary
@@ -371,7 +373,7 @@ class RocblasBench:
         self.hbm_peak_gbs = _HBM_PEAK_GBS.get(arch, _DEFAULT_HBM_PEAK_GBS)
         self.peak_gflops = _DEFAULT_PEAK_GFLOPS
         self.require_big_mem = os.environ.get("ROCM_TEST_REQUIRE_BIG_MEM", "0") == "1"
-        self._device_gib: Optional[float] = None
+        self._device_gib: float | None = None
 
     def run(self, args: str, timeout: float = 900.0) -> str:
         """Run one bench command and return its stdout and stderr together."""
@@ -394,9 +396,9 @@ class RocblasBench:
         routine: str,
         precision: str,
         *,
-        n: Optional[int] = None,
-        m: Optional[int] = None,
-        k: Optional[int] = None,
+        n: int | None = None,
+        m: int | None = None,
+        k: int | None = None,
         overhead_gib: float = 2.0,
     ) -> None:
         """Skip (or fail, with ``ROCM_TEST_REQUIRE_BIG_MEM=1``) when the case does not fit device or host memory."""
