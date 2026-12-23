@@ -17,10 +17,12 @@ from __future__ import annotations
 import logging
 import os
 import pathlib
+import re
 import shlex
 
 import pytest
 
+from framework.executors.local_executor import run_cmd_get_stdout_stderr
 from tests.common.gpu_pci_map import (
     ConfDirUnresolvedError,
     conf_filename_for,
@@ -30,7 +32,6 @@ from tests.common.rvs import (
     binary_conf_root,
     build_rvs_env,
     build_rvs_from_source,
-    detect_gfx_arch,
     detect_rvs_device_key,
     find_rvs_binary,
 )
@@ -46,6 +47,7 @@ _RVS_REF = os.environ.get("ROCM_TEST_RVS_REF", "master")
 _SINGLE_GPU_ARCHS = frozenset(
     {"gfx906", "gfx908", "gfx90a", "gfx942", "gfx950", "gfx1030", "gfx1100", "gfx1101", "gfx1200", "gfx1201"}
 )
+_GFX_RE = re.compile(r"\b(gfx[0-9a-f]+)\b", re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------------
@@ -137,6 +139,17 @@ def _locate_under_roots(search_roots: list[pathlib.Path], parts: tuple[str, ...]
             logger.debug("Resolved %s case-insensitively to %s", root.joinpath(*parts), candidate)
             return str(candidate)
     return None
+
+
+def _detect_gfx_arch(rock_dir: str, ld_library_path: str, cmake_executor=None) -> tuple[str | None, str]:
+    """Return the GPU arch rocminfo reports (such as ``gfx950``), or ``None``, and rocminfo's output."""
+    cmd = f"env LD_LIBRARY_PATH={shlex.quote(ld_library_path)} {shlex.quote(f'{rock_dir}/bin/rocminfo')}"
+    if cmake_executor is not None:
+        output = cmake_executor.run(cmd).stdout or ""
+    else:
+        _rc, output, _stderr = run_cmd_get_stdout_stderr("bash", "-c", cmd, timeout=120, quiet=True)
+    match = _GFX_RE.search(output or "")
+    return (match.group(1).lower() if match else None), output or ""
 
 
 def _detect_gpu_conf_dir(cmake_executor=None) -> str:
@@ -356,7 +369,7 @@ def gpu_conf_dir(cmake_executor) -> str:
 @pytest.fixture(scope="session")
 def rvs_single_gpu_arch(cmake_executor, rock_dir: str, ld_path: dict) -> str:
     """Return the GPU arch; skip on a family the RVS qualification matrix does not cover."""
-    gfx, output = detect_gfx_arch(rock_dir, ld_path.get("LD_LIBRARY_PATH", ""), cmake_executor)
+    gfx, output = _detect_gfx_arch(rock_dir, ld_path.get("LD_LIBRARY_PATH", ""), cmake_executor)
     if gfx is None:
         pytest.fail(f"rocminfo under {rock_dir} reported no GPU arch:\n{output[-1500:]}")
     if gfx not in _SINGLE_GPU_ARCHS:
