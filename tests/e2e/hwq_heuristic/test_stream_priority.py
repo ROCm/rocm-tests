@@ -20,11 +20,11 @@ runtime.fast is declared explicitly.
 import pytest
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
-def test_stream_priority_semantics(target_executor, ld_path: dict, hwq_stream_priority_binary: str):
+def test_stream_priority_semantics(target_executor, binary_cmd, hwq_stream_priority_binary: str):
     """Queue heuristic preserves requested HIP stream priorities."""
-    ld = ld_path["LD_LIBRARY_PATH"]
-    result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {hwq_stream_priority_binary}")
+    result = target_executor.run(binary_cmd(hwq_stream_priority_binary))
     assert result.ok, (
         f"hwq_stream_priority (semantics) failed (exit={result.exit_code}):\n"
         f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
@@ -33,12 +33,12 @@ def test_stream_priority_semantics(target_executor, ld_path: dict, hwq_stream_pr
     assert "hwq_stream_priority: PASSED" in result.stdout, f"missing PASSED sentinel:\n{result.stdout[:2000]}"
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
-def test_stream_priority_ignore_override(target_executor, ld_path: dict, hwq_stream_priority_binary: str):
+def test_stream_priority_ignore_override(target_executor, binary_cmd, hwq_stream_priority_binary: str):
     """DEBUG_HIP_IGNORE_STREAM_PRIORITY override is honored without breaking execution."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld} DEBUG_HIP_IGNORE_STREAM_PRIORITY=1 {hwq_stream_priority_binary} --ignore"
+        binary_cmd(hwq_stream_priority_binary, "--ignore", env={"DEBUG_HIP_IGNORE_STREAM_PRIORITY": "1"})
     )
     assert result.ok, (
         f"hwq_stream_priority (ignore) failed (exit={result.exit_code}):\n"
