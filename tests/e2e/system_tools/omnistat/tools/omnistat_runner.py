@@ -181,9 +181,14 @@ def _extract_vm(root: Path, tgz: Path) -> Path:
     if dest.is_file() and dest.stat().st_size > 1000:
         return dest
     with tarfile.open(tgz) as archive:
-        archive.extractall(root)
-    if not dest.is_file():
-        raise FailTestError(f"{tgz} missing victoria-metrics-prod")
+        member = next((m for m in archive.getmembers() if m.isfile() and Path(m.name).name == dest.name), None)
+        if member is None:
+            raise FailTestError(f"{tgz} missing {dest.name}")
+        extracted = archive.extractfile(member)
+        if extracted is None:
+            raise FailTestError(f"could not read {dest.name} from {tgz}")
+        with extracted, dest.open("wb") as out:
+            shutil.copyfileobj(extracted, out)
     dest.chmod(0o755)
     return dest
 
@@ -248,7 +253,7 @@ def _require_gpu_rccl(rocm: Path, env: dict[str, str]) -> Path:
 
 def _free_port() -> int:
     with socket.socket() as sock:
-        sock.bind(("0.0.0.0", 0))
+        sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
 
 
