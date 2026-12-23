@@ -12,16 +12,42 @@ from __future__ import annotations
 
 import logging
 import pathlib
+import re
 import shlex
 
 import pytest
 
+from framework.executors.local_executor import run_cmd_get_stdout_stderr
 from tests.common.gpu_pci_map import ConfDirUnresolvedError, detect_device_key
 from tests.common.rvs_config_map import conf_dir_for_module, covers_module, device_name, is_known_device
 
 logger = logging.getLogger(__name__)
 
 RVS_DEBUG_LEVEL = 3
+
+_GFX_RE = re.compile(r"\b(gfx[0-9a-f]+)\b", re.IGNORECASE)
+
+
+def detect_gfx_arch(rock_dir: str, ld_library_path: str, executor=None) -> tuple[str | None, str]:
+    """Return the GPU arch rocminfo reports (such as ``gfx950``) and rocminfo's output.
+
+    The arch is ``None`` when rocminfo could not run or reported no GPU agent.
+
+    Args:
+        rock_dir: ROCm install prefix that holds ``bin/rocminfo``.
+        ld_library_path: ``LD_LIBRARY_PATH`` for the ROCm libraries.
+        executor: Remote executor; ``None`` means local.
+
+    Returns:
+        ``(arch, output)``.
+    """
+    cmd = f"env LD_LIBRARY_PATH={shlex.quote(ld_library_path)} {shlex.quote(f'{rock_dir}/bin/rocminfo')}"
+    if executor is not None:
+        output = executor.run(cmd).stdout or ""
+    else:
+        _rc, output, _stderr = run_cmd_get_stdout_stderr("bash", "-c", cmd, timeout=120, quiet=True)
+    match = _GFX_RE.search(output or "")
+    return (match.group(1).lower() if match else None), output or ""
 
 
 def run_rvs(executor, rvs_env: str, binary: str, conf_path: str, timeout: float, label: str) -> tuple[str, int]:

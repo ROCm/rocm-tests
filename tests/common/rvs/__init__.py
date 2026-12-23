@@ -13,6 +13,7 @@ Public surface:
     - :func:`run_rvs` — execute one RVS config, return ``(output, exit_code)``.
     - :func:`resolve_conf_dir` — look up the qualification-matrix conf directory for a module.
     - :func:`detect_rvs_device_key` — detect the GPU key used by the matrix.
+    - :func:`detect_gfx_arch` — read the GPU arch from rocminfo.
     - :func:`binary_conf_root` — derive the ``conf`` tree path from the binary location.
     - :func:`build_rvs_env` — construct the ``env VAR=...`` prefix for ``rvs`` invocations.
 """
@@ -20,12 +21,20 @@ Public surface:
 from __future__ import annotations
 
 from .installer import build_rvs_from_source, ensure_rvs_runtime, find_rvs_binary
-from .runner import binary_conf_root, build_rvs_env, detect_rvs_device_key, resolve_conf_dir, run_rvs
+from .runner import (
+    binary_conf_root,
+    build_rvs_env,
+    detect_gfx_arch,
+    detect_rvs_device_key,
+    resolve_conf_dir,
+    run_rvs,
+)
 
 __all__ = [
     "binary_conf_root",
     "build_rvs_env",
     "build_rvs_from_source",
+    "detect_gfx_arch",
     "detect_rvs_device_key",
     "ensure_rvs_runtime",
     "find_rvs_binary",

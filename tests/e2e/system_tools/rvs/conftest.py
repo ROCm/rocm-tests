@@ -17,7 +17,6 @@ from __future__ import annotations
 import logging
 import os
 import pathlib
-import re
 import shlex
 
 import pytest
@@ -31,6 +30,7 @@ from tests.common.rvs import (
     binary_conf_root,
     build_rvs_env,
     build_rvs_from_source,
+    detect_gfx_arch,
     detect_rvs_device_key,
     find_rvs_binary,
 )
@@ -46,7 +46,6 @@ _RVS_REF = os.environ.get("ROCM_TEST_RVS_REF", "master")
 _SINGLE_GPU_ARCHS = frozenset(
     {"gfx906", "gfx908", "gfx90a", "gfx942", "gfx950", "gfx1030", "gfx1100", "gfx1101", "gfx1200", "gfx1201"}
 )
-_GFX_RE = re.compile(r"\b(gfx[0-9a-f]+)\b", re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------------
@@ -357,14 +356,9 @@ def gpu_conf_dir(cmake_executor) -> str:
 @pytest.fixture(scope="session")
 def rvs_single_gpu_arch(cmake_executor, rock_dir: str, ld_path: dict) -> str:
     """Return the GPU arch; skip on a family the RVS qualification matrix does not cover."""
-    lib_path = shlex.quote(ld_path.get("LD_LIBRARY_PATH", ""))
-    rocminfo = shlex.quote(f"{rock_dir}/bin/rocminfo")
-    result = cmake_executor.run(f"env LD_LIBRARY_PATH={lib_path} {rocminfo}")
-    match = _GFX_RE.search(result.stdout or "")
-    if not result.ok or match is None:
-        output = (result.stderr or result.stdout or "")[-1500:]
-        pytest.fail(f"rocminfo reported no GPU arch (exit {result.exit_code}):\n{output}")
-    gfx = match.group(1).lower()
+    gfx, output = detect_gfx_arch(rock_dir, ld_path.get("LD_LIBRARY_PATH", ""), cmake_executor)
+    if gfx is None:
+        pytest.fail(f"rocminfo under {rock_dir} reported no GPU arch:\n{output[-1500:]}")
     if gfx not in _SINGLE_GPU_ARCHS:
         pytest.skip(f"RVS has no qualified config for {gfx}; it covers {', '.join(sorted(_SINGLE_GPU_ARCHS))}")
     return gfx
