@@ -35,6 +35,9 @@ only the required target rather than compiling unrelated HIP runtime binaries:
 - ``mixbench_hip_binary`` — clones ekondis/mixbench and builds ``mixbench-hip``
   (mixed compute/memory throughput microbenchmark; the upstream CMake project
   selects the HIP compiler itself, so no ``--gpu-arch`` is forwarded).
+- ``hip_xnack_build`` — factory that compiles ``bit_extract`` for every
+  xnack/sramecc target id of a gfx id, a binary plus ``-S`` assembly per
+  variant (the caller passes the gfx id, so ``--gpu-arch`` is not used).
 
 Build output layout::
 
@@ -54,6 +57,7 @@ Build output layout::
     output/test-binaries/hip_runtime/hip_samples/1_Utils_hipInfo/build/hipInfo
     output/test-binaries/hip_runtime/mps/rock_mps_test
     output/test-binaries/hip_runtime/mixbench/build/mixbench-hip
+    output/test-binaries/hip_runtime/xnack/<gfx_id>/{XANY,XON,...,SOFFXOFF}{,.s}
 """
 
 from __future__ import annotations
@@ -85,6 +89,21 @@ _IPC_MODULE_LOAD_SRC_DIR = "tests/e2e/hip_runtime/src/ipc_module_load"
 _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
 _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
+_XNACK_SRC = "tests/e2e/hip_runtime/src/xnack/bit_extract.cpp"
+_MLP_REQUEST_SERVER_SRC = "tests/e2e/hip_runtime/src/mlp_request_server.cpp"
+
+# Target-id features per bit_extract variant; XANY is built for the plain gfx id.
+_XNACK_VARIANTS = {
+    "XANY": "",
+    "XON": "xnack+",
+    "XOFF": "xnack-",
+    "SON": "sramecc+",
+    "SOFF": "sramecc-",
+    "SONXON": "sramecc+:xnack+",
+    "SONXOFF": "sramecc+:xnack-",
+    "SOFFXON": "sramecc-:xnack+",
+    "SOFFXOFF": "sramecc-:xnack-",
+}
 
 # HIP samples: rocm-systems projects/hip-tests/samples, cloned at runtime (never
 # vendored) at the commit the installed ROCm was built from.
@@ -190,6 +209,50 @@ def hip_invalid_codeobject_load_binary(_hip_host_cmake_build_dir: str, built_bin
         os.path.join(_hip_host_cmake_build_dir, "hip_invalid_codeobject_load_test" + _EXE),
         "hip_invalid_codeobject_load_test",
     )
+
+
+@pytest.fixture(scope="session")
+def _hip_invalid_codeobject_load_cache() -> dict:
+    return {}
+
+
+@pytest.fixture
+def hip_invalid_codeobject_load_run(
+    target_executor,
+    binary_cmd,
+    rock_dir: str,
+    hip_invalid_codeobject_load_binary: str,
+    _hip_invalid_codeobject_load_cache: dict,
+) -> dict:
+    """Run every sub-test in one process; the result is cached per worker process for the session.
+
+    Returns ``cases`` (case name -> its stdout lines, from its ``[RUN ]`` line
+    up to the next one), ``failures`` (the ``FAIL:`` lines from stderr), and
+    ``exit_code``.
+    """
+    if not _hip_invalid_codeobject_load_cache:
+        result = target_executor.run(
+            binary_cmd(hip_invalid_codeobject_load_binary, env={"ROCM_PATH": rock_dir}),
+        )
+        stdout, stderr = result.stdout or "", result.stderr or ""
+        logger.info(
+            "hip_invalid_codeobject_load_test exited %s\nstdout:\n%s\nstderr:\n%s", result.exit_code, stdout, stderr
+        )
+        cases: dict[str, list[str]] = {}
+        current = None
+        for line in stdout.splitlines():
+            line = line.strip()
+            if line.startswith("[RUN ]"):
+                current = line[len("[RUN ]") :].strip()
+                cases[current] = []
+            elif current is not None:
+                cases[current].append(line)
+        _hip_invalid_codeobject_load_cache.update(
+            cases=cases,
+            failures=[line.strip() for line in stderr.splitlines() if "FAIL:" in line],
+            exit_code=result.exit_code,
+        )
+    return _hip_invalid_codeobject_load_cache
 
 
 @pytest.fixture(scope="session")
@@ -515,6 +578,31 @@ def hip_device_count_binary(compile_binary) -> str:
 
 
 @pytest.fixture(scope="session")
+def capture_event_wait_probe_binary(compile_binary) -> str:
+    """Compile ``capture_event_wait_probe`` (HIP runtime API only; no ``--gpu-arch`` required)."""
+    return compile_binary(
+        src=f"{_SRC_DIR}/capture_event_wait_probe.cpp",
+        output_name="capture_event_wait_probe",
+        std="c++17",
+        subdir="hip_runtime",
+    )
+
+
+@pytest.fixture(scope="session")
+def mlp_request_server_binary(compile_binary, require_gpu_arch_for) -> str:
+    """Compile ``mlp_request_server`` (HIP stream capture / graph runtime test)."""
+    require_gpu_arch_for("hip_runtime/mlp_request_server")
+    return compile_binary(
+        src=_MLP_REQUEST_SERVER_SRC,
+        output_name="mlp_request_server",
+        std="c++17",
+        opt="-O2",
+        extra_flags=["-Wall", "-Wextra"],
+        subdir="hip_runtime/mlp_request_server",
+    )
+
+
+@pytest.fixture(scope="session")
 def _mixbench_repo(external_build, compiler_build_dir: str) -> str:
     """Clone ekondis/mixbench once per session; return the checkout path."""
     dest = pathlib.Path(compiler_build_dir) / "hip_runtime" / "mixbench"
@@ -629,3 +717,53 @@ def memory_cgroup_host(target_executor) -> MemoryCgroup:
     if available_kib < _CGROUP_MEM_MIN_AVAILABLE_KIB:
         pytest.skip(f"needs >= 32 GiB available host RAM (MemAvailable={available_kib} KiB)")
     return layout
+
+
+@dataclass(frozen=True)
+class XnackVariant:
+    """One ``bit_extract`` build for a single target id.
+
+    Attributes:
+        features: Target-id feature string such as ``sramecc+:xnack-``; empty for the plain gfx id.
+        binary:   Compiled executable.
+        assembly: ``-S`` output that carries the ``.amdgcn_target`` directive.
+    """
+
+    features: str
+    binary: str
+    assembly: str
+
+
+@pytest.fixture(scope="session")
+def hip_xnack_build(compile_binary):
+    """Return a factory that builds ``bit_extract`` for every xnack/sramecc target id of a gfx id.
+
+    ``_build(gfx_id)`` compiles each variant with ``--offload-arch=<gfx_id>[:<features>]
+    -fno-offload-lto``, once into a binary and once with ``-S`` into assembly, and returns
+    ``{variant: XnackVariant}``. Each gfx id builds into its own directory, so binaries for
+    one arch are never reused for another.
+    """
+
+    def _build(gfx_id: str) -> dict[str, XnackVariant]:
+        subdir = f"hip_runtime/xnack/{gfx_id}"
+        variants = {}
+        for name, features in _XNACK_VARIANTS.items():
+            target_id = f"{gfx_id}:{features}" if features else gfx_id
+            assembly = compile_binary(
+                src=_XNACK_SRC,
+                output_name=f"{name}.s",
+                arch=target_id,
+                extra_flags=["-S", "-Wno-everything", "-fno-offload-lto"],
+                subdir=subdir,
+            )
+            binary = compile_binary(
+                src=_XNACK_SRC,
+                output_name=name,
+                arch=target_id,
+                extra_flags=["-fno-offload-lto"],
+                subdir=subdir,
+            )
+            variants[name] = XnackVariant(features=features, binary=binary, assembly=assembly)
+        return variants
+
+    return _build

@@ -87,8 +87,9 @@ repository; only the pytest harness is checked in here.
 - Used by: `tests/e2e/hpc/rochpl/conftest.py` (cloned at test runtime; see `_ROCHPL_URL` in
   `tests/e2e/hpc/rochpl/conftest.py`).
 - Upstream: https://github.com/ROCm/rocHPL
-- License: MIT (see the `LICENSE` file in the upstream repository).
+- License: BSD 3-Clause (AMD modifications); original HPL core under BSD 4-Clause (see LICENSE file in the upstream repository).
 - Copyright (c) Advanced Micro Devices, Inc.
+- Original HPL Copyright (c) 2000-2008 University of Tennessee, Knoxville, Innovative Computing Laboratory.
 
 The rocHPL sources are fetched during test execution, built via its `install.sh` wrapper
 against an MPI runtime and rocBLAS, and run on AMD GPU hardware. No rocHPL source is
@@ -110,8 +111,8 @@ checked in here.
 
 ## hipFile
 
-- Used by: `tests/e2e/hipfile/` (cloned at runtime; see the `hipfile_install_prefix`
-  fixture in `tests/e2e/hipfile/conftest.py`).
+- Used by: `tests/e2e/hipFile/` (cloned at runtime; see the `hipfile_install_prefix`
+  fixture in `tests/e2e/hipFile/conftest.py`).
 - Upstream: https://github.com/ROCm/rocm-systems
 - Sparse subtree: `projects/hipfile` (ref `release/therock-10.2`, overridable via
   `ROCM_TEST_HIPFILE_REF`)
