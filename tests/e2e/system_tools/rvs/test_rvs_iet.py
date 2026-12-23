@@ -121,9 +121,8 @@ def _report_iet_metrics(verdicts: dict[tuple, bool], samples: list[tuple]) -> No
     )
 
 
-@pytest.mark.hw.gpu
-@pytest.mark.gpu_count(1)
-@pytest.mark.runtime.medium
+@pytest.mark.gpu_count("ALL")
+@pytest.mark.runtime.soak
 def test_rvs_iet(target_executor, rvs_binary, rvs_find_conf, gpu_conf_dir, rvs_env):
     """Every IET action must pass on every GPU, backed by usable power readings."""
     conf = rvs_find_conf(_CONF_NAME, gpu_conf_dir=gpu_conf_dir)

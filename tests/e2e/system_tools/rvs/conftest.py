@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import os
 import pathlib
+import re
 import shlex
 
 import pytest
@@ -39,6 +40,13 @@ logger = logging.getLogger(__name__)
 
 _RVS_REPO_URL = "https://github.com/ROCm/ROCmValidationSuite.git"
 _RVS_REF = os.environ.get("ROCM_TEST_RVS_REF", "master")
+
+# Released discrete GPU families in the RVS qualification matrix (rvs_config_mapping.csv).
+# APUs have no row there, so the single-GPU tests skip on them instead of failing setup.
+_SINGLE_GPU_ARCHS = frozenset(
+    {"gfx906", "gfx908", "gfx90a", "gfx942", "gfx950", "gfx1030", "gfx1100", "gfx1101", "gfx1200", "gfx1201"}
+)
+_GFX_RE = re.compile(r"\b(gfx[0-9a-f]+)\b", re.IGNORECASE)
 
 
 # ---------------------------------------------------------------------------
@@ -344,6 +352,22 @@ def rvs_binary(
 def gpu_conf_dir(cmake_executor) -> str:
     """Auto-detect GPU and return the matching RVS config directory name."""
     return _detect_gpu_conf_dir(cmake_executor)
+
+
+@pytest.fixture(scope="session")
+def rvs_single_gpu_arch(cmake_executor, rock_dir: str, ld_path: dict) -> str:
+    """Return the GPU arch; skip on a family the RVS qualification matrix does not cover."""
+    lib_path = shlex.quote(ld_path.get("LD_LIBRARY_PATH", ""))
+    rocminfo = shlex.quote(f"{rock_dir}/bin/rocminfo")
+    result = cmake_executor.run(f"env LD_LIBRARY_PATH={lib_path} {rocminfo}")
+    match = _GFX_RE.search(result.stdout or "")
+    if not result.ok or match is None:
+        output = (result.stderr or result.stdout or "")[-1500:]
+        pytest.fail(f"rocminfo reported no GPU arch (exit {result.exit_code}):\n{output}")
+    gfx = match.group(1).lower()
+    if gfx not in _SINGLE_GPU_ARCHS:
+        pytest.skip(f"RVS has no qualified config for {gfx}; it covers {', '.join(sorted(_SINGLE_GPU_ARCHS))}")
+    return gfx
 
 
 @pytest.fixture(scope="session")

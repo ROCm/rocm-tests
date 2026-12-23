@@ -143,8 +143,7 @@ def _report_pebb_metrics(samples: list[tuple], enumerated: dict[str, set[str]], 
     )
 
 
-@pytest.mark.hw.gpu
-@pytest.mark.gpu_count(1)
+@pytest.mark.gpu_count("ALL")
 @pytest.mark.runtime.medium
 def test_rvs_pebb(target_executor, rvs_binary, rvs_find_conf, gpu_conf_dir, rvs_env):
     """Every PEBB action must measure positive PCIe bandwidth across all GPUs."""

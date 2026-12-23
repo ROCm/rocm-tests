@@ -140,8 +140,7 @@ def _assert_actions_covered(executor, conf_path: str, conf: str, verdicts: dict[
     assert not missing, f"TST action(s) declared in {conf} produced no verdict: {', '.join(missing)}"
 
 
-@pytest.mark.hw.gpu
-@pytest.mark.gpu_count(1)
+@pytest.mark.gpu_count("ALL")
 @pytest.mark.runtime.medium
 def test_rvs_tst(target_executor, rvs_binary, rvs_find_conf, gpu_conf_dir, rvs_env, rock_dir, gpu_arch):
     """Every TST action must pass on every GPU, backed by usable temperature readings."""

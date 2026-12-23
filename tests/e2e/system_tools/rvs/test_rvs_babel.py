@@ -144,6 +144,7 @@ def _report_babel_metrics(rows: dict[str, dict[str, dict[str, float]]], expected
     )
 
 
+@pytest.mark.usefixtures("rvs_single_gpu_arch")
 @pytest.mark.hw.gpu
 @pytest.mark.gpu_count(1)
 @pytest.mark.runtime.medium
