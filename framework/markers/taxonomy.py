@@ -296,7 +296,7 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
     ],
     # Training-job failure recovery: OOM, DDP rank stall, idle-GPU reset and allocator
     # fragmentation under PyTorch. Weekly cadence (the reset scenario resets a GPU);
-    # hw.multi_gpu, gpu_count(2) and gpu_state.mutating are set per test function.
+    # hw.multi_gpu, gpu_count and gpu_state.mutating are set per test function.
     "tests/e2e/recovery/training_job_failure_recovery": [
         "hw.gpu",
         "layer.runtime",
