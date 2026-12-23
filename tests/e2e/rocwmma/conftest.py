@@ -10,7 +10,7 @@ import shlex
 
 import pytest
 
-_HIPRTC_GEMM_BINARY = "hipRTC_gemm"
+_HIPRTC_GEMM_BINARY = "hipRTC_gemm" + (".exe" if os.name == "nt" else "")
 
 
 @pytest.fixture(scope="session")

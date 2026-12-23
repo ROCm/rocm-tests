@@ -38,7 +38,7 @@ pre-fetches them.
 | Model | Revision | License | Used by |
 |---|---|---|---|
 | [bert-base-uncased](https://huggingface.co/google-bert/bert-base-uncased) | `86b5e0934494bd15c9632b12f734a8a67f723594` | Apache License 2.0 | `overhead/_case_hf_models.py`, `overhead/drivers/hf_bench.py` |
-| [TinyLlama/TinyLlama-1.1B-Chat-v1.0](https://huggingface.co/TinyLlama/TinyLlama-1.1B-Chat-v1.0) | `fe8a4ea1ffedaf415f4da2f062534de366a451e6` | Apache License 2.0 | `overhead/_case_hf_models.py`, `overhead/drivers/hf_bench.py` |
+| [TinyLlama/TinyLlama-1.1B-Chat-v1.0](https://huggingface.co/TinyLlama/TinyLlama-1.1B-Chat-v1.0) | `fe8a4ea1ffedaf415f4da2f062534de366a451e6` | Apache License 2.0 | `overhead/_case_hf_models.py`, `overhead/drivers/hf_bench.py`, `thirdpartytools/test_vllm_torch_profiler.py` |
 | [Qwen/Qwen2.5-0.5B-Instruct](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct) | `7ae557604adf67be50417f59c2c2f167def9a775` | Apache License 2.0 | `overhead/_case_vllm_prefill.py`, `overhead/_case_vllm_serving.py`, `overhead/drivers/vllm_prefill.py`, `overhead/drivers/vllm_serve.py`, `pytorch/drivers/vllm_check.py` |
 | [Qwen/Qwen2-7B](https://huggingface.co/Qwen/Qwen2-7B) (configuration only) | `453ed1575b739b5b03ce3758b23befdb0967f40e` | Apache License 2.0 | `overhead/_case_llm_fsdp.py`, `overhead/drivers/llm_fsdp.py`, `perturbation/_case_training_soak.py`, `perturbation/workloads/llm_soak.py` |
 | [Qwen/Qwen2-7B-Instruct](https://huggingface.co/Qwen/Qwen2-7B-Instruct) | `f2826a00ceef68f0f2b946d945ecc0477ce4450c` | Apache License 2.0 | `overhead/_case_vllm_replicas.py`, `perturbation/_case_vllm_attach_cycles.py` |

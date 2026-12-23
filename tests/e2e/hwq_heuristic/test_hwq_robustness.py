@@ -22,7 +22,7 @@ import pytest
 
 def _run_hwq_robustness(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     hwq_robustness_binary: str,
     *,
     duration: int,
@@ -30,12 +30,12 @@ def _run_hwq_robustness(
     timeout: float,
 ) -> None:
     """Run the HWQ robustness binary with dynamic queue mode enabled."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld}"
-        f" DEBUG_HIP_DYNAMIC_QUEUES=2"
-        f" {hwq_robustness_binary}"
-        f" --duration={duration} --phase-sec={phase_sec}",
+        binary_cmd(
+            hwq_robustness_binary,
+            f"--duration={duration} --phase-sec={phase_sec}",
+            env={"DEBUG_HIP_DYNAMIC_QUEUES": "2"},
+        ),
         timeout=timeout,
         stream=True,
     )
@@ -54,12 +54,13 @@ def _run_hwq_robustness(
     )
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
-def test_hwq_robustness_smoke(target_executor, ld_path: dict, hwq_robustness_binary: str):
+def test_hwq_robustness_smoke(target_executor, binary_cmd, hwq_robustness_binary: str):
     """Run the 60-second robustness smoke variant."""
     _run_hwq_robustness(
         target_executor,
-        ld_path,
+        binary_cmd,
         hwq_robustness_binary,
         duration=60,
         phase_sec=15,
@@ -67,13 +68,14 @@ def test_hwq_robustness_smoke(target_executor, ld_path: dict, hwq_robustness_bin
     )
 
 
+@pytest.mark.os.both
 @pytest.mark.ci.weekly
 @pytest.mark.runtime.soak
-def test_hwq_robustness_one_hour(target_executor, ld_path: dict, hwq_robustness_binary: str):
+def test_hwq_robustness_one_hour(target_executor, binary_cmd, hwq_robustness_binary: str):
     """Run the 1-hour robustness soak variant."""
     _run_hwq_robustness(
         target_executor,
-        ld_path,
+        binary_cmd,
         hwq_robustness_binary,
         duration=3600,
         phase_sec=600,
@@ -81,13 +83,14 @@ def test_hwq_robustness_one_hour(target_executor, ld_path: dict, hwq_robustness_
     )
 
 
+@pytest.mark.os.both
 @pytest.mark.ci.weekly
 @pytest.mark.runtime.soak
-def test_hwq_robustness_full_day(target_executor, ld_path: dict, hwq_robustness_binary: str):
+def test_hwq_robustness_full_day(target_executor, binary_cmd, hwq_robustness_binary: str):
     """Run the 24-hour robustness soak variant."""
     _run_hwq_robustness(
         target_executor,
-        ld_path,
+        binary_cmd,
         hwq_robustness_binary,
         duration=86400,
         phase_sec=600,
