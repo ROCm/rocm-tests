@@ -1,5 +1,6 @@
 // Copyright Advanced Micro Devices, Inc.
 // SPDX-License-Identifier: MIT
+// Adapted from hip-tests hipGraphCollapseCorrectness.cc and hipGraphPyFRCouette.cc (ROCm/rocm-systems, MIT).
 
 // Collapse correctness and throughput, on both gate paths.
 //
