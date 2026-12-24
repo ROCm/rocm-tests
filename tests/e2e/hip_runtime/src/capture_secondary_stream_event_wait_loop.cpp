@@ -130,6 +130,8 @@ struct StepError {
 
 struct GraphShape {
   size_t kernelNodes = 0;
+  bool transformAfterProduce = false;
+  bool sideAfterProduce = false;
   bool combineAfterTransform = false;
   bool combineAfterSide = false;
 };
@@ -220,11 +222,13 @@ int reportFailure(const char* fmt, ...) {
   std::vprintf(fmt, args);
   va_end(args);
   std::printf("\n");
+  std::fflush(stdout);
   return static_cast<int>(TestOutcome::kFail);
 }
 
 int reportBlocked(const char* what, hipError_t err) {
   std::printf("\nRESULT: BLOCKED\n  Reason: %s failed: %s (%d)\n", what, hipGetErrorName(err), err);
+  std::fflush(stdout);
   return static_cast<int>(TestOutcome::kBlocked);
 }
 
@@ -320,6 +324,7 @@ GraphShape inspectGraph(hipGraph_t graph) {
     return shape;
   }
 
+  hipGraphNode_t produceNode = nullptr;
   hipGraphNode_t transformNode = nullptr;
   hipGraphNode_t sideNode = nullptr;
   hipGraphNode_t combineNode = nullptr;
@@ -333,7 +338,9 @@ GraphShape inspectGraph(hipGraph_t graph) {
     if (hipGraphKernelNodeGetParams(node, &params) != hipSuccess) {
       continue;
     }
-    if (params.func == reinterpret_cast<void*>(transformKernel)) {
+    if (params.func == reinterpret_cast<void*>(produceInputKernel)) {
+      produceNode = node;
+    } else if (params.func == reinterpret_cast<void*>(transformKernel)) {
       transformNode = node;
     } else if (params.func == reinterpret_cast<void*>(sideKernel)) {
       sideNode = node;
@@ -342,6 +349,10 @@ GraphShape inspectGraph(hipGraph_t graph) {
     }
   }
 
+  if (produceNode != nullptr) {
+    shape.transformAfterProduce = transformNode != nullptr && dependsOn(transformNode, produceNode);
+    shape.sideAfterProduce = sideNode != nullptr && dependsOn(sideNode, produceNode);
+  }
   if (combineNode != nullptr) {
     shape.combineAfterTransform = transformNode != nullptr && dependsOn(combineNode, transformNode);
     shape.combineAfterSide = sideNode != nullptr && dependsOn(combineNode, sideNode);
@@ -414,13 +425,16 @@ int main(int argc, char* argv[]) {
 
   int deviceCount = 0;
   hipError_t err = hipGetDeviceCount(&deviceCount);
-  if (err != hipSuccess || deviceCount == 0) {
+  if (err == hipErrorNoDevice || (err == hipSuccess && deviceCount == 0)) {
     return reportBlocked("hipGetDeviceCount", err);
+  }
+  if (err != hipSuccess) {
+    return reportFailure("hipGetDeviceCount failed -> %s (%d)", hipGetErrorName(err), err);
   }
 
   hipDeviceProp_t prop{};
   if ((err = hipGetDeviceProperties(&prop, 0)) != hipSuccess) {
-    return reportBlocked("hipGetDeviceProperties", err);
+    return reportFailure("hipGetDeviceProperties failed -> %s (%d)", hipGetErrorName(err), err);
   }
 
   StreamHandle origin;
@@ -439,7 +453,7 @@ int main(int argc, char* argv[]) {
       (err = hipMalloc(&dTransformed.ptr, kBufferBytes)) != hipSuccess ||
       (err = hipMalloc(&dSide.ptr, kBufferBytes)) != hipSuccess ||
       (err = hipMalloc(&dOutput.ptr, kBufferBytes)) != hipSuccess) {
-    return reportBlocked("Stream/event/buffer setup", err);
+    return reportFailure("Stream/event/buffer setup failed -> %s (%d)", hipGetErrorName(err), err);
   }
   const PipelineBuffers buffers{dInput.ptr, dTransformed.ptr, dSide.ptr, dOutput.ptr};
 
@@ -500,11 +514,15 @@ int main(int argc, char* argv[]) {
                            "on the fork event (status=%s)",
                            cap + 1, captureStatusToString(build.secondaryStatus));
     }
-    if (build.shape.kernelNodes != kExpectedKernelNodes || !build.shape.combineAfterTransform ||
+    if (build.shape.kernelNodes != kExpectedKernelNodes || !build.shape.transformAfterProduce ||
+        !build.shape.sideAfterProduce || !build.shape.combineAfterTransform ||
         !build.shape.combineAfterSide) {
       return reportFailure("Capture %d: captured graph is missing fork/join dependencies "
-                           "(kernel nodes=%zu, combine after transform=%s, combine after side=%s)",
+                           "(kernel nodes=%zu, transform after produce=%s, side after produce=%s, "
+                           "combine after transform=%s, combine after side=%s)",
                            cap + 1, build.shape.kernelNodes,
+                           build.shape.transformAfterProduce ? "yes" : "no",
+                           build.shape.sideAfterProduce ? "yes" : "no",
                            build.shape.combineAfterTransform ? "yes" : "no",
                            build.shape.combineAfterSide ? "yes" : "no");
     }
@@ -515,14 +533,19 @@ int main(int argc, char* argv[]) {
     if (cap == 0) {
       std::printf("[GraphCapture] Secondary stream capture status after fork wait: %s\n",
                   captureStatusToString(build.secondaryStatus));
-      std::printf("[GraphCapture] Graph: %zu kernel nodes; combine depends on transform: %s, "
-                  "on side: %s\n",
-                  build.shape.kernelNodes, build.shape.combineAfterTransform ? "yes" : "no",
+      std::printf("[GraphCapture] Graph: %zu kernel nodes; transform after produce: %s, side after "
+                  "produce: %s; combine depends on transform: %s, on side: %s\n",
+                  build.shape.kernelNodes, build.shape.transformAfterProduce ? "yes" : "no",
+                  build.shape.sideAfterProduce ? "yes" : "no",
+                  build.shape.combineAfterTransform ? "yes" : "no",
                   build.shape.combineAfterSide ? "yes" : "no");
     }
 
     for (int launch = 0; launch < launchesPerCapture; ++launch) {
-      if ((err = hipMemsetAsync(buffers.output, 0, kBufferBytes, origin.handle)) != hipSuccess ||
+      if ((err = hipMemsetAsync(buffers.input, 0, kBufferBytes, origin.handle)) != hipSuccess ||
+          (err = hipMemsetAsync(buffers.transformed, 0, kBufferBytes, origin.handle)) != hipSuccess ||
+          (err = hipMemsetAsync(buffers.side, 0, kBufferBytes, origin.handle)) != hipSuccess ||
+          (err = hipMemsetAsync(buffers.output, 0, kBufferBytes, origin.handle)) != hipSuccess ||
           (err = hipGraphLaunch(graphExec.handle, origin.handle)) != hipSuccess) {
         return reportFailure("Capture %d launch %d: memset/graph launch failed -> %s (%d)",
                              cap + 1, launch + 1, hipGetErrorName(err), err);

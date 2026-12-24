@@ -14,10 +14,12 @@ Validates that stream capture fork/join via a secondary-stream
 1. Origin begins capture, records a fork event; secondary waits and runs the
    transform kernel (joining the capture); origin runs the side kernel; join
    event; combine on origin.
-2. Graph shape has the expected kernel nodes and fork/join dependencies.
-3. Instantiated graph replays many times and matches the host reference.
+2. Graph shape has the expected kernel nodes and fork/join dependencies
+   (transform/side after produce; combine after transform/side).
+3. Instantiated graph replays many times and matches the host reference;
+   all pipeline buffers are cleared before each replay.
 4. Hang watchdog on capture/instantiate and each replay; exit 2 / ``RESULT:
-   BLOCKED`` maps to skip.
+   BLOCKED`` (no device) maps to skip.
 
 CLI: ``[captures] [launches_per_capture]`` (binary defaults 10 and 100).
 Nightly/smoke uses ``3 10``; set ``ROCM_TEST_WORKLOAD_SCALE=full`` for ``10 100``.
@@ -26,7 +28,7 @@ Markers auto-injected by CATEGORY_PROFILES for tests/e2e/hip_runtime/:
     hw.gpu, layer.runtime, ci.nightly, e2e.stack, os.linux
 
 Explicit markers:
-    runtime.medium
+    runtime.fast
 """
 
 import pytest
@@ -34,10 +36,10 @@ import pytest
 _BLOCKED_EXIT_CODE = 2
 _SMOKE_ARGS = "3 10"
 _FULL_ARGS = "10 100"
-_RUN_TIMEOUT_SECS = 1800.0
+_RUN_TIMEOUT_SECS = 120.0
 
 
-@pytest.mark.runtime.medium
+@pytest.mark.runtime.fast
 def test_capture_secondary_stream_event_wait_loop(
     target_executor,
     binary_cmd,
