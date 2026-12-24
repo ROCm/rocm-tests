@@ -38,6 +38,11 @@ only the required target rather than compiling unrelated HIP runtime binaries:
 - ``hip_xnack_build`` — factory that compiles ``bit_extract`` for every
   xnack/sramecc target id of a gfx id, a binary plus ``-S`` assembly per
   variant (the caller passes the gfx id, so ``--gpu-arch`` is not used).
+- ``partition_neighbour_corruption_dir`` — builds the standalone
+  ``partition_neighbour_corruption`` CMake project in place (``run.sh`` expects
+  ``build/tenant_a`` and ``build/tenant_b`` next to itself, so it is not built under
+  ``output/test-binaries``) and returns its directory on the node that runs it.
+  ``--gpu-arch`` is forwarded when given; otherwise CMake detects it.
 
 Build output layout::
 
@@ -66,11 +71,13 @@ from dataclasses import dataclass
 import logging
 import os
 import pathlib
+import posixpath
 import shlex
 import shutil
 
 import pytest
 
+from framework.builder.binary_builder import cmake_build
 from tests.e2e.hip_directed.conftest import _resolve_rocm_systems_ref
 
 logger = logging.getLogger(__name__)
@@ -767,3 +774,54 @@ def hip_xnack_build(compile_binary):
         return variants
 
     return _build
+
+
+# ---------------------------------------------------------------------------
+# partition_neighbour_corruption: a standalone CMake project driven by run.sh
+# ---------------------------------------------------------------------------
+
+_PNC_SRC_DIR = "tests/e2e/hip_runtime/src/partition_neighbour_corruption"
+_PNC_TENANTS = ("tenant_a", "tenant_b")
+
+
+@pytest.fixture(scope="session")
+def partition_neighbour_corruption_dir(rock_dir: str, gpu_arch: str | None, cmake_executor, built_binary) -> str:
+    """Build the partition_neighbour_corruption project in place and return its directory.
+
+    The steps are the project's manual ones::
+
+        cmake -S . -B build -DROCM_PATH=<rock_dir>
+        cmake --build build -j
+
+    ``run.sh`` looks for ``build/tenant_a`` and ``build/tenant_b`` next to itself, so the build
+    directory is ``<project>/build`` instead of the shared ``output/test-binaries`` tree. With a
+    remote node ``cmake_build`` uploads the project (``sync_dirs``) and builds it there; otherwise it
+    builds in the checkout (``build/`` is git-ignored; ``run.sh`` also writes ``results/`` there, so remove
+    it after a local run).
+    ``--gpu-arch`` is forwarded when set; otherwise the project's CMake detects the architecture from
+    ``rocminfo`` and falls back to gfx942, so pass ``--gpu-arch`` when building for any other GPU.
+
+    Returns:
+        The project directory on the node that will run it.
+    """
+    src = os.path.abspath(_PNC_SRC_DIR)
+    build_dir = cmake_build(
+        src=src,
+        build_dir=os.path.join(src, "build"),
+        rocm_path=rock_dir,
+        gpu_arch=gpu_arch,
+        label="partition_neighbour_corruption",
+        remote_executor=cmake_executor,
+        sync_dirs=[src],
+    )
+    # The project is Linux-only, so node paths are POSIX whatever OS the coordinator runs.
+    build = pathlib.PurePath(build_dir).as_posix()
+    project = posixpath.dirname(build)
+    for tenant in _PNC_TENANTS:
+        built_binary(posixpath.join(build, tenant), tenant)
+    if cmake_executor is not None:
+        # SFTP does not keep the executable bit; a git checkout already has it.
+        result = cmake_executor.run(f"cd {shlex.quote(project)} && chmod +x run.sh run_matrix.sh reclaim.sh")
+        if not result.ok:
+            pytest.fail(f"could not make the partition_neighbour_corruption scripts executable: {result.stderr}")
+    return project
