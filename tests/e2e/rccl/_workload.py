@@ -18,6 +18,51 @@ import re
 # Pass summary printed by every self-validating rccl_unroll_test binary.
 RESULTS_PASS_RE = re.compile(r"Results:\s*\d+ passed,\s*0 failed")
 
+_RUN_RE = re.compile(r"^\[RUN\s*\]\s+(.+)$")
+_PASS_RE = re.compile(r"^\[PASS\]\s+(.+)$")
+_SKIP_RE = re.compile(r"^\[SKIP\]\s+(.+?)(?:\s+[\u2014-]\s+(.+))?$")
+_RESULTS_RE = re.compile(r"===\s+Results:\s+(\d+)\s+passed,\s+(\d+)\s+failed,\s+(\d+)\s+skipped\s+===")
+
+
+def unroll_subtest_verdict(output: str, exit_code: int | None) -> tuple[str, str]:
+    """Return ``("pass" | "fail" | "skip", detail)`` from an rccl_unroll_test run.
+
+    A sub-test that prints ``[RUN ]`` without a later ``[PASS]`` or ``[SKIP]`` fails.
+    The ``Results:`` summary is used only when no sub-test lines were printed.
+    """
+    unknown = re.search(r"Unknown test:\s*(.+)", output)
+    if unknown:
+        return "fail", f"Unknown sub-test: {unknown.group(1).strip()}"
+
+    started: list[str] = []
+    passed: set[str] = set()
+    skipped: dict[str, str] = {}
+    for line in output.splitlines():
+        stripped = line.strip()
+        if m := _RUN_RE.match(stripped):
+            started.append(m.group(1).strip())
+        elif m := _PASS_RE.match(stripped):
+            passed.add(m.group(1).strip())
+        elif m := _SKIP_RE.match(stripped):
+            skipped[m.group(1).strip()] = (m.group(2) or "").strip()
+
+    failed = [name for name in started if name not in passed and name not in skipped]
+    if failed:
+        return "fail", f"sub-tests failed: {', '.join(failed)}"
+    if passed:
+        return "pass", f"passed: {', '.join(sorted(passed))}"
+    if skipped:
+        return "skip", "; ".join(f"{name}: {why}" if why else name for name, why in skipped.items())
+
+    summary = _RESULTS_RE.search(output)
+    if not summary:
+        if exit_code not in (0, None):
+            return "fail", f"exit code {exit_code}"
+        return "fail", "no Results summary in output"
+    if int(summary.group(1)) > 0 and int(summary.group(2)) == 0:
+        return "pass", summary.group(0)
+    return "fail", summary.group(0)
+
 
 def all_reduce_perf_env(
     *,
