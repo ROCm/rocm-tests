@@ -39,32 +39,48 @@ namespace {
 inline double gib(size_t bytes) { return bytes / (1024.0 * 1024.0 * 1024.0); }
 inline double mib(size_t bytes) { return bytes / (1024.0 * 1024.0); }
 
+// Grid-stride loop so a launch with a bounded grid can cover an arbitrarily
+// large element count (n can exceed 2^31 at near-full VRAM on large GPUs).
 __global__ void fill_int_kernel(int *p, size_t n, int v) {
-  size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-  if (i < n)
+  const size_t stride = static_cast<size_t>(gridDim.x) * blockDim.x;
+  for (size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       i < n; i += stride)
     p[i] = v;
 }
 
 // Deterministic non-trivial pattern for sort input (keeps values non-negative).
 __global__ void fill_sort_pattern_kernel(int *p, size_t n, int seed) {
-  size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-  if (i < n) {
+  const size_t stride = static_cast<size_t>(gridDim.x) * blockDim.x;
+  for (size_t i = static_cast<size_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+       i < n; i += stride) {
     const int MOD = 1'000'003;
     int x = static_cast<int>((n - 1 - i) % MOD);
     p[i] = x + seed;
   }
 }
 
+// Computes a grid size that fully covers n elements but never exceeds hardware
+// dispatch limits. Without this cap, very large n (near-full VRAM) produces a
+// grid X dimension beyond the device limit -> hipErrorInvalidConfiguration, and
+// the int cast itself overflows once the block count passes ~2.1B.
+inline int fill_blocks(size_t n, int threads) {
+  const size_t needed = (n + threads - 1) / threads;
+  // Conservative cap well within every supported GPU's maxGridSize[0]; the
+  // grid-stride kernels loop to cover any remaining elements.
+  const size_t max_blocks = 65536;  // 2^16; ~16.7M threads, safe on all AMD GPUs
+  return static_cast<int>(std::min(needed, max_blocks));
+}
+
 inline void fill_int(int *p, size_t n, int v, hipStream_t s) {
   const int threads = 256;
-  const int blocks = static_cast<int>((n + threads - 1) / threads);
+  const int blocks = fill_blocks(n, threads);
   hipLaunchKernelGGL(fill_int_kernel, dim3(blocks), dim3(threads), 0, s, p, n,
                      v);
 }
 
 inline void fill_sort_pattern(int *p, size_t n, int seed, hipStream_t s) {
   const int threads = 256;
-  const int blocks = static_cast<int>((n + threads - 1) / threads);
+  const int blocks = fill_blocks(n, threads);
   hipLaunchKernelGGL(fill_sort_pattern_kernel, dim3(blocks), dim3(threads), 0,
                      s, p, n, seed);
 }
@@ -146,17 +162,13 @@ TEST(SystemStressTests, MaximumMemoryPressure_100Percent) {
   const size_t operational_cushion = 4ULL * 1024ULL * 1024ULL * 1024ULL;
 
   int *d_data = nullptr;
-  int *d_chunk_outputs = nullptr;
   void *d_temp = nullptr;
   size_t temp_bytes = 0;
 
   hipStream_t stream = hipStreamDefault;
-  constexpr size_t max_reduce_elements = 10'000'000;  // per rocPRIM call
-  size_t chunk_count = 0;
 
   size_t data_bytes = target_bytes;
 
-retry_payload:
   // Try to find the largest payload that:
   //  1) Allocates successfully
   //  2) Allows rocPRIM temp allocation
@@ -171,16 +183,11 @@ retry_payload:
     }
 
     const size_t n = data_bytes / sizeof(int);
-    const size_t first_chunk = std::min(n, max_reduce_elements);
-    chunk_count = (n + max_reduce_elements - 1) / max_reduce_elements;
 
-    // Query temp for the largest per-chunk reduce and for the final reduction of
-    // chunk outputs. This preserves the original near-VRAM payload while avoiding
-    // an oversized single rocPRIM launch.
+    // Query temp
     temp_bytes = 0;
-    size_t chunk_temp_bytes = 0;
-    hipError_t stq = rocprim::reduce(nullptr, chunk_temp_bytes, d_data, d_output,
-                                     first_chunk, rocprim::plus<int>(), stream);
+    hipError_t stq = rocprim::reduce(nullptr, temp_bytes, d_data, d_output, n,
+                                     rocprim::plus<int>(), stream);
     if (stq != hipSuccess) {
       std::cout << "reduce failed" << std::endl;
       HIP_CHECK(hipFree(d_data));
@@ -188,19 +195,6 @@ retry_payload:
       data_bytes = (data_bytes > backoff) ? (data_bytes - backoff) : 0;
       continue;
     }
-    size_t final_temp_bytes = 0;
-    if (chunk_count > 1) {
-      stq = rocprim::reduce(nullptr, final_temp_bytes, d_chunk_outputs, d_output,
-                            chunk_count, rocprim::plus<int>(), stream);
-      if (stq != hipSuccess) {
-        std::cout << "final reduce failed" << std::endl;
-        HIP_CHECK(hipFree(d_data));
-        d_data = nullptr;
-        data_bytes = (data_bytes > backoff) ? (data_bytes - backoff) : 0;
-        continue;
-      }
-    }
-    temp_bytes = std::max(chunk_temp_bytes, final_temp_bytes);
 
     // Allocate temp
     d_temp = nullptr;
@@ -213,20 +207,6 @@ retry_payload:
 
         size_t shrink = std::max(backoff, temp_bytes / 2);
         data_bytes = (data_bytes > shrink) ? (data_bytes - shrink) : 0;
-        continue;
-      }
-    }
-    d_chunk_outputs = nullptr;
-    if (chunk_count > 1) {
-      hipError_t sto = hipMalloc(&d_chunk_outputs, chunk_count * sizeof(int));
-      if (sto != hipSuccess) {
-        HIP_CHECK(hipFree(d_data));
-        d_data = nullptr;
-        if (d_temp) {
-          HIP_CHECK(hipFree(d_temp));
-          d_temp = nullptr;
-        }
-        data_bytes = (data_bytes > backoff) ? (data_bytes - backoff) : 0;
         continue;
       }
     }
@@ -243,10 +223,6 @@ retry_payload:
       if (d_temp) {
         HIP_CHECK(hipFree(d_temp));
         d_temp = nullptr;
-      }
-      if (d_chunk_outputs) {
-        HIP_CHECK(hipFree(d_chunk_outputs));
-        d_chunk_outputs = nullptr;
       }
 
       data_bytes = (data_bytes > backoff) ? (data_bytes - backoff) : 0;
@@ -278,44 +254,9 @@ retry_payload:
 
   // Timed reduce
   auto start = std::chrono::high_resolution_clock::now();
-  hipError_t reduce_status = hipSuccess;
-  if (chunk_count == 1) {
-    reduce_status = rocprim::reduce(d_temp, temp_bytes, d_data, d_output, n,
-                                    rocprim::plus<int>(), stream);
-  } else {
-    for (size_t chunk = 0; chunk < chunk_count && reduce_status == hipSuccess;
-         ++chunk) {
-      const size_t offset = chunk * max_reduce_elements;
-      const size_t chunk_n = std::min(max_reduce_elements, n - offset);
-      reduce_status = rocprim::reduce(d_temp, temp_bytes, d_data + offset,
-                                      d_chunk_outputs + chunk, chunk_n,
-                                      rocprim::plus<int>(), stream);
-    }
-    if (reduce_status == hipSuccess) {
-      reduce_status = rocprim::reduce(d_temp, temp_bytes, d_chunk_outputs,
-                                      d_output, chunk_count,
-                                      rocprim::plus<int>(), stream);
-    }
-  }
-  if (reduce_status == hipSuccess)
-    reduce_status = hipStreamSynchronize(stream);
-  if (reduce_status != hipSuccess) {
-    std::cout << "  Reduce launch failed at payload " << gib(data_bytes)
-              << " GB (" << hipGetErrorString(reduce_status)
-              << "); backing off and retrying\n";
-    HIP_CHECK(hipFree(d_data));
-    d_data = nullptr;
-    if (d_chunk_outputs) {
-      HIP_CHECK(hipFree(d_chunk_outputs));
-      d_chunk_outputs = nullptr;
-    }
-    if (d_temp) {
-      HIP_CHECK(hipFree(d_temp));
-      d_temp = nullptr;
-    }
-    data_bytes = (data_bytes > backoff) ? (data_bytes - backoff) : 0;
-    goto retry_payload;
-  }
+  HIP_CHECK(rocprim::reduce(d_temp, temp_bytes, d_data, d_output, n,
+                            rocprim::plus<int>(), stream));
+  HIP_CHECK(hipStreamSynchronize(stream));
   auto end = std::chrono::high_resolution_clock::now();
 
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(end - start)
@@ -329,8 +270,6 @@ retry_payload:
 
   HIP_CHECK(hipFree(d_data));
   HIP_CHECK(hipFree(d_output));
-  if (d_chunk_outputs)
-    HIP_CHECK(hipFree(d_chunk_outputs));
   if (d_temp)
     HIP_CHECK(hipFree(d_temp));
 
