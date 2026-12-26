@@ -144,7 +144,9 @@ def _report_babel_metrics(rows: dict[str, dict[str, dict[str, float]]], expected
     )
 
 
-@pytest.mark.gpu_count("ALL")
+@pytest.mark.usefixtures("rvs_single_gpu_arch")
+@pytest.mark.hw.gpu
+@pytest.mark.gpu_count(1)
 @pytest.mark.runtime.medium
 def test_rvs_babel(target_executor, rvs_binary, rvs_find_conf, gpu_conf_dir, rvs_env):
     """Every GPU must report every enabled BabelStream kernel at a positive rate."""
