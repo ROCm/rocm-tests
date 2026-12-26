@@ -356,8 +356,10 @@ bandit -r framework -c pyproject.toml   # Python SAST
 pip-audit -r requirements.txt           # CVE scan of pinned dependencies
 ```
 
-CodeQL (`security-extended` query suite) runs automatically on every PR to `main` via
-`.github/workflows/codeql.yml` — no local setup required.
+Bandit, Gitleaks, Trivy, and Zizmor run automatically on every PR via
+`.github/workflows/pr-security-scan.yml`, and again on a weekly schedule with SARIF
+upload to the Security tab via `.github/workflows/weekly-security-scan.yml` — no
+local setup required.
 
 ---
 
