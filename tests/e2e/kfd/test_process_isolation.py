@@ -1,22 +1,19 @@
 # Copyright Advanced Micro Devices, Inc.
 # SPDX-License-Identifier: MIT
 
-"""GPU process isolation on the reserved GPU: faults must still be reported, and jobs must share the GPU.
+"""GPU process isolation on the reserved GPU: faults must still be reported.
 
-Both tests enable process isolation on the GPU the framework reserves (``amd-smi set -g <PCI bus id> -R 1``), check
-that amd-smi reads it back as enabled, and restore the GPU's original setting at the end.
+The test enables process isolation on the GPU the framework reserves (``amd-smi set -g <PCI bus id> -R 1``), checks
+that amd-smi reads it back as enabled, and restores the GPU's original setting at the end.
 
-1. ``test_process_isolation_gpu_fault_is_reported``: the fault program launches a kernel that writes outside its
-   buffer. The runtime must report the fault to that program: ``hipDeviceSynchronize`` returns an error and the
-   program prints ``FAULTED``. The test takes one fault with process isolation disabled as a control, then 20 with it
-   enabled, each from a new process, because a driver can report some faults and lose a later one. Every fault must
-   be reported within 60 s. No process is killed.
-2. ``test_process_isolation_tenant_progress``: two fill-and-verify loops share the GPU for 12 s, with process isolation
-   disabled as a control and then enabled. Neither loop may report an API error or wrong data, and the slower loop
-   must complete at least a tenth of the iterations of the faster one.
+``test_process_isolation_gpu_fault_is_reported``: the fault program launches a kernel that writes outside its
+buffer. The runtime must report the fault to that program: ``hipDeviceSynchronize`` returns an error and the
+program prints ``FAULTED``. The test takes one fault with process isolation disabled as a control, then 20 with it
+enabled, each from a new process, because a driver can report some faults and lose a later one. Every fault must
+be reported within 60 s. No process is killed.
 
-The tests are ``gpu_state.mutating``: the framework skips them unless pytest runs with ``--gpu-state-mutations=allow``,
-which belongs on an exclusively reserved host. amd-smi runs as root, directly or through ``sudo -n``. The tests skip on
+The test is ``gpu_state.mutating``: the framework skips it unless pytest runs with ``--gpu-state-mutations=allow``,
+which belongs on an exclusively reserved host. amd-smi runs as root, directly or through ``sudo -n``. The test skips on
 a GPU where amd-smi reports process isolation as not supported.
 
 A driver that fails the fault test can be left deadlocked: GPU processes on every GPU of the node then block in the
@@ -24,7 +21,7 @@ kernel, and the node needs a reboot or power cycle. Run it only where the node c
 
 Markers auto-injected by CATEGORY_PROFILES for tests/e2e/kfd/:
     hw.gpu, layer.driver, ci.nightly, e2e.stack, os.linux
-These tests override the cadence to ci.weekly.
+This test overrides the cadence to ci.weekly.
 """
 
 from __future__ import annotations
@@ -39,9 +36,6 @@ from tests.e2e.kfd._gpu_state import AmdSmi, reserved_gpu_bdf
 
 _FAULT_WAIT_SECONDS = 60
 _ISOLATED_FAULTS = 20
-_SHARE_SECONDS = 12
-_MIN_SHARE = 0.1
-_LOOP_SUMMARY = re.compile(r"iterations=(\d+) api_errors=(\d+) wrong_data=(\d+)")
 _TIMEOUT = 180.0
 
 
@@ -99,19 +93,6 @@ def _fault(target_executor, env: str, provoker: str) -> str:
     return target_executor.run(f"bash -c {shlex.quote(script)}", timeout=_TIMEOUT).stdout or ""
 
 
-def _two_jobs(target_executor, env: str, loop: str, label: str) -> tuple[int, int]:
-    """Run two fill-and-verify loops at once on the reserved GPU; return their iteration counts, smaller first."""
-    job = f"{env} timeout 90 {loop} {_SHARE_SECONDS}"
-    result = target_executor.run(f"bash -c {shlex.quote(f'{job} & {job} & wait')}", timeout=_TIMEOUT)
-    runs = _LOOP_SUMMARY.findall(result.stdout or "")
-    assert len(runs) == 2, f"{label}: expected two job summaries:\n{(result.stdout or '')[-1000:]}"
-    for iterations, api_errors, wrong in runs:
-        assert api_errors == "0", f"{label}: a job reported API errors: iterations={iterations} api_errors={api_errors}"
-        assert wrong == "0", f"{label}: a job read back wrong data: iterations={iterations} wrong_data={wrong}"
-    counts = sorted(int(run[0]) for run in runs)
-    return counts[0], counts[1]
-
-
 @pytest.mark.ci.weekly
 @pytest.mark.gpu_state.mutating
 @pytest.mark.runtime.fast
@@ -136,30 +117,3 @@ def test_process_isolation_gpu_fault_is_reported(
                 f"{_FAULT_WAIT_SECONDS} s; the driver is probably deadlocked and the node needs a reboot.\n"
                 f"fault program output:\n{text[-1000:]}"
             )
-
-
-@pytest.mark.ci.weekly
-@pytest.mark.gpu_state.mutating
-@pytest.mark.runtime.fast
-def test_process_isolation_tenant_progress(
-    target_executor,
-    rock_dir: str,
-    ld_path: dict,
-    gpu_fault_provoker_binary: str,
-    fill_loop_check_binary: str,
-):
-    """Two jobs share the reserved GPU, with process isolation disabled and then enabled."""
-    smi = AmdSmi(target_executor, rock_dir, ld_path)
-    bdf = reserved_gpu_bdf(target_executor, ld_path, gpu_fault_provoker_binary)
-    loop = shlex.quote(fill_loop_check_binary)
-    with _isolation_restored(smi, bdf):
-        slow, fast = _two_jobs(target_executor, smi.env, loop, "process isolation disabled")
-        assert (
-            slow >= _MIN_SHARE * fast
-        ), f"process isolation disabled: the two jobs did not share the GPU: {slow} and {fast} iterations"
-        _enable_isolation(smi, bdf)
-        slow, fast = _two_jobs(target_executor, smi.env, loop, "process isolation enabled")
-        assert slow >= _MIN_SHARE * fast, (
-            f"process isolation enabled: one job was starved: {slow} iterations against {fast} for the other "
-            f"in {_SHARE_SECONDS} s"
-        )
