@@ -1,0 +1,64 @@
+# Copyright Advanced Micro Devices, Inc.
+# SPDX-License-Identifier: MIT
+
+"""MIOpen kernels built at runtime through HIPRTC, starting from an empty kernel cache.
+
+Each test runs a PyTorch operator forward and backward on a Windows node with fresh MIOpen
+cache directories. It passes only when MIOpen was called, every kernel it needed missed the
+cache and was compiled, no compile failure was logged, and the GPU result matches the CPU.
+On failure the message carries the HIPRTC options, include paths and compiler output.
+The node's toolchain (clean or with MSVC build tools and Windows SDK) and GPU are recorded
+on every test.
+
+Markers auto-injected by CATEGORY_PROFILES for tests/e2e/miopen_hiprtc/:
+    hw.gpu, layer.math_lib, ci.nightly, e2e.stack, os.windows
+
+Explicit markers:
+    runtime.medium
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from tests.e2e.miopen_hiprtc._checks import HiprtcRun, collect_fallback_problems, collect_problems, describe
+from tests.e2e.miopen_hiprtc._constants import BATCHNORM_CALLS, RNN_CALLS
+
+
+def _assert_compiled(run: HiprtcRun, expected_calls: tuple[str, ...]) -> None:
+    problems = collect_problems(run, expected_calls)
+    assert not problems, describe(run, problems)
+
+
+@pytest.mark.runtime.medium
+@pytest.mark.parametrize("dtype", ["float32", "float16"])
+def test_batchnorm2d_fwd_bwd_cold_cache(run_workload, dtype: str) -> None:
+    """BatchNorm2d forward and backward compile their MIOpen kernels at runtime."""
+    _assert_compiled(run_workload("batchnorm2d", dtype), BATCHNORM_CALLS)
+
+
+@pytest.mark.runtime.medium
+def test_gru_fwd_bwd_cold_cache(run_workload) -> None:
+    """A two-layer GRU forward and backward compile their MIOpen kernels at runtime."""
+    _assert_compiled(run_workload("gru"), RNN_CALLS)
+
+
+@pytest.mark.runtime.medium
+def test_lstm_fwd_bwd_cold_cache(run_workload) -> None:
+    """A two-layer LSTM forward and backward compile their MIOpen kernels at runtime."""
+    _assert_compiled(run_workload("lstm"), RNN_CALLS)
+
+
+@pytest.mark.runtime.medium
+def test_batchnorm_gru_lstm_training_loop_cold_cache(run_workload) -> None:
+    """A BatchNorm2d, GRU and LSTM model trains for several steps and the loss decreases."""
+    _assert_compiled(run_workload("training_loop"), BATCHNORM_CALLS + RNN_CALLS)
+
+
+@pytest.mark.runtime.medium
+@pytest.mark.parametrize("op", ["batchnorm2d", "gru", "lstm"])
+def test_miopen_disabled_uses_native_kernels(run_workload, op: str) -> None:
+    """With MIOpen disabled in PyTorch the operator runs without any MIOpen call."""
+    run = run_workload(op, disable_cudnn=True)
+    problems = collect_fallback_problems(run, BATCHNORM_CALLS + RNN_CALLS)
+    assert not problems, describe(run, problems)
