@@ -9,7 +9,7 @@ MSVC Build Tools + Windows SDK) on every test.
 
 | Test | What it does |
 |------|----------------|
-| `test_batchnorm2d_fwd_bwd_cold_cache` | BatchNorm2d forward + backward (fp32, fp16) |
+| `test_batchnorm2d_fwd_bwd_cold_cache` | BatchNorm2d forward + backward (fp32 and fp16 input, fp32 weights) |
 | `test_gru_fwd_bwd_cold_cache` | Two-layer GRU forward + backward |
 | `test_lstm_fwd_bwd_cold_cache` | Two-layer LSTM forward + backward |
 | `test_batchnorm_gru_lstm_training_loop_cold_cache` | Short BatchNorm2d + GRU + LSTM training loop |
@@ -21,12 +21,14 @@ MSVC Build Tools + Windows SDK) on every test.
 A cold-cache test **passes** only when all of the following hold:
 
 1. The workload process exits 0 and prints a result line.
-2. MIOpen API calls for the operator (forward and backward) appear in the log.
+2. MIOpen API calls for the operator (forward and backward) appear in the log, with the
+   GRU and/or LSTM mode for the recurrent operators.
 3. At least one kernel misses the empty cache and every missed kernel is built and saved.
 4. No HIPRTC / COMGR failure lines are logged.
 5. Numerical checks against a CPU float32 reference succeed:
-   - Operators: forward output and gradients match within tolerance; gradients are finite and non-zero.
-   - Training loop: losses are finite and the final loss is lower than the first.
+   - Operators: forward output and gradients match within a tolerance relative to the reference
+     magnitude; gradients are finite and the input gradient is non-zero.
+   - Training loop: every loss is finite and matches the CPU, and the final loss is lower than the first.
 6. The temporary MIOpen cache is non-empty after a successful compile.
 
 A cold-cache test **fails** when any of the above is false. The failure message

@@ -21,3 +21,7 @@ RUN_TIMEOUT_SECS = 1500.0
 # MIOpen C API entry points that show up in the MIOpen function-call log.
 BATCHNORM_CALLS = (r"miopenBatchNorm\w*Forward\w*", r"miopenBatchNorm\w*Backward\w*")
 RNN_CALLS = (r"miopenRNN\w*Forward\w*", r"miopenRNN\w*Backward\w*")
+
+# miopenRNNMode_t values. LSTM and GRU share the RNN entry points; only the logged mode tells them apart.
+LSTM_MODE = 2
+GRU_MODE = 3

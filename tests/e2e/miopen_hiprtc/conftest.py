@@ -106,7 +106,8 @@ def run_workload(
         record_property("toolchain", run.toolchain)
         attach_json(json.dumps(run.result, indent=2), name="workload result")
         attach_text(completed.stderr[-_ATTACHED_LOG_CHARS:], name="miopen log")
-        if expected_toolchain and run.toolchain != expected_toolchain:
+        # Without a result the toolchain is unknown; let the checks report the crash instead.
+        if expected_toolchain and run.result and run.toolchain != expected_toolchain:
             pytest.fail(
                 f"node toolchain is {run.toolchain!r} but {TOOLCHAIN_ENV_VAR}={expected_toolchain!r}; "
                 "this job is not running the configuration it is meant to cover"

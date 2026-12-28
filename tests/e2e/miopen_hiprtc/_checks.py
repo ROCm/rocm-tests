@@ -12,7 +12,7 @@ from tests.e2e.miopen_hiprtc._miopen_log import MiopenLog
 
 # Operator workloads must publish every flag; a missing flag is a problem, not a silent pass.
 _OPERATOR_FLAGS = ("forward_ok", "grads_ok", "grads_finite", "input_grad_nonzero")
-_TRAINING_FLAGS = ("losses_finite", "loss_decreased")
+_TRAINING_FLAGS = ("losses_finite", "losses_match", "loss_decreased")
 _STDERR_TAIL_CHARS = 3000
 _MAX_LISTED = 8
 
@@ -50,8 +50,23 @@ def _result_flag_problems(result: dict) -> list[str]:
     for flag in _required_flags(result):
         if flag not in result:
             problems.append(f"{flag} is missing from the workload result")
-        elif result[flag] is False:
+        elif result[flag] is not True:
             problems.append(f"{flag} is false")
+    return problems
+
+
+def _outcome_problems(run: HiprtcRun) -> list[str]:
+    """Return problems with the process outcome, or with the result flags when the workload finished."""
+    problems = []
+    if run.exit_code != 0:
+        problems.append(f"workload exited with code {run.exit_code}")
+    error = str(run.result.get("error") or "").strip()
+    if error:
+        problems.append(f"workload error: {error.splitlines()[-1]}")
+    elif not run.result:
+        problems.append("workload printed no result line")
+    else:
+        problems.extend(_result_flag_problems(run.result))
     return problems
 
 
@@ -61,39 +76,32 @@ def _compile_failure_problems(log: MiopenLog) -> list[str]:
     return [f"runtime compilation reported {len(log.failures)} failure line(s)"]
 
 
-def collect_problems(run: HiprtcRun, expected_calls: tuple[str, ...]) -> list[str]:
+def collect_problems(
+    run: HiprtcRun, expected_calls: tuple[str, ...], expected_rnn_modes: tuple[int, ...] = ()
+) -> list[str]:
     """Return every reason the run does not prove a working runtime-compiled MIOpen path."""
-    problems = []
-    if run.exit_code != 0:
-        problems.append(f"workload exited with code {run.exit_code}")
-    error = str(run.result.get("error") or "").strip()
-    if error:
-        problems.append(f"workload error: {error.splitlines()[-1]}")
-    elif not run.result:
-        problems.append("workload printed no result line")
-    problems.extend(_result_flag_problems(run.result))
-
+    problems = _outcome_problems(run)
     log = run.log
     problems.extend(_compile_failure_problems(log))
     if not log.missed:
         problems.append("no kernel was compiled; MIOpen was not used or the cache was not empty")
     if log.uncompiled:
         problems.append(f"kernels never built: {', '.join(log.uncompiled[:_MAX_LISTED])}")
-    if run.exit_code == 0 and not error:
+    if run.exit_code == 0 and not run.result.get("error"):
         problems.extend(
             f"MIOpen call not seen: {pattern}" for pattern in expected_calls if not log.calls_matching(pattern)
         )
-        if int(run.result.get("cache_files_after") or 0) <= 0:
+        problems.extend(f"MIOpen RNN mode not seen: {mode}" for mode in expected_rnn_modes if mode not in log.rnn_modes)
+        if log.saved and int(run.result.get("cache_files_after") or 0) <= 0:
             problems.append("kernel cache stayed empty after a successful compile")
     return problems
 
 
 def collect_fallback_problems(run: HiprtcRun, unexpected_calls: tuple[str, ...]) -> list[str]:
     """Return every reason a run with MIOpen disabled still used MIOpen or failed."""
-    problems = []
-    if run.exit_code != 0 or run.result.get("error"):
-        problems.append(f"workload failed with exit code {run.exit_code}")
-    problems.extend(_result_flag_problems(run.result))
+    problems = _outcome_problems(run)
+    if run.log.missed or run.log.loaded:
+        problems.append("MIOpen looked up kernels although it is disabled")
     problems.extend(f"MIOpen call seen: {pattern}" for pattern in unexpected_calls if run.log.calls_matching(pattern))
     problems.extend(_compile_failure_problems(run.log))
     return problems
@@ -103,7 +111,7 @@ def describe(run: HiprtcRun, problems: list[str]) -> str:
     """Build the failure message: problems first, then the compiler evidence."""
     result = run.result
     lines = [
-        "MIOpen runtime compilation check failed:",
+        "MIOpen workload check failed:",
         *(f"  - {problem}" for problem in problems),
         "",
         f"gpu: {result.get('device')} ({run.gpu_arch})  toolchain: {run.toolchain}  "

@@ -13,6 +13,7 @@ _MISSED = re.compile(r'Unable to load binary for:\s*"?([^";\s]+)')
 _LOADED = re.compile(r'Successfully loaded binary for:\s*"?([^";\s]+)')
 _SAVED = re.compile(r'Saving binary for:\s*"?([^";\s]+)')
 _API_CALL = re.compile(r"\b(miopen[A-Z]\w*)\(")
+_RNN_MODE = re.compile(r"\brnnMode = (\d+)")
 _COMPILE_OPTIONS = re.compile(r"\[LogOptions\]\s*(.*)")
 _INCLUDE_FLAG = re.compile(r'(?:-I|-isystem|-idirafter|-iquote|/imsvc)\s*("[^"]+"|\S+)')
 _FAILURE = re.compile(
@@ -35,11 +36,12 @@ class MiopenLog:
     include_paths: tuple[str, ...]
     include_chain: tuple[str, ...]
     api_calls: Counter
+    rnn_modes: frozenset[int]
 
     @property
     def uncompiled(self) -> tuple[str, ...]:
-        """Kernels that missed the cache but were never built and saved."""
-        return tuple(sorted(set(self.missed) - set(self.saved)))
+        """Kernels with more cache misses than saves; one kernel name can be built with several option sets."""
+        return tuple(sorted(Counter(self.missed) - Counter(self.saved)))
 
     def calls_matching(self, pattern: str) -> int:
         """Return how many logged MIOpen API calls match the regular expression."""
@@ -63,4 +65,5 @@ def parse_miopen_log(text: str) -> MiopenLog:
         include_paths=tuple(dict.fromkeys(includes)),
         include_chain=tuple(dict.fromkeys(_INCLUDE_CHAIN.findall(text)))[:_MAX_REPORTED_LINES],
         api_calls=Counter(_API_CALL.findall(text)),
+        rnn_modes=frozenset(int(mode) for mode in _RNN_MODE.findall(text)),
     )

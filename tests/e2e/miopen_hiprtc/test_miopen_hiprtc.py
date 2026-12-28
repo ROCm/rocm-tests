@@ -31,11 +31,11 @@ from __future__ import annotations
 import pytest
 
 from tests.e2e.miopen_hiprtc._checks import HiprtcRun, collect_fallback_problems, collect_problems, describe
-from tests.e2e.miopen_hiprtc._constants import BATCHNORM_CALLS, RNN_CALLS
+from tests.e2e.miopen_hiprtc._constants import BATCHNORM_CALLS, GRU_MODE, LSTM_MODE, RNN_CALLS
 
 
-def _assert_compiled(run: HiprtcRun, expected_calls: tuple[str, ...]) -> None:
-    problems = collect_problems(run, expected_calls)
+def _assert_compiled(run: HiprtcRun, expected_calls: tuple[str, ...], rnn_modes: tuple[int, ...] = ()) -> None:
+    problems = collect_problems(run, expected_calls, rnn_modes)
     assert not problems, describe(run, problems)
 
 
@@ -50,7 +50,8 @@ def test_batchnorm2d_fwd_bwd_cold_cache(run_workload, dtype: str) -> None:
     """BatchNorm2d forward and backward compile their MIOpen kernels at runtime.
 
     Platform:
-        Windows GPU; dtype parametrized as float32 and float16.
+        Windows GPU; input dtype parametrized as float32 and float16. The weights stay
+        float32, the only weight type PyTorch routes to MIOpen batch norm.
     Components:
         MIOpen BatchNorm forward/backward, HIPRTC cold cache.
     Portability:
@@ -77,7 +78,7 @@ def test_gru_fwd_bwd_cold_cache(run_workload) -> None:
         Verdict: Windows-only.
         Rationale: ``os.windows``; requires ``ROCM_TEST_TORCH_PYTHON``.
     """
-    _assert_compiled(run_workload("gru"), RNN_CALLS)
+    _assert_compiled(run_workload("gru"), RNN_CALLS, (GRU_MODE,))
 
 
 @pytest.mark.hw.gpu
@@ -97,7 +98,7 @@ def test_lstm_fwd_bwd_cold_cache(run_workload) -> None:
         Verdict: Windows-only.
         Rationale: ``os.windows``; requires ``ROCM_TEST_TORCH_PYTHON``.
     """
-    _assert_compiled(run_workload("lstm"), RNN_CALLS)
+    _assert_compiled(run_workload("lstm"), RNN_CALLS, (LSTM_MODE,))
 
 
 @pytest.mark.hw.gpu
@@ -107,7 +108,7 @@ def test_lstm_fwd_bwd_cold_cache(run_workload) -> None:
 @pytest.mark.os.windows
 @pytest.mark.runtime.medium
 def test_batchnorm_gru_lstm_training_loop_cold_cache(run_workload) -> None:
-    """A BatchNorm2d, GRU and LSTM model trains for several steps and the loss decreases.
+    """A BatchNorm2d, GRU and LSTM model trains for several steps with the same losses as on the CPU.
 
     Platform:
         Windows GPU.
@@ -117,7 +118,7 @@ def test_batchnorm_gru_lstm_training_loop_cold_cache(run_workload) -> None:
         Verdict: Windows-only.
         Rationale: ``os.windows``; requires ``ROCM_TEST_TORCH_PYTHON``.
     """
-    _assert_compiled(run_workload("training_loop"), BATCHNORM_CALLS + RNN_CALLS)
+    _assert_compiled(run_workload("training_loop"), BATCHNORM_CALLS + RNN_CALLS, (GRU_MODE, LSTM_MODE))
 
 
 @pytest.mark.hw.gpu

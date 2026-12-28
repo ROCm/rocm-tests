@@ -26,7 +26,7 @@ from __future__ import annotations
 import pytest
 
 from tests.e2e.miopen_hiprtc._checks import HiprtcRun, collect_fallback_problems, collect_problems, describe
-from tests.e2e.miopen_hiprtc._constants import BATCHNORM_CALLS
+from tests.e2e.miopen_hiprtc._constants import BATCHNORM_CALLS, GRU_MODE, LSTM_MODE
 from tests.e2e.miopen_hiprtc._miopen_log import parse_miopen_log
 
 _COMPILED = """\
@@ -58,6 +58,7 @@ _TRAINING_OK = {
     "op": "training_loop",
     "losses": [1.0, 0.5],
     "losses_finite": True,
+    "losses_match": True,
     "loss_decreased": True,
     "cache_files_after": 3,
 }
@@ -180,6 +181,72 @@ def test_checks_flag_a_failed_run_with_diagnostics() -> None:
     assert "kernels never built: MIOpenNeuron.cpp.obj" in message, message
     assert "'type_traits' file not found" in message, message
     assert "vector_types.hpp" in message, message
+    assert "missing from the workload result" not in message, message
+
+
+@pytest.mark.hw.cpu_only
+@pytest.mark.layer.math_lib
+@pytest.mark.ci.pr
+@pytest.mark.os.both
+@pytest.mark.runtime.fast
+def test_parser_counts_each_build_of_a_kernel() -> None:
+    """A kernel built with one option set but not another is still reported as uncompiled.
+
+    Platform:
+        Any host; CPU-only.
+    Components:
+        ``MiopenLog.uncompiled`` for a kernel name with several option sets.
+    Portability:
+        Verdict: portable.
+        Rationale: no GPU; ``os.both``.
+    """
+    second_miss = (
+        'MIOpen: Info2 [LoadBinary] Unable to load binary for: "MIOpenBatchNormFwdTrainSpatial.cpp.obj"; -DA=2\n'
+    )
+    log = parse_miopen_log(_COMPILED + second_miss)
+    assert log.uncompiled == ("MIOpenBatchNormFwdTrainSpatial.cpp.obj",), f"uncompiled={log.uncompiled!r}"
+
+
+@pytest.mark.hw.cpu_only
+@pytest.mark.layer.math_lib
+@pytest.mark.ci.pr
+@pytest.mark.os.both
+@pytest.mark.runtime.fast
+def test_checks_tell_gru_from_lstm() -> None:
+    """A run that only used the GRU mode does not count as LSTM coverage.
+
+    Platform:
+        Any host; CPU-only.
+    Components:
+        ``collect_problems`` with expected RNN modes.
+    Portability:
+        Verdict: portable.
+        Rationale: no GPU; ``os.both``.
+    """
+    run = _run(_COMPILED + f"MIOpen(HIP): \trnnMode = {GRU_MODE}\n")
+    problems = collect_problems(run, (), (GRU_MODE, LSTM_MODE))
+    assert problems == [f"MIOpen RNN mode not seen: {LSTM_MODE}"], f"problems={problems!r}"
+
+
+@pytest.mark.hw.cpu_only
+@pytest.mark.layer.math_lib
+@pytest.mark.ci.pr
+@pytest.mark.os.both
+@pytest.mark.runtime.fast
+def test_checks_do_not_claim_a_compile_that_never_happened() -> None:
+    """An empty cache is not blamed on a successful compile when no kernel was built.
+
+    Platform:
+        Any host; CPU-only.
+    Components:
+        ``collect_problems`` for a run that bypassed MIOpen.
+    Portability:
+        Verdict: portable.
+        Rationale: no GPU; ``os.both``.
+    """
+    problems = collect_problems(_run("", dict(_OPERATOR_OK, cache_files_after=0)), ())
+    expected = ["no kernel was compiled; MIOpen was not used or the cache was not empty"]
+    assert problems == expected, f"problems={problems!r}"
 
 
 @pytest.mark.hw.cpu_only

@@ -30,8 +30,12 @@ DTYPES = ("float32", "float16")
 EXIT_WORKLOAD_ERROR = 1
 EXIT_NO_GPU = 3
 
-# Largest difference from a CPU float32 reference that still counts as correct.
-_TOLERANCE = {"float32": 1e-3, "float16": 5e-2}
+_SEED = 1234
+
+# Largest difference from a CPU float32 reference that still counts as correct, relative to
+# the largest reference value (or to 1.0 when the reference is smaller than that).
+_TOLERANCE = {"float32": 1e-4, "float16": 1e-2}
+_LOSS_TOLERANCE = 1e-3
 
 _ENV_KEYS = ("HIP_PATH", "ROCM_PATH", "INCLUDE", "LIB", "VCINSTALLDIR", "WindowsSdkDir")
 _PATH_HINTS = ("rocm", "hip", "visual studio", "windows kits")
@@ -63,8 +67,8 @@ def _environment_snapshot() -> dict:
     return snapshot
 
 
-def _configure_miopen(root: str) -> None:
-    """Point MIOpen at empty cache directories and turn on the logging the checks read."""
+def _configure_miopen(root: str) -> str:
+    """Point MIOpen at empty caches, turn on the logging the checks read, return the kernel cache."""
     kernels = os.path.join(root, "kernels")
     user_db = os.path.join(root, "userdb")
     os.makedirs(kernels)
@@ -77,8 +81,11 @@ def _configure_miopen(root: str) -> None:
             "MIOPEN_ENABLE_LOGGING": "1",
             "MIOPEN_LOG_LEVEL": "6",
             "MIOPEN_DEBUG_COMGR_LOG_OPTIONS": "1",
+            # The compiler library keeps its own cache, which would survive between runs.
+            "AMD_COMGR_CACHE": "0",
         }
     )
+    return kernels
 
 
 def _count_files(root: str) -> int:
@@ -99,8 +106,11 @@ def _first_output(out):
     return out[0] if isinstance(out, tuple) else out
 
 
-def _max_abs_diff(gpu_tensor, cpu_tensor) -> float:
-    return float((gpu_tensor.detach().cpu().float() - cpu_tensor.detach().float()).abs().max())
+def _max_diff(gpu_tensor, cpu_tensor) -> float:
+    """Return the largest difference, relative to the reference magnitude when that exceeds 1."""
+    reference = cpu_tensor.detach().float()
+    difference = (gpu_tensor.detach().cpu().float() - reference).abs().max()
+    return float(difference) / max(1.0, float(reference.abs().max()))
 
 
 def _run_operator(torch, op: str, dtype_name: str) -> dict:
@@ -108,7 +118,10 @@ def _run_operator(torch, op: str, dtype_name: str) -> dict:
     module, shape = _build(torch, op)
     reference = copy.deepcopy(module).float()
     dtype = getattr(torch, dtype_name)
-    module = module.cuda().to(dtype)
+    module = module.cuda()
+    if op != "batchnorm2d":
+        # PyTorch routes batch norm to MIOpen only when its weights are float32, whatever the input type.
+        module = module.to(dtype)
     tolerance = _TOLERANCE[dtype_name]
 
     x = torch.randn(*shape, device="cuda", dtype=dtype, requires_grad=True)
@@ -121,10 +134,10 @@ def _run_operator(torch, op: str, dtype_name: str) -> dict:
     out_ref = _first_output(reference(x_ref))
     (out_ref * weights.detach().cpu().float()).sum().backward()
 
-    forward_max_diff = _max_abs_diff(out, out_ref)
-    input_grad_max_diff = _max_abs_diff(x.grad, x_ref.grad)
+    forward_max_diff = _max_diff(out, out_ref)
+    input_grad_max_diff = _max_diff(x.grad, x_ref.grad)
     param_grad_diffs = [
-        _max_abs_diff(gpu_param.grad, cpu_param.grad)
+        _max_diff(gpu_param.grad, cpu_param.grad)
         for gpu_param, cpu_param in zip(module.parameters(), reference.parameters(), strict=True)
     ]
     grads = [x.grad] + [param.grad for param in module.parameters()]
@@ -139,8 +152,21 @@ def _run_operator(torch, op: str, dtype_name: str) -> dict:
     }
 
 
+def _train(torch, model, data, target, iterations: int) -> list[float]:
+    """Run *iterations* SGD steps and return the loss of each."""
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
+    losses = []
+    for _ in range(iterations):
+        optimizer.zero_grad()
+        loss = torch.nn.functional.mse_loss(model(data), target)
+        loss.backward()
+        optimizer.step()
+        losses.append(float(loss.detach()))
+    return losses
+
+
 def _run_training_loop(torch, iterations: int) -> dict:
-    """Train BatchNorm2d -> GRU -> LSTM -> Linear for a few steps and report the losses."""
+    """Train BatchNorm2d -> GRU -> LSTM -> Linear on the GPU and compare the losses with the CPU."""
     nn = torch.nn
 
     class Net(nn.Module):
@@ -159,20 +185,18 @@ def _run_training_loop(torch, iterations: int) -> dict:
             x, _ = self.lstm(x)
             return self.head(x.mean(dim=1))
 
-    model = Net().cuda()
-    optimizer = torch.optim.SGD(model.parameters(), lr=0.01)
-    data = torch.randn(8, 3, 16, 16, device="cuda")
-    target = torch.randn(8, 1, device="cuda")
-    losses = []
-    for _ in range(iterations):
-        optimizer.zero_grad()
-        loss = nn.functional.mse_loss(model(data), target)
-        loss.backward()
-        optimizer.step()
-        losses.append(float(loss))
-    torch.cuda.synchronize()
+    model = Net()
+    reference = copy.deepcopy(model)
+    data = torch.randn(8, 3, 16, 16)
+    target = torch.randn(8, 1)
+    losses = _train(torch, model.cuda(), data.cuda(), target.cuda(), iterations)
+    reference_losses = _train(torch, reference, data, target, iterations)
     return {
         "losses": losses,
+        "reference_losses": reference_losses,
+        "losses_match": all(
+            abs(loss - expected) <= _LOSS_TOLERANCE for loss, expected in zip(losses, reference_losses, strict=True)
+        ),
         "losses_finite": all(math.isfinite(value) for value in losses),
         "loss_decreased": len(losses) >= 2 and losses[-1] < losses[0],
     }
@@ -198,8 +222,8 @@ def main(argv=None) -> int:
         "environment": _environment_snapshot(),
     }
     exit_code = 0
+    kernel_cache = _configure_miopen(root)
     try:
-        _configure_miopen(root)
         import torch
 
         result["torch"] = torch.__version__
@@ -213,6 +237,7 @@ def main(argv=None) -> int:
             result["gpu_arch"] = getattr(properties, "gcnArchName", "").split(":")[0]
             result["miopen_version"] = torch.backends.cudnn.version()
             torch.backends.cudnn.enabled = not args.disable_cudnn
+            torch.manual_seed(_SEED)
             if args.op == "training_loop":
                 result.update(_run_training_loop(torch, args.iterations))
             else:
@@ -221,7 +246,7 @@ def main(argv=None) -> int:
         result["error"] = traceback.format_exc()
         exit_code = EXIT_WORKLOAD_ERROR
     finally:
-        result["cache_files_after"] = _count_files(root)
+        result["cache_files_after"] = _count_files(kernel_cache)
         shutil.rmtree(root, ignore_errors=True)
     print(RESULT_PREFIX + json.dumps(result), flush=True)
     return exit_code
