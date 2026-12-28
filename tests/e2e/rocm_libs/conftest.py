@@ -29,6 +29,7 @@ import pathlib
 
 import pytest
 
+from tests.e2e.rocm_libs._rocblas_bench import RocblasBench
 from tests.e2e.rocm_libs._workload import HIP_MEM_POOL_ENV
 
 logger = logging.getLogger(__name__)
@@ -92,6 +93,30 @@ _COMMON_BUILD_KWARGS = dict(
     compiler_mode="optional_cxx_hip",
     sync_dirs=[_CORE_SRC],
 )
+
+
+@pytest.fixture(scope="session")
+def rocblas_bench_binary(rock_dir: str, cmake_executor) -> str:
+    """Return the preinstalled ``rocblas-bench`` client, failing when it is absent.
+
+    It ships in the rocBLAS clients package rather than being built here, so it is run by absolute path out of
+    ``<rock_dir>/bin``. A missing client fails instead of skipping so the suite cannot pass without running.
+    """
+    name = "rocblas-bench" + _EXE
+    binary = pathlib.Path(rock_dir) / "bin" / name
+    reason = f"{name} not found at {binary} — install the rocBLAS clients package"
+    if cmake_executor is None:
+        if not (binary.is_file() and os.access(binary, os.X_OK)):
+            pytest.fail(reason)
+    elif not cmake_executor.run(f"test -x '{binary}'").ok:
+        pytest.fail(reason)
+    return str(binary)
+
+
+@pytest.fixture
+def rocblas_bench(target_executor, binary_cmd, rocblas_bench_binary: str, gpu_arch: str | None) -> RocblasBench:
+    """A ``RocblasBench`` runner bound to the reserved GPU."""
+    return RocblasBench(target_executor, binary_cmd, rocblas_bench_binary, gpu_arch)
 
 
 @pytest.fixture(scope="session")
