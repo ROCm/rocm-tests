@@ -45,6 +45,10 @@ only the required target rather than compiling unrelated HIP runtime binaries:
 - ``capture_secondary_stream_event_wait_loop_binary`` — builds
   ``capture_secondary_stream_event_wait_loop`` (fork/join capture via
   secondary-stream ``hipStreamWaitEvent``; requires ``--gpu-arch``).
+- ``hmm_um_oversub_binary`` / ``hmm_um_managed_alloc_lib`` — build
+  ``hmm_um_oversub`` (managed memory above VRAM, xnack+ and xnack- code objects) and
+  ``libhmm_um_managed_alloc.so`` (PyTorch allocator) from one CMake project; require
+  ``--gpu-arch``.
 
 Build output layout::
 
@@ -67,6 +71,7 @@ Build output layout::
     output/test-binaries/hip_runtime/xnack/<gfx_id>/{XANY,XON,...,SOFFXOFF}{,.s}
     output/test-binaries/hip_runtime/mlp_request_server/mlp_request_server
     output/test-binaries/hip_runtime/capture_secondary_stream_event_wait_loop/capture_secondary_stream_event_wait_loop
+    output/test-binaries/hip_runtime/hmm_um_oversub/build/{hmm_um_oversub,libhmm_um_managed_alloc.so}
 """
 
 from __future__ import annotations
@@ -101,6 +106,7 @@ _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
 _XNACK_SRC = "tests/e2e/hip_runtime/src/xnack/bit_extract.cpp"
 _MLP_REQUEST_SERVER_SRC = "tests/e2e/hip_runtime/src/mlp_request_server.cpp"
 _CAPTURE_SECONDARY_STREAM_SRC = "tests/e2e/hip_runtime/src/capture_secondary_stream_event_wait_loop.cpp"
+_HMM_UM_OVERSUB_SRC_DIR = "tests/e2e/hip_runtime/src/hmm_um_oversub"
 
 # Target-id features per bit_extract variant; XANY is built for the plain gfx id.
 _XNACK_VARIANTS = {
@@ -392,6 +398,38 @@ def _multi_instance_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu
 def hip_multi_instance_app_binary(_multi_instance_build_dir: str, built_binary) -> str:
     """Compiled ``hip_multi_instance_app`` binary path."""
     return built_binary(os.path.join(_multi_instance_build_dir, "hip_multi_instance_app"), "hip_multi_instance_app")
+
+
+@pytest.fixture(scope="session")
+def _hmm_um_oversub_build_dir(gpu_arch: str | None, cmake_build_dir, require_gpu_arch_for) -> str:
+    """Build ``hmm_um_oversub`` and ``libhmm_um_managed_alloc.so`` (pass ``--gpu-arch``).
+
+    The binary carries both ``xnack+`` and ``xnack-`` code objects for the gfx id.
+    """
+    require_gpu_arch_for("hip_runtime/hmm_um_oversub")
+    return cmake_build_dir(
+        src=_HMM_UM_OVERSUB_SRC_DIR,
+        subdir="hip_runtime/hmm_um_oversub",
+        gpu_arch=gpu_arch,
+        compiler_mode="cxx_hip",
+        label="hip_runtime/hmm_um_oversub",
+        sync_dirs=[_HMM_UM_OVERSUB_SRC_DIR],
+        artifact="hmm_um_oversub",
+    )
+
+
+@pytest.fixture(scope="session")
+def hmm_um_oversub_binary(_hmm_um_oversub_build_dir: str, built_binary) -> str:
+    """Compiled ``hmm_um_oversub`` binary path."""
+    return built_binary(os.path.join(_hmm_um_oversub_build_dir, "hmm_um_oversub"), "hmm_um_oversub")
+
+
+@pytest.fixture(scope="session")
+def hmm_um_managed_alloc_lib(_hmm_um_oversub_build_dir: str, built_binary) -> str:
+    """Built ``libhmm_um_managed_alloc.so`` path (PyTorch pluggable allocator over hipMallocManaged)."""
+    return built_binary(
+        os.path.join(_hmm_um_oversub_build_dir, "libhmm_um_managed_alloc.so"), "libhmm_um_managed_alloc.so"
+    )
 
 
 # Each HIP sample is its own CMake project, built with CMAKE_PREFIX_PATH pointing at
