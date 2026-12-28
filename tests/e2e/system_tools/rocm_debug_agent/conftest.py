@@ -3,7 +3,8 @@
 
 """conftest.py -- Runner resolution and run for tests/e2e/system_tools/rocm_debug_agent/.
 
-``debug_agent_output`` runs the resolved runner and returns ``(runner, output)``.
+``debug_agent_output`` runs the resolved runner and returns
+``(runner, output, exit_code)``.
 It skips on WSL: the KFD debug/trap interface is not available there.
 
 ``debug_agent_runner`` returns the ``run-test.py`` invocation:
@@ -11,11 +12,14 @@ It skips on WSL: the KFD debug/trap interface is not available there.
 1. Wheel install (``rock_dir`` is inside, or has a ``.venv`` with, a venv that
    provides ``rocm-sdk``) -- sparse-clone rocm-systems
    ``projects/rocr-debug-agent/test``, build it with cmake for the last
-   ``rocm_agent_enumerator`` entry, and run ``run-test.py`` with core dumps off.
+   ``rocm_agent_enumerator`` entry other than ``gfx000``, and run
+   ``run-test.py`` with core dumps off.
    An unresolved SDK path or GPU arch is a setup error.
 2. ``rock_dir/tests/rocm-debug-agent`` -- packaged tests, run in place.
 3. Otherwise ``rock_dir/src/rocm-debug-agent-test/run-test.py`` with
    ``rock_dir/bin``. A missing script fails the run.
+
+Cases 2 and 3 run with ``TMPDIR`` set to a new temp directory.
 
 The wheel build clones rocm-systems at ``ROCM_TEST_ROCM_SYSTEMS_REF`` (a
 branch or commit), else at the wheel's TheRock manifest ``pin_sha``, else at
@@ -52,7 +56,7 @@ fi
 export ROCM_PATH="$rocm_path"
 export PATH="$rocm_bin:$venv_bin:$PATH"
 export LD_LIBRARY_PATH="$rocm_path/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-gpu=$(rocm_agent_enumerator 2>/dev/null | tail -n 1)
+gpu=$(rocm_agent_enumerator 2>/dev/null | grep -v '^gfx000$' | tail -n 1)
 if [ -z "$gpu" ]; then
   echo "SETUP_ERROR: Failed to detect GPU arch from rocm_agent_enumerator"
   exit 2
@@ -101,6 +105,10 @@ while :; do
 done
 """
 
+# run-test.py falls back to $TMPDIR/run-test.log when its directory is read-only;
+# a /tmp/run-test.log owned by another user would stop it before any subtest.
+_TMPDIR_PREFIX = "tmp=$(mktemp -d /tmp/rocm_debug_agent.XXXXXX) || exit 2; trap 'rm -rf \"$tmp\"' EXIT; "
+
 
 @dataclasses.dataclass(frozen=True)
 class DebugAgentRunner:
@@ -116,7 +124,8 @@ class DebugAgentRunner:
         if self.wheel_venv:
             env = shlex.join(["env", f"VENV={self.wheel_venv}", f"URL={_ROCM_SYSTEMS_URL}", f"REF={_ROCM_SYSTEMS_REF}"])
             return f"{env} bash -c {shlex.quote(_WHEEL_SCRIPT)}"
-        return f"cd {shlex.quote(self.cwd)} && python3 {shlex.quote(self.script)} {shlex.quote(self.arg)}"
+        run = f'cd {shlex.quote(self.cwd)} && TMPDIR="$tmp" python3 {shlex.quote(self.script)} {shlex.quote(self.arg)}'
+        return f"bash -c {shlex.quote(_TMPDIR_PREFIX + run)}"
 
     def setup_failed(self, output: str) -> bool:
         """True when the wheel build could not resolve the SDK path or GPU arch."""
@@ -175,8 +184,8 @@ def _is_wsl(target_executor) -> bool:
 
 
 @pytest.fixture
-def debug_agent_output(target_executor, debug_agent_runner) -> tuple[DebugAgentRunner, str]:
-    """Run the resolved runner and return (runner, output); wheel setup errors raise here (pytest ERROR)."""
+def debug_agent_output(target_executor, debug_agent_runner) -> tuple[DebugAgentRunner, str, int]:
+    """Run the resolved runner and return (runner, output, exit_code); wheel setup errors raise here (pytest ERROR)."""
     if _is_wsl(target_executor):
         pytest.skip(
             "GPU debugging is not available on WSL: rocm-debug-agent needs the KFD "
@@ -187,4 +196,4 @@ def debug_agent_output(target_executor, debug_agent_runner) -> tuple[DebugAgentR
     text = (result.stdout or "") + (result.stderr or "")
     if runner.setup_failed(text):
         pytest.fail(f"rocm-debug-agent wheel setup failed:\n{text[-2000:]}")
-    return runner, text
+    return runner, text, result.exit_code
