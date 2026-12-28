@@ -18,9 +18,9 @@ layers ``HIP_VISIBLE_DEVICES`` on top (the feature under test) and never touches
 runtime.fast is declared explicitly.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 import pathlib
-from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -87,10 +87,15 @@ def test_multi_instance_same_gpu(target_executor, ld_path: dict, binary_cmd, hip
 
 
 @pytest.mark.runtime.fast
+@pytest.mark.os.both
 @pytest.mark.hw.multi_gpu
 @pytest.mark.gpu_count(2)
-def test_multi_instance_two_gpu(target_executor, ld_path: dict, hip_multi_instance_app_binary: str):
+def test_multi_instance_two_gpu(target_executor, ld_path: dict, binary_cmd, hip_multi_instance_app_binary: str):
     """Two application instances run one-per-GPU via HIP_VISIBLE_DEVICES=0 and =1."""
+    if os.name == "nt":
+        result = _launch_two_windows(target_executor, binary_cmd, hip_multi_instance_app_binary, "0", "1", "two")
+        _assert_both_passed(result, "multi_instance two-gpu")
+        return
     ld = ld_path["LD_LIBRARY_PATH"]
     result = _launch_two(target_executor, ld, hip_multi_instance_app_binary, "0", "1", "two")
     _assert_both_passed(result, "multi_instance two-gpu")
