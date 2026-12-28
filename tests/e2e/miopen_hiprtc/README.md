@@ -51,7 +51,9 @@ no MIOpen API call or compile failure is logged.
 
 - Windows host with an AMD GPU and ROCm for Windows.
 - A Python interpreter that has ROCm PyTorch installed (the framework's Linux
-  PyTorch provisioner is not used here).
+  PyTorch provisioner is not used here). Set `ROCM_TEST_TORCH_PYTHON` to that
+  interpreter; do not use `require_torch` / `torch_python` for this suite.
+  Workloads still run through `target_executor`, not `subprocess`.
 - Optional: Visual Studio Build Tools + Windows SDK for the `dev_tools` job.
   A clean ROCm install (no MSVC STL / Windows SDK headers) is the `clean` job.
 

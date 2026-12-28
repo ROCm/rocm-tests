@@ -3,9 +3,10 @@
 
 """Fixtures for the MIOpen runtime-compilation tests.
 
-PyTorch provisioning is Linux-only, so the node's Python with ROCm PyTorch must be set
-with ``ROCM_TEST_TORCH_PYTHON``. ``ROCM_TEST_WINDOWS_TOOLCHAIN`` pins the toolchain
-configuration a job is meant to cover.
+PyTorch provisioning is Linux-only, so these Windows tests do not use ``require_torch`` /
+``torch_python``. The node's Python with ROCm PyTorch must be set with
+``ROCM_TEST_TORCH_PYTHON``; the workload is still launched through ``target_executor``.
+``ROCM_TEST_WINDOWS_TOOLCHAIN`` pins the toolchain configuration a job is meant to cover.
 """
 
 from __future__ import annotations
