@@ -90,6 +90,7 @@ _ROCK_MPS_SRC_DIR = "tests/e2e/hip_runtime/src/mps"
 _PARTITION_ISO_SRC_DIR = "tests/e2e/hip_runtime/src/partition_isolation"
 _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
 _XNACK_SRC = "tests/e2e/hip_runtime/src/xnack/bit_extract.cpp"
+_MLP_REQUEST_SERVER_SRC = "tests/e2e/hip_runtime/src/mlp_request_server.cpp"
 
 # Target-id features per bit_extract variant; XANY is built for the plain gfx id.
 _XNACK_VARIANTS = {
@@ -573,6 +574,31 @@ def hip_device_count_binary(compile_binary) -> str:
         std="c++17",
         opt="-O0",
         subdir=_PARTITION_ISO_SUBDIR,
+    )
+
+
+@pytest.fixture(scope="session")
+def capture_event_wait_probe_binary(compile_binary) -> str:
+    """Compile ``capture_event_wait_probe`` (HIP runtime API only; no ``--gpu-arch`` required)."""
+    return compile_binary(
+        src=f"{_SRC_DIR}/capture_event_wait_probe.cpp",
+        output_name="capture_event_wait_probe",
+        std="c++17",
+        subdir="hip_runtime",
+    )
+
+
+@pytest.fixture(scope="session")
+def mlp_request_server_binary(compile_binary, require_gpu_arch_for) -> str:
+    """Compile ``mlp_request_server`` (HIP stream capture / graph runtime test)."""
+    require_gpu_arch_for("hip_runtime/mlp_request_server")
+    return compile_binary(
+        src=_MLP_REQUEST_SERVER_SRC,
+        output_name="mlp_request_server",
+        std="c++17",
+        opt="-O2",
+        extra_flags=["-Wall", "-Wextra"],
+        subdir="hip_runtime/mlp_request_server",
     )
 
 
