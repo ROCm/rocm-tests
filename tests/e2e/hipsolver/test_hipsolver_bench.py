@@ -43,7 +43,7 @@ _FAIL_PATTERNS = (
 
 
 def _sizes() -> tuple[int, ...]:
-    return _SIZES_FULL if os.environ.get("HIPSOLVER_BENCH_FULL_SWEEP") == "1" else _SIZES_DEFAULT
+    return _SIZES_FULL if os.environ.get("HIPSOLVER_BENCH_FULL_SWEEP", "").strip() == "1" else _SIZES_DEFAULT
 
 
 def _precisions(func: str) -> tuple[str, ...]:
