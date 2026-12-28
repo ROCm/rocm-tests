@@ -88,7 +88,7 @@ function(rocm_win_hipcc_exe target source)
   add_custom_command(
     OUTPUT "${_exe}"
     COMMAND "${ROCM_WIN_HIPCC}" -O2 -std=${ARG_STD} --offload-arch=${GPU_ARCH}
-            "--rocm-path=${ROCM_PATH}" "--rocm-device-lib-path=${ROCM_WIN_BITCODE}"
+            "--rocm-path=${ROCM_PATH}" "--hip-path=${ROCM_PATH}" "--rocm-device-lib-path=${ROCM_WIN_BITCODE}"
             "-I${ROCM_PATH}/include"
             -x hip "${_src}"
             -x none ${_libs}
