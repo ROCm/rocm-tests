@@ -4,7 +4,8 @@
 
 Runs ``hipsolver-bench`` for getrf, getrs, potrf and potrf_batched across the
 four precisions and a range of matrix sizes. Each test function sweeps one
-routine and passes when every run exits 0 and prints no error text.
+routine and passes when every run exits 0, prints no error text and prints the
+``cpu_time`` / ``gpu_time`` result columns.
 
 The default sweep uses three sizes so it stays short. Set
 ``HIPSOLVER_BENCH_FULL_SWEEP=1`` to run all eight sizes.
@@ -26,6 +27,8 @@ _SIZES_DEFAULT = (30, 2048, 4096)
 _SIZES_FULL = (30, 2048, 4096, 5504, 5760, 6144, 7744, 8192)
 _ITERATIONS = 10
 _RUN_TIMEOUT_SECS = 600.0
+
+_PASS_MARKERS = ("cpu_time", "gpu_time")
 
 _FAIL_PATTERNS = (
     "error",
@@ -82,9 +85,12 @@ def _sweep(func: str, target_executor, binary_cmd, hipsolver_bench_binary: str, 
                 if not result.ok:
                     failures.append(f"{args}: exit code {result.exit_code}")
                     continue
-                bad = _fail_lines(result.stdout + "\n" + result.stderr)
+                combined = result.stdout + "\n" + result.stderr
+                bad = _fail_lines(combined)
                 if bad:
                     failures.append(f"{args}: {bad[0]}")
+                elif not all(marker in combined for marker in _PASS_MARKERS):
+                    failures.append(f"{args}: result markers {_PASS_MARKERS} not found in output")
 
     logger.info("[hipsolver-bench] %s: %d run(s), %d failed", func, runs, len(failures))
     assert runs > 0, f"hipsolver-bench {func} never ran"
