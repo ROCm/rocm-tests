@@ -45,6 +45,7 @@ import logging
 import os
 import pathlib
 import posixpath
+import queue
 import re
 import selectors
 import shlex
@@ -52,6 +53,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 import pytest
@@ -401,7 +403,7 @@ class BinaryBuilder:
         return remote_output
 
     @staticmethod
-    def _stream_compile(
+    def _stream_compile(  # noqa: C901
         cmd: list[str],
         env: dict[str, str],
         src: str,
@@ -433,9 +435,23 @@ class BinaryBuilder:
             stderr=subprocess.STDOUT,  # merged — single chronological log
             close_fds=True,
         )
+        # On Windows, select() only works on sockets, so a reader thread feeds the
+        # output through a queue instead of polling the pipe.
+        on_windows = os.name == "nt"
+        pump: queue.Queue[bytes | None] = queue.Queue()
+        pipe_closed = False
+        if on_windows:
+
+            def _pump_output() -> None:
+                assert process.stdout is not None
+                for data in iter(lambda: process.stdout.read1(65536), b""):  # type: ignore[union-attr]
+                    pump.put(data)
+                pump.put(None)
+
+            threading.Thread(target=_pump_output, daemon=True).start()
         # os.set_blocking() only supports Windows pipes since Python 3.12 (absent
         # entirely pre-3.12, where attribute access raises AttributeError).
-        if hasattr(os, "set_blocking"):
+        elif hasattr(os, "set_blocking"):
             os.set_blocking(process.stdout.fileno(), False)  # type: ignore[union-attr]
 
         buf = b""
@@ -469,7 +485,19 @@ class BinaryBuilder:
                     select_wait = min(select_wait, timeout - elapsed)
                 select_wait = max(select_wait, 0.1)
 
-                if process.stdout is not None:
+                if on_windows:
+                    try:
+                        chunk = pump.get(timeout=select_wait)
+                    except queue.Empty:
+                        chunk = b""
+                    if chunk is None:
+                        pipe_closed = True
+                        chunk = b""
+                    if chunk:
+                        t_last_output = time.monotonic()
+                        _write_chunk(chunk, log_fh)
+                        buf += chunk
+                elif process.stdout is not None:
                     selector = selectors.DefaultSelector()
                     selector.register(process.stdout, selectors.EVENT_READ)
                     ready = [key.fileobj for key, _ in selector.select(timeout=select_wait)]
@@ -482,7 +510,19 @@ class BinaryBuilder:
                             buf += chunk
 
                 if process.poll() is not None:
-                    tail = process.stdout.read()  # type: ignore[union-attr]
+                    if on_windows:
+                        # Drain what the reader thread has queued until it signals EOF.
+                        tail = b""
+                        while not pipe_closed:
+                            try:
+                                data = pump.get(timeout=5.0)
+                            except queue.Empty:
+                                break
+                            if data is None:
+                                break
+                            tail += data
+                    else:
+                        tail = process.stdout.read()  # type: ignore[union-attr]
                     if tail:
                         _write_chunk(tail, log_fh)
                         buf += tail
@@ -941,7 +981,7 @@ def provision_openmpi_runtime(
     install_dir = root / "install"
     tarball_path = root / f"openmpi-{version}.tar.gz"
     major_minor = ".".join(version.split(".")[:2])
-    tarball_url = f"https://download.open-mpi.org/release/open-mpi/v{major_minor}/" f"openmpi-{version}.tar.gz"
+    tarball_url = f"https://download.open-mpi.org/release/open-mpi/v{major_minor}/openmpi-{version}.tar.gz"
 
     if remote_executor is not None:
         abs_root = _remote_abspath(root, remote_executor)
@@ -1090,8 +1130,7 @@ def clone_repo(  # noqa: C901
                     time.sleep(_EXT_CLONE_BACKOFF_SECS)
                 else:
                     raise RuntimeError(
-                        f"Remote git clone failed after {_EXT_CLONE_ATTEMPTS} attempts.\n"
-                        f"cmd: {clone_cmd}\n{last_err}"
+                        f"Remote git clone failed after {_EXT_CLONE_ATTEMPTS} attempts.\ncmd: {clone_cmd}\n{last_err}"
                     )
                 if sparse_subtree:
                     sc = remote_executor.run(f"git -C {abs_dest} sparse-checkout set {sparse_subtree}", timeout=timeout)
