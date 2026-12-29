@@ -11,6 +11,7 @@ call whatever it returns, so this worker's job is only to reach every symbol. Th
 the API names it called so the test can assert the trace contains all of them.
 """
 
+from collections import Counter
 import contextlib
 import os
 
@@ -111,13 +112,14 @@ def main(p):
             os.unlink(path)
     call("hipFileDriverClose", hf.driver_close)
 
+    counts = dict(Counter(called))
     # Preserve order but drop duplicates.
     seen, order = set(), []
     for n in called:
         if n not in seen:
             seen.add(n)
             order.append(n)
-    return {"called": order, "pid": os.getpid()}
+    return {"called": order, "counts": counts, "pid": os.getpid()}
 
 
 if __name__ == "__main__":

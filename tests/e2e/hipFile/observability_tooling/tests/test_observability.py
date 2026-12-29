@@ -24,6 +24,7 @@ called, or ``ais-check -q`` writing output or returning an exit code that contra
 import contextlib
 import json
 import os
+import select
 import shutil
 import signal
 import sqlite3
@@ -989,6 +990,7 @@ def test_profiler_interception(rec, gpus, scratch):
             result = json.loads(line.split("HFTEST_RESULT", 1)[1])
     _require_ok(result, f"census worker failed under rocprofv3:\n{out.stdout[-2000:]}")
     called = result["called"]
+    counts = result["counts"]
 
     db = _find(prof, ".db")
     if not db:
@@ -1016,7 +1018,7 @@ def test_profiler_interception(rec, gpus, scratch):
         rec.regression(
             f"rocprofv3 --hipfile-trace missed {len(missing)} hipFile APIs that were called: " + ", ".join(missing)
         )
-    short = {n: (called.count(n), traced[n]) for n in set(called) if n in traced and traced[n] < called.count(n)}
+    short = {n: (counts[n], traced[n]) for n in counts if n in traced and traced[n] < counts[n]}
     if short:
         rec.regression(f"rocprofv3 traced fewer calls than were made (made, traced): {short}")
     _check_csv_drops_hipfile(rec, scratch, env, params)
@@ -1358,13 +1360,19 @@ def _hipfile_cmd(statements):
 
 
 @contextlib.contextmanager
-def _target(cmd):
+def _target(cmd, timeout=ATTACH_LIMIT_S):
     """Start a process that prints ``READY <pid>``, yield it, and kill it on exit (SIGKILL also ends
     a stopped process)."""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     try:
+        ready, _, _ = select.select([proc.stdout], [], [], timeout)
+        if not ready:
+            pytest.fail(f"target did not print READY within {timeout}s")
         line = proc.stdout.readline()
-        assert line.startswith("READY"), f"target failed to start: {line}{proc.stdout.read()}"
+        if not line.startswith("READY"):
+            proc.kill()
+            rest, _ = proc.communicate(timeout=5)
+            pytest.fail(f"target failed to start: {line}{rest}")
         yield proc
     finally:
         proc.kill()
