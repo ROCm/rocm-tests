@@ -270,14 +270,23 @@ def health_watch(request):
     warnings.warn(text, stacklevel=1)
 
 
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_call(item):
-    """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
-    result = yield
+def _raise_regressions(item):
     entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
     hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
     if hard:
         raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    """Fail a test whose body recorded product regressions (rec.regression is a soft assert),
+    also when the body went on to skip."""
+    try:
+        result = yield
+    except pytest.skip.Exception:
+        _raise_regressions(item)
+        raise
+    _raise_regressions(item)
     return result
 
 

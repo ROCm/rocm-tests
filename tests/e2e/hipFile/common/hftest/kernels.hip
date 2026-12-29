@@ -80,14 +80,20 @@ static long long run_counter_kernel(int which, const void* a, const void* b, uin
     unsigned long long h[2] = {0, ~0ull};
     if (hipMalloc(&d, sizeof(h)) != hipSuccess)
         return -1;
-    (void)hipMemcpy(d, h, sizeof(h), hipMemcpyHostToDevice);
-    if (n && which == 0)
-        hipLaunchKernelGGL(verify_kernel, dim3(kBlocks), dim3(kThreads), 0, 0, (const uint8_t*)a, n,
-                           file_off, seed, d, d + 1);
-    if (n && which == 1)
-        hipLaunchKernelGGL(compare_kernel, dim3(kBlocks), dim3(kThreads), 0, 0, (const uint8_t*)a,
-                           (const uint8_t*)b, n, d, d + 1);
-    hipError_t e = hipMemcpy(h, d, sizeof(h), hipMemcpyDeviceToHost);
+    hipError_t e = hipMemcpy(d, h, sizeof(h), hipMemcpyHostToDevice);
+    if (e == hipSuccess && n) {
+        // A launch that fails leaves the counter at 0, which would read as "no mismatch".
+        (void)hipGetLastError();
+        if (which == 0)
+            hipLaunchKernelGGL(verify_kernel, dim3(kBlocks), dim3(kThreads), 0, 0,
+                               (const uint8_t*)a, n, file_off, seed, d, d + 1);
+        else
+            hipLaunchKernelGGL(compare_kernel, dim3(kBlocks), dim3(kThreads), 0, 0,
+                               (const uint8_t*)a, (const uint8_t*)b, n, d, d + 1);
+        e = hipGetLastError();
+    }
+    if (e == hipSuccess)
+        e = hipMemcpy(h, d, sizeof(h), hipMemcpyDeviceToHost);
     (void)hipFree(d);
     if (e != hipSuccess)
         return -(long long)e;
@@ -134,11 +140,15 @@ long long hft_count_not_const(const void* buf, uint64_t n, uint8_t v) {
     unsigned long long h = 0;
     if (hipMalloc(&d, sizeof(h)) != hipSuccess)
         return -1;
-    (void)hipMemcpy(d, &h, sizeof(h), hipMemcpyHostToDevice);
-    if (n)
+    hipError_t e = hipMemcpy(d, &h, sizeof(h), hipMemcpyHostToDevice);
+    if (e == hipSuccess && n) {
+        (void)hipGetLastError();
         hipLaunchKernelGGL(count_not_const_kernel, dim3(kBlocks), dim3(kThreads), 0, 0,
                            (const uint8_t*)buf, n, v, d);
-    hipError_t e = hipMemcpy(&h, d, sizeof(h), hipMemcpyDeviceToHost);
+        e = hipGetLastError();
+    }
+    if (e == hipSuccess)
+        e = hipMemcpy(&h, d, sizeof(h), hipMemcpyDeviceToHost);
     (void)hipFree(d);
     return e == hipSuccess ? (long long)h : -(long long)e;
 }
