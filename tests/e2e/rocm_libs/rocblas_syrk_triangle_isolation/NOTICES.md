@@ -11,7 +11,7 @@ primary MIT license.
 ### 1. ROCm runtime and math libraries
 
 Binaries built in this directory link against the HIP runtime, rocBLAS, and
-optionally rocSOLVER (for TC-6 and TC-9) from the ROCm installation on the
+optionally rocSOLVER (for the two Cholesky tests) from the ROCm installation on the
 target host. None of these libraries are distributed by this repository; each
 retains the license terms shipped with the ROCm installation.
 

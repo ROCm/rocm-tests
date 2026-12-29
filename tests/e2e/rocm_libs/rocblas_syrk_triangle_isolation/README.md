@@ -1,315 +1,81 @@
 # rocBLAS SYRK Triangle Isolation Test Suite
 
-**Component:** rocBLAS (`rocblas_ssyrk`, `rocblas_dsyrk`, SYRK/HERK family)  
-**Status:** ROCm 7.0+ (verified ROCm 7.2.1+)
+Functional and stress tests for single-precision `rocblas_ssyrk`,
+`rocblas_ssyrk_batched`, and `rocblas_ssyrk_strided_batched`.
 
----
-
-## Overview
-
-This test suite validates that rocBLAS SYRK/HERK operations maintain **memory isolation** when using overlapping triangular views under concurrent multi-stream execution.
-
-A defect was triggered at `k >= 500` (dispatch threshold), where rocBLAS's GEMM-based optimization path saved and restored the unselected triangle, breaking isolation under concurrent operations.
+SYRK writes only the lower or the upper triangle of its output matrix. For
+`k >= 500`, rocBLAS switches to a GEMM-based path that saved and restored the
+unselected triangle, so two SYRKs writing opposite triangles of one matrix could
+overwrite each other ([rocm-libraries #6671](https://github.com/ROCm/rocm-libraries/issues/6671)).
+The suite checks that the selected triangle is numerically correct and that
+nothing else changes.
 
 ```mermaid
 flowchart LR
-    A[Shared Device Matrix C<br/>filled with sentinel values] --> B[Stream 1: SYRK Lower Triangle]
-    A --> C[Stream 2: SYRK Upper Triangle]
-    B --> D[hipDeviceSynchronize]
-    C --> D
-    D --> E{Verify Isolation & Numerics}
-    E -->|Selected triangle matches ref<br/>Unselected sentinel intact| F[PASSED]
-    E -->|Corruption or mismatch| G[FAILED]
+    A[Fill C with canary values] --> B[Run SYRK on one or both triangles]
+    B --> C{Selected triangle matches<br/>CPU reference?}
+    C -->|no| F[FAILED]
+    C -->|yes| D{Everything else<br/>bitwise unchanged?}
+    D -->|no| F
+    D -->|yes| P[PASSED]
 ```
 
----
+## Tests
 
-## Quick Start
+Each `test_<name>` runs the binary built from `src/<name>.cpp`.
 
-### Run All Tests
+| Test | What it checks |
+|------|----------------|
+| `test_concurrent_overlapping_triangles` | Lower and upper SYRK on separate streams, one shared matrix, both launch orders |
+| `test_unselected_triangle_canary` | Unselected triangle and padding stay unchanged for k = 499, 500, 501, 805, 5000, both triangles, with and without transpose (20 cases) |
+| `test_dispatch_threshold_sweep` | Results match the reference on both sides of the k = 500 threshold (10 cases) |
+| `test_dispatch_path_parity` | One k = 600 SYRK equals two accumulated k = 300 SYRKs on the same input |
+| `test_workspace_reuse_integrity` | 24 calls of varying size, triangle, and input through one handle leak no earlier data |
+| `test_concurrent_triangles_stress` | 100 concurrent lower/upper pairs with alternating launch order and a different input per triangle |
+| `test_batched_syrk_isolation` | Batched and strided-batched SYRK, checked per batch item (2 and 4 items, k = 50 and 512) |
+| `test_large_k_syrk_cholesky` | rocSOLVER factorizes a matrix built by a k = 600 SYRK (requires rocSOLVER) |
+| `test_syrk_cholesky_solve` | SYRK, Cholesky, and triangular solve recover a known solution (requires rocSOLVER) |
+
+The two rocSOLVER tests are skipped when `librocsolver.so` is not in the ROCm
+install. HERK and the other precisions are not covered.
+
+## Pass / Fail Criteria
+
+A test passes when its binary exits with code 0 and prints `<name>: PASSED`. It fails if:
+
+- an element of the selected triangle differs from the double-precision CPU
+  reference by more than `1e-5 * sum(|a_ip * a_jp|)`
+- any element outside the selected triangle, including padding, changes at all
+- a HIP, rocBLAS, or rocSOLVER call returns an error
+
+When two SYRKs share a matrix, both write the diagonal, so either result is
+accepted there. The rocSOLVER tests also require `info == 0`, and use these
+tolerances:
+
+| Test | Tolerance |
+|------|-----------|
+| `test_large_k_syrk_cholesky` | `L * L^T` within `1e-4 * sum(\|a_ip * a_jp\|)` |
+| `test_syrk_cholesky_solve` | Solution within `1e-3` absolute |
+
+## Running
+
+Requires a Linux host with an AMD GPU and a ROCm install that includes rocBLAS.
 
 ```bash
-# Collect tests (no GPU, syntax check)
+# Collect only, no GPU needed
 pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ --collect-only -q --no-gpu
 
-# DryRun mode (synthetic executor, no GPU)
-pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ --no-gpu -v
+# Full suite
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ -v --rock-dir /opt/rocm --gpu-arch gfx942
 
-# Full GPU tests (requires ROCm 7.2.1+ with rocBLAS)
-pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ -v --rock-dir=/opt/rocm-7.2.1
-
-# Fast subset - Critical tests only (TC-1, TC-2, TC-3)
-pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ -k "tc1 or tc2 or tc3" -v --no-gpu
-
-# rocSOLVER-enabled tests (requires librocsolver-dev)
-pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ -k "tc6 or tc9" -v --rock-dir=/opt/rocm-7.2.1
-
-# Stress test (nightly, up to 20 minutes)
-pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/test_rocblas_syrk_triangle_isolation.py::test_tc7_concurrent_stress -v --rock-dir=/opt/rocm-7.2.1
+# Concurrency tests only
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ -k concurrent -v --rock-dir /opt/rocm --gpu-arch gfx942
 ```
 
----
+To run a longer stress loop, call the built binary directly with
+`concurrent_triangles_stress --iterations 1000`. Binaries are in
+`output/test-binaries/rocm_libs/rocblas_syrk_triangle_isolation/build/`.
 
-## Test Suite: 9 Test Cases
+## License
 
-### Critical Tests (Must Pass)
-
-| Test | Purpose | File | Duration |
-|------|---------|------|----------|
-| **TC-1** | Concurrent overlapping SYRK on shared allocation | `tc1_concurrent_triangular_syrk.cpp` | <1s |
-| **TC-2** | Canary triangle: sentinel verification across 100+ parameter combinations | `tc2_canary_triangle_test.cpp` | 10-30s |
-| **TC-3** | Threshold boundary: k=499 (pre-threshold) vs k≥500 (GEMM-based) parity | `tc3_threshold_boundary_sweep.cpp` | 5-15s |
-
-### Validation Tests
-
-| Test | Purpose | File | Duration |
-|------|---------|------|----------|
-| **TC-4** | Path parity: GEMM-based vs triangle kernel paths | `tc4_path_parity_test.cpp` | <2s |
-| **TC-5** | Workspace integrity: repeated SYRK calls don't leak stale workspace values | `tc5_workspace_integrity.cpp` | 2-5s |
-| **TC-7** | Concurrent stress: 100 iterations with varied stream scheduling order | `tc7_concurrent_stress.cpp` | 10-20s (up to 1000 iter: 100-200s) |
-| **TC-8** | Batched variants: batch and strided-batch SYRK/HERK isolation | `tc8_batched_variants.cpp` | 20-40s |
-
-### Optional Integration Tests (Require rocSOLVER)
-
-| Test | Purpose | File | Duration | Requires |
-|------|---------|------|----------|----------|
-| **TC-6** | rocSOLVER Cholesky factorization with large intermediate k in SYRK | `tc6_rocSolver_cholesky_large_k.cpp` | 5-10s | rocSOLVER |
-| **TC-9** | rocALUTION solver chain: Cholesky + solve using SYRK | `tc9_rocALUTION_upstream.cpp` | 5-10s | rocSOLVER |
-
----
-
-## Directory Structure
-
-```
-tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/
-├── README.md                                    (this file)
-├── NOTICES.md                                    (copyright & licensing)
-├── __init__.py                                  (pytest module marker)
-├── conftest.py                                  (rocm-tests fixtures & CMake build)
-├── test_rocblas_syrk_triangle_isolation.py      (9 pytest test functions)
-└── src/
-    ├── CMakeLists.txt                           (rocBLAS SYRK build configuration)
-    ├── syrk_common.h                            (shared utility library header)
-    ├── syrk_common.cpp                          (shared utility library implementation)
-    ├── tc1_concurrent_triangular_syrk.cpp
-    ├── tc2_canary_triangle_test.cpp
-    ├── tc3_threshold_boundary_sweep.cpp
-    ├── tc4_path_parity_test.cpp
-    ├── tc5_workspace_integrity.cpp
-    ├── tc6_rocSolver_cholesky_large_k.cpp       (optional, requires rocSOLVER)
-    ├── tc7_concurrent_stress.cpp
-    ├── tc8_batched_variants.cpp
-    └── tc9_rocALUTION_upstream.cpp              (optional, requires rocSOLVER)
-```
-
----
-
-## Framework Integration
-
-### Markers
-
-**Auto-injected by CATEGORY_PROFILES:**
-- `hw.gpu` — GPU required for all tests
-- `layer.math_lib` — rocBLAS SYRK/HERK numerics
-- `ci.nightly` — Nightly CI tier (full suite + stress tests)
-- `e2e.stack` — Full ROCm stack validation
-- `os.linux` — Linux-specific GPU detection
-
-**Explicit markers in test functions:**
-- `@pytest.mark.runtime.fast` (TC-1–6, TC-8): < 2 min each
-- `@pytest.mark.runtime.soak` (TC-7): up to 20 min stress loop
-
-### Fixtures (Session-Scoped)
-
-**Build fixture:**
-```python
-rocblas_syrk_build_dir()  # Uses cmake_build_dir() to build via CMake
-```
-- Auto-detects rocSOLVER availability
-- Builds to: `output/test-binaries/rocm_libs/rocblas_syrk_triangle_isolation/`
-
-**Binary fixtures (one per test case):**
-- `tc1_concurrent_triangular_syrk_binary` through `tc9_rocALUTION_upstream_binary`
-- Each fixture asserts the binary exists and returns its path
-- TC-6 and TC-9 fixtures gracefully skip via `pytest.skip()` if rocSOLVER unavailable
-
-**rocSOLVER detection fixture:**
-```python
-rocblas_syrk_has_rocsolver()  # Returns bool; True if /opt/rocm/lib/librocsolver.so found
-```
-
-### Test Pattern (Example)
-
-```python
-@pytest.mark.runtime.fast
-def test_tc1_concurrent_triangular_syrk(
-    target_executor,                                   # Auto GPU allocation
-    ld_path: dict,                                     # Framework-injected LD_LIBRARY_PATH
-    tc1_concurrent_triangular_syrk_binary: str,       # Fixture providing binary path
-):
-    """Execute TC-1: Concurrent overlapping triangular SYRK on shared allocation."""
-    result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld_path['LD_LIBRARY_PATH']} {tc1_concurrent_triangular_syrk_binary}"
-    )
-    assert result.ok, f"Exit code {result.exit_code}:\n{result.stderr}"
-    assert "PASSED" in result.stdout
-```
-
-**Key principles:**
-- Never set `ROCR_VISIBLE_DEVICES` directly — `target_executor` handles it
-- Use `ld_path` fixture for library path injection (rocBLAS, rocSOLVER, HIP runtime)
-- Wrap binary paths with `shlex.quote()` for safety
-- Assert both `result.ok` and presence of "PASSED" in stdout
-
----
-
-## Prerequisites
-
-### Required
-
-- ROCm 7.2.1 or later (fix available in ROCm 7.0+)
-- rocBLAS (installed with ROCm)
-- HIP compiler (hipcc)
-- CMake 3.16 or later
-- GPU with rocBLAS support (gfx90a, gfx942, gfx1200, etc.)
-
-### Optional
-
-**rocSOLVER** (for TC-6 and TC-9 only)
-- Package: `librocsolver-dev`
-- Install: `sudo apt-get install librocsolver-dev`
-- Behavior: Tests gracefully skip if rocSOLVER unavailable
-- Status: TC-1–5, TC-7–8 will still run; TC-6 and TC-9 show as SKIPPED
-
----
-
-## Validation Criteria
-
-### PASS Conditions
-
-| Criterion | Test Cases | Details |
-|-----------|-----------|---------|
-| **Triangle Isolation** | TC-1, TC-2, TC-3 | All triangles remain isolated; no cross-triangle corruption |
-| **Sentinel Preservation** | TC-2, TC-3 | Sentinel values in unselected regions remain unchanged |
-| **Dispatch Threshold Parity** | TC-3 | k=499 (triangle kernel) and k≥500 (GEMM-based) produce identical results |
-| **Path Equivalence** | TC-4 | GEMM-based (k≥500) and triangle kernel (k<500) paths compute identical results |
-| **Workspace Integrity** | TC-5 | Repeated SYRK calls don't leak stale workspace values |
-| **Concurrent Robustness** | TC-7 | 100-1000 stress iterations succeed with varied stream scheduling |
-| **Batch Isolation** | TC-8 | Batched and strided-batched modes maintain per-batch isolation |
-| **Upstream Integration** | TC-6, TC-9 | rocSOLVER Cholesky and rocALUTION solver chain work correctly |
-
-**Overall PASS:** All test cases complete without errors; all assertions pass (exit code 0).
-
-### FAIL Conditions
-
-- Unselected triangle modified (memory isolation violation)
-- Sentinel value corruption (bit-level data corruption)
-- Discontinuity at k=499/500 (optimization path bug)
-- Workspace buffer reuse leak (stale data affecting results)
-- Concurrent stream scheduling corruption (race condition)
-- Batch cross-contamination (per-batch isolation violation)
-- rocSOLVER/rocALUTION accuracy regression (downstream library impact)
-
----
-
-## Numerical Tolerances
-
-Different tests use different tolerances based on operation complexity:
-
-| Test | Tolerance | Rationale |
-|------|-----------|-----------|
-| TC-1 | Relative + Absolute: `1e-5 * (fabs(expected) + 1e-7)` | Matrix arithmetic precision |
-| TC-3 | Relative + Absolute: `1e-4 * fabs(cpu_val) + 1e-6` | Dispatch threshold comparison |
-| TC-4 | Relative + Absolute: `1e-4 * fabs(cpu_val) + 1e-6` | Path parity (strict equivalence) |
-| TC-6 | Relative only: `1e-3 * fabs(expected)` | Cholesky factorization |
-| TC-9 | Relative only: `1e-3 * fabs(expected)` | Full solver chain (accumulated error) |
-
----
-
-## CI/CD Integration
-
-### Nightly Test (Full Suite)
-
-```bash
-pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ \
-  -v --rock-dir=/opt/rocm --gpu-arch gfx942
-```
-
-Expected: All 9 tests PASSED or SKIPPED (TC-6, TC-9 if rocSOLVER unavailable)
-
-### PR Gate (Fast Subset)
-
-```bash
-pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ \
-  -k "tc1 or tc2 or tc3" -v --no-gpu
-```
-
-Expected: 3 tests PASSED in < 1 minute (DryRun mode)
-
-### Stress Testing (Nightly Extended)
-
-```bash
-pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/test_rocblas_syrk_triangle_isolation.py::test_tc7_concurrent_stress \
-  -v --rock-dir=/opt/rocm --gpu-arch gfx942
-```
-
-Expected: 1 test PASSED (TC-7, ~20 min)
-
----
-
-## Troubleshooting
-
-### Build Issues
-
-**Error: `hipcc: command not found`**
-```bash
-# Check ROCm installation
-which hipcc
-# Or use explicit path
-cmake -DCMAKE_CXX_COMPILER=/opt/rocm-7.2.1/bin/hipcc ..
-```
-
-**Error: `rocBLAS not found`**
-```bash
-# Verify rocBLAS installed
-ls /opt/rocm-7.2.1/lib/librocsolver* /opt/rocm-7.2.1/lib/librocblas*
-# Try manual find
-cmake -DCMAKE_PREFIX_PATH=/opt/rocm-7.2.1 ..
-```
-
-### Runtime Issues
-
-**Error: `HIP Error: out of memory`**
-- Problem size too large for GPU
-- Reduce n or k values in test case
-- Check GPU memory: `amd-smi static`
-
-**Error: `No GPU detected`**
-```bash
-# Verify GPU visibility
-amd-smi list
-# Pass target GPU architecture to pytest
-pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ --gpu-arch gfx942 -v
-```
-
-**Test hangs (timeout)**
-- Stress iteration count too high
-- GPU thermal throttling
-- Increase per-test timeout via `ROCBLAS_SYRK_TEST_TIMEOUT` env var
-
----
-
-## References
-
-- **GitHub Issue:** https://github.com/ROCm/rocm-libraries/issues/6671
-- **rocBLAS Docs:** https://rocblas.readthedocs.io/
-- **rocSOLVER Docs:** https://rocsolver.readthedocs.io/
-- **rocm-tests Framework:** `CLAUDE.md` (repository root)
-
----
-
-## License & Attribution
-
-**License:** MIT (SPDX-License-Identifier: MIT)
-
-See `NOTICES.md` for complete attribution and licensing information.
+MIT. See `NOTICES.md` for attribution.
