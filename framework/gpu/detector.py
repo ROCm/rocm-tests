@@ -762,6 +762,11 @@ def _powershell_single_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def _windows_tool_path(rock_dir: str, exe_name: str) -> str:
+    """Return ``<rock_dir>\\bin\\<exe_name>`` with backslash separators only."""
+    return ntpath.normpath(ntpath.join(rock_dir, "bin", exe_name))
+
+
 def _parse_hipinfo(raw: str) -> list[GpuInfo]:
     """Parse per-device index, VRAM, and architecture from structured hipInfo JSON.
 
@@ -1011,7 +1016,8 @@ class WindowsGpuDetector(AbstractGpuDetector):
         """
         amd_smi_candidates: list[str] = ["amd-smi"]
         if self._rock_dir:
-            amd_smi_candidates.append(os.path.join(self._rock_dir, "bin", "amd-smi"))
+            amd_smi_candidates.append(_windows_tool_path(self._rock_dir, "amd-smi.exe"))
+            amd_smi_candidates.append(_windows_tool_path(self._rock_dir, "amd-smi"))
 
         errors: list[str] = []
         for amd_smi_path in amd_smi_candidates:
@@ -1036,7 +1042,7 @@ class WindowsGpuDetector(AbstractGpuDetector):
         """Query HIP device ordinals, total VRAM, and architecture with ``hipInfo.exe``."""
         hipinfo_candidates: list[str] = []
         if self._rock_dir:
-            hipinfo_candidates.append(ntpath.join(self._rock_dir, "bin", "hipInfo.exe"))
+            hipinfo_candidates.append(_windows_tool_path(self._rock_dir, "hipInfo.exe"))
         hipinfo_candidates.append("hipInfo.exe")
 
         errors: list[str] = []

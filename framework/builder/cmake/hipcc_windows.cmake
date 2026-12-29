@@ -85,9 +85,11 @@ function(rocm_win_hipcc_exe target source)
 
   set(_exe "${CMAKE_CURRENT_BINARY_DIR}/${target}.exe")
   # "-x hip" applies to every file after it, so libraries go after "-x none".
+  # hipcc always adds --ld-path on Windows, which clang does not use there.
   add_custom_command(
     OUTPUT "${_exe}"
     COMMAND "${ROCM_WIN_HIPCC}" -O2 -std=${ARG_STD} --offload-arch=${GPU_ARCH}
+            -Wno-unused-command-line-argument
             "--rocm-path=${ROCM_PATH}" "--rocm-device-lib-path=${ROCM_WIN_BITCODE}"
             "-I${ROCM_PATH}/include"
             -x hip "${_src}"

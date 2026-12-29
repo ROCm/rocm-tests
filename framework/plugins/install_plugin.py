@@ -315,7 +315,7 @@ def _install_rocm(version: str, ssh, label: str) -> bool:
         return True
 
     installed_str = current if current else "not installed"
-    print(f"[pre-install] {label}: ROCm current={installed_str} → installing {version}")
+    print(f"[pre-install] {label}: ROCm current={installed_str} -> installing {version}")
 
     # Distro-agnostic install command: apt or dnf
     install_cmd = (

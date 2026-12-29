@@ -153,7 +153,7 @@ def _console_slot_acquired(
 
     Format::
 
-        [GPU ACQUIRE gw0] test_hip_runtime       → localhost    | GPU-0  | Pool: 1/2 in use | PID 12345
+        [GPU ACQUIRE gw0] test_hip_runtime       -> localhost    | GPU-0  | Pool: 1/2 in use | PID 12345
 
     Args:
         pool:        Active ``NodePool`` for pool utilization query.
@@ -165,7 +165,7 @@ def _console_slot_acquired(
     in_use = total - available
     worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
     msg = (
-        f"[GPU ACQUIRE {worker}] {test_id[:24]:<24} → {slot.node_spec.label[:14]:<14}"
+        f"[GPU ACQUIRE {worker}] {test_id[:24]:<24} -> {slot.node_spec.label[:14]:<14}"
         f"| {slot.gpu_label:<8}| Pool: {in_use}/{total} in use | PID {os.getpid()}"
     )
     print(msg, flush=True)
@@ -185,7 +185,7 @@ def _console_slot_released(
 
     Format::
 
-        [GPU RELEASE gw0] test_hip_runtime       ← localhost    | GPU-0  | 12.3s | Pool: 2/2 in use
+        [GPU RELEASE gw0] test_hip_runtime       <- localhost    | GPU-0  | 12.3s | Pool: 2/2 in use
 
     Args:
         pool:        Active ``NodePool`` for pool utilization query.
@@ -198,7 +198,7 @@ def _console_slot_released(
     in_use = total - available
     worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
     msg = (
-        f"[GPU RELEASE {worker}] {test_id[:24]:<24} ← {slot.node_spec.label[:14]:<14}"
+        f"[GPU RELEASE {worker}] {test_id[:24]:<24} <- {slot.node_spec.label[:14]:<14}"
         f"| {slot.gpu_label:<8}| {elapsed:.1f}s | Pool: {in_use}/{total} in use"
     )
     print(msg, flush=True)
@@ -226,7 +226,7 @@ def _console_multi_acquired(
     worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
     gpu_label = f"GPU-{','.join(str(s.gpu_info.index) for s in multi.slots)}"
     msg = (
-        f"[GPU ACQUIRE {worker}] {test_id[:24]:<24} → {multi.node_spec.label[:14]:<14}"
+        f"[GPU ACQUIRE {worker}] {test_id[:24]:<24} -> {multi.node_spec.label[:14]:<14}"
         f"| {gpu_label:<10}| Pool: {in_use}/{total} in use | PID {os.getpid()}"
     )
     print(msg, flush=True)
@@ -256,7 +256,7 @@ def _console_multi_released(
     worker = os.environ.get("PYTEST_XDIST_WORKER", "main")
     gpu_label = f"GPU-{','.join(str(s.gpu_info.index) for s in multi.slots)}"
     msg = (
-        f"[GPU RELEASE {worker}] {test_id[:24]:<24} ← {multi.node_spec.label[:14]:<14}"
+        f"[GPU RELEASE {worker}] {test_id[:24]:<24} <- {multi.node_spec.label[:14]:<14}"
         f"| {gpu_label:<10}| {elapsed:.1f}s | Pool: {in_use}/{total} in use"
     )
     print(msg, flush=True)
