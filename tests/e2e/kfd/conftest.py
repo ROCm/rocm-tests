@@ -32,6 +32,9 @@ character device (``/dev/kfd``). OS build/runtime dependencies (libdrm, libnuma)
 are expected to be provisioned on the fleet via ``--pre-install`` rather than
 installed from inside the test (the original test installed these itself, which
 is host-provisioning and out of scope for a framework test).
+
+The other fixtures compile the programs in ``src/`` that the GPU fault, process
+isolation and GPU reset tests run.
 """
 
 from __future__ import annotations
@@ -77,4 +80,65 @@ def kfdtest_binary(
         built_binary_fn=built_binary,
         gpu_arch=gpu_arch,
         compiler_build_dir=compiler_build_dir,
+    )
+
+
+@pytest.fixture(scope="session")
+def gpu_fault_provoker_binary(compile_binary) -> str:
+    """Compile the program that takes a GPU memory access fault on purpose."""
+    return compile_binary(
+        src="tests/e2e/kfd/src/gpu_fault_provoker.cpp",
+        output_name="gpu_fault_provoker",
+        subdir="kfd",
+    )
+
+
+@pytest.fixture(scope="session")
+def fill_readback_check_binary(compile_binary) -> str:
+    """Compile the hipMemset fill and read-back check."""
+    return compile_binary(
+        src="tests/e2e/kfd/src/fill_readback_check.cpp",
+        output_name="fill_readback_check",
+        subdir="kfd",
+    )
+
+
+@pytest.fixture(scope="session")
+def fill_loop_check_binary(compile_binary) -> str:
+    """Compile the repeated hipMemset fill and read-back loop."""
+    return compile_binary(
+        src="tests/e2e/kfd/src/fill_loop_check.cpp",
+        output_name="fill_loop_check",
+        subdir="kfd",
+    )
+
+
+@pytest.fixture(scope="session")
+def rccl_allreduce_check_binary(compile_binary) -> str:
+    """Compile the ncclAllReduce check across every visible GPU; links rccl."""
+    return compile_binary(
+        src="tests/e2e/kfd/src/rccl_allreduce_check.cpp",
+        output_name="rccl_allreduce_check",
+        subdir="kfd",
+        extra_flags=["-lrccl"],
+    )
+
+
+@pytest.fixture(scope="session")
+def reset_idle_holder_binary(compile_binary) -> str:
+    """Compile the job that holds device data while it is idle across a GPU reset."""
+    return compile_binary(
+        src="tests/e2e/kfd/src/reset_idle_holder.cpp",
+        output_name="reset_idle_holder",
+        subdir="kfd",
+    )
+
+
+@pytest.fixture(scope="session")
+def fault_exit_race_binary(compile_binary) -> str:
+    """Compile the program that kills processes while they take a GPU fault."""
+    return compile_binary(
+        src="tests/e2e/kfd/src/fault_exit_race.cpp",
+        output_name="fault_exit_race",
+        subdir="kfd",
     )
