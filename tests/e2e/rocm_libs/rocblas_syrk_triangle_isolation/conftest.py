@@ -11,9 +11,9 @@ only built when rocSOLVER is present in the ROCm install.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import logging
 import os
-from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -54,9 +54,6 @@ def syrk_binary(rocblas_syrk_build_dir: str, built_binary: Any) -> Callable[[str
 def require_rocsolver(rock_dir: str, cmake_executor: Any) -> None:
     """Skip the requesting test when rocSOLVER is absent from the ROCm install."""
     library = f"{rock_dir}/lib/librocsolver.so"
-    if cmake_executor is not None:
-        available = cmake_executor.run(f"test -f '{library}'").ok
-    else:
-        available = os.path.isfile(library)
+    available = cmake_executor.run(f"test -f '{library}'").ok if cmake_executor is not None else os.path.isfile(library)
     if not available:
         pytest.skip(f"rocSOLVER not available: {library} not found")
