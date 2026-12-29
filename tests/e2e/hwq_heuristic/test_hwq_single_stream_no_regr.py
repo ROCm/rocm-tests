@@ -24,14 +24,14 @@ import pytest
 _THROUGHPUT_RE = re.compile(r"elements_per_sec=([0-9.+\-eE]+)")
 
 
-def _run_single_stream_mode(target_executor, ld_path: dict, binary: str, dq_mode: int) -> float:
+def _run_single_stream_mode(target_executor, binary_cmd, binary: str, dq_mode: int) -> float:
     """Run one dynamic queue mode and return reported elements/sec."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld}"
-        f" DEBUG_HIP_DYNAMIC_QUEUES={dq_mode}"
-        f" {binary}"
-        f" --n=16777216 --passes=32 --warmup=4",
+        binary_cmd(
+            binary,
+            "--n=16777216 --passes=32 --warmup=4",
+            env={"DEBUG_HIP_DYNAMIC_QUEUES": str(dq_mode)},
+        ),
         timeout=300.0,
     )
     assert result.ok, (
@@ -51,16 +51,17 @@ def _run_single_stream_mode(target_executor, ld_path: dict, binary: str, dq_mode
     return float(match.group(1))
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.medium
 @pytest.mark.retry(count=1)
 def test_hwq_single_stream_no_regression(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     hwq_single_stream_no_regr_binary: str,
 ):
     """Verify dynamic queue modes do not regress single-stream throughput by more than 5%."""
     throughputs = {
-        dq_mode: _run_single_stream_mode(target_executor, ld_path, hwq_single_stream_no_regr_binary, dq_mode)
+        dq_mode: _run_single_stream_mode(target_executor, binary_cmd, hwq_single_stream_no_regr_binary, dq_mode)
         for dq_mode in (0, 1, 2)
     }
     baseline = throughputs[0]
