@@ -1,0 +1,307 @@
+==============================================================================
+SUMMARY (summary.md)
+==============================================================================
+
+# hipFile - Observability and Tooling
+
+- **scale:** smoke
+- **scratch:** /tmp/hftest-<user>
+- **hipfile_version:** 0.8.0
+- **gpu_count:** 8
+- **gpu_name:** AMD Instinct MI325X
+- **fastpath_ok:** True
+- **fastpath_error:** None
+- **integrity_error:** None
+- **hip_runtime_version:** 71926503
+- **os:** Ubuntu 22.04.5 LTS
+- **kernel:** 6.8.0-149-generic
+- **rocm:** 10.4.0
+- **amdgpu:** 7.3.0.32100000
+- **scratch_fs:** ext4
+- **sudo:** True
+- **gpus_used:** 8
+- **Outcomes:** failed=8, passed=26
+
+## Results
+
+| Scenario | Test | Outcome | Regressions | Findings |
+| --- | --- | --- | --- | --- |
+| ais-check | `test_ais_check_quiet[root]` | passed | 0 | 0 |
+| ais-check | `test_ais_check_quiet[user]` | passed | 0 | 0 |
+| ais-stats | `test_ais_stats_attach_and_launch` | failed | 1 | 0 |
+| ais-stats-edge | `test_ais_stats_edge_cases` | failed | 1 | 5 |
+| concurrency | `test_stats_concurrent_threads` | passed | 0 | 0 |
+| dead-pid | `test_ais_stats_dead_pid` | passed | 0 | 0 |
+| fallback | `test_stats_fallback_share` | passed | 0 | 0 |
+| gpu-uuid | `test_gpu_uuid_in_l3` | passed (emulated) | 0 | 1 |
+| invalid-env | `test_invalid_observability_env[HIPFILE_MAX_GPUS--1]` | passed | 0 | 0 |
+| invalid-env | `test_invalid_observability_env[HIPFILE_MAX_GPUS-0]` | passed | 0 | 0 |
+| invalid-env | `test_invalid_observability_env[HIPFILE_MAX_GPUS-999999]` | passed | 0 | 0 |
+| invalid-env | `test_invalid_observability_env[HIPFILE_MAX_GPUS-abc]` | passed | 0 | 0 |
+| invalid-env | `test_invalid_observability_env[HIPFILE_ROCPROFILER_REGISTER--1]` | passed | 0 | 0 |
+| invalid-env | `test_invalid_observability_env[HIPFILE_ROCPROFILER_REGISTER-abc]` | passed | 0 | 0 |
+| invalid-env | `test_invalid_observability_env[HIPFILE_STATS_LEVEL--1]` | passed | 0 | 0 |
+| invalid-env | `test_invalid_observability_env[HIPFILE_STATS_LEVEL-99]` | passed | 0 | 0 |
+| invalid-env | `test_invalid_observability_env[HIPFILE_STATS_LEVEL-]` | passed | 0 | 0 |
+| killed-target | `test_ais_stats_target_sigkill` | passed | 0 | 0 |
+| malformed-peer | `test_ais_stats_malformed_peer[close]` | passed (emulated) | 0 | 0 |
+| malformed-peer | `test_ais_stats_malformed_peer[memfd_corrupt]` | failed (emulated) | 1 | 0 |
+| malformed-peer | `test_ais_stats_malformed_peer[memfd_empty]` | failed (emulated) | 1 | 0 |
+| malformed-peer | `test_ais_stats_malformed_peer[memfd_short]` | failed (emulated) | 1 | 0 |
+| malformed-peer | `test_ais_stats_malformed_peer[no_fd]` | passed (emulated) | 0 | 0 |
+| malformed-peer | `test_ais_stats_malformed_peer[non_memfd]` | passed (emulated) | 0 | 0 |
+| malformed-peer | `test_ais_stats_malformed_peer[short_header]` | passed (emulated) | 0 | 0 |
+| malformed-peer | `test_ais_stats_malformed_peer[wrong_version]` | failed (emulated) | 1 | 0 |
+| profiler | `test_profiler_interception` | passed | 0 | 1 |
+| profiler-overhead | `test_profiler_overhead` | passed | 0 | 0 |
+| stalled-target | `test_ais_stats_stalled_target[sigstop]` | failed | 1 | 0 |
+| stalled-target | `test_ais_stats_stalled_target[stall]` | failed (emulated) | 1 | 0 |
+| stats-api | `test_stats_levels_and_async_gap` | passed | 0 | 3 |
+| stats-api-null | `test_stats_api_null_pointer[1]` | passed | 0 | 0 |
+| stats-api-null | `test_stats_api_null_pointer[2]` | passed | 0 | 0 |
+| stats-api-null | `test_stats_api_null_pointer[3]` | passed | 0 | 0 |
+
+## Regressions and findings
+
+### ais-stats - `test_ais_stats_attach_and_launch`
+
+- **REGRESSION:** ais-stats launch mode returned 0 for an application that exited 3; it does not pass the application's exit status on, so CI that wraps a program in ais-stats loses the program's result
+
+### ais-stats-edge - `test_ais_stats_edge_cases`
+
+- **REGRESSION:** ais-stats -i -p PID (options in the other order) is not parsed as attach mode: the tool tries to launch a program called '-i' ('Failed to launch -i Failed to connect to target process.')
+- ais-stats -p PID -i on a process that has not made its first hipFile call yet does not return: it retries until the process starts hipFile (the statistics server starts lazily), then reports that instant (2097152 bytes read; the process went on to read 2097152)
+- an ais-stats -p PID -i client started before the process's first hipFile call never connected to a process that then started hipFile, did its I/O and exited 0.2 s later: 'Failed to connect to target process.' (rc 1). The client retries with a backoff 1 ms longer per attempt (about 80 ms apart after 3 s), so it can miss a short-lived statistics server
+- ais-stats -p PID -i does not fail fast on a process that does not use hipFile: it retried for 3.0 s until a 3 s 'sleep' exited and then printed 'Failed to connect to target process.', and against a long-lived process (PID 1) it never returns
+- ais-stats true (launching a program that exits 0 without calling hipFile) exits 1 with 'Failed to connect to target process.': a CI step that wraps a program in ais-stats fails whenever that program takes a path without hipFile
+- with HIP_VISIBLE_DEVICES=7 the ais-stats report names the GPU 'GPU 0': it uses the process-local HIP ordinal and prints no UUID or PCI address, so a report alone cannot say which physical GPU did the I/O (Level 3 carries the UUID)
+
+### gpu-uuid - `test_gpu_uuid_in_l3`
+
+- Emulated: a GPU that cannot report a UUID: hipDeviceGetUuid forced to fail (LD_PRELOAD)
+- the Level 3 uuid is the GPU's 16-character ASIC serial (GPU 0: '9a5776bd97f2e233' = amd-smi asic_serial), not the uuid amd-smi prints ('9a0074a5-0000-1000-8057-76bd97f2e233'), so tools must join on the serial and the PCI address; HIP and amd-smi also number the GPUs differently (HIP 0 = amd-smi 3, HIP 1 = amd-smi 0, HIP 3 = amd-smi 1)
+
+### malformed-peer - `test_ais_stats_malformed_peer[close]`
+
+- Emulated: a hipFile process with a broken statistics server (workers/fake_stats_peer.py)
+
+### malformed-peer - `test_ais_stats_malformed_peer[memfd_corrupt]`
+
+- Emulated: a hipFile process with a broken statistics server (workers/fake_stats_peer.py)
+- **REGRESSION:** ais-stats exited 0 against a malformed statistics peer (memfd_corrupt) and printed: AIS-STATS Version: 18446744073709551615 | HipFile Stats Level: 18446744073709551615
+
+### malformed-peer - `test_ais_stats_malformed_peer[memfd_empty]`
+
+- Emulated: a hipFile process with a broken statistics server (workers/fake_stats_peer.py)
+- **REGRESSION:** ais-stats crashed with signal 7 against a malformed statistics peer (memfd_empty)
+
+### malformed-peer - `test_ais_stats_malformed_peer[memfd_short]`
+
+- Emulated: a hipFile process with a broken statistics server (workers/fake_stats_peer.py)
+- **REGRESSION:** ais-stats exited 0 against a malformed statistics peer (memfd_short) and printed: AIS-STATS Version: 72340172838076673 | HipFile Stats Level: 72340172838076673
+
+### malformed-peer - `test_ais_stats_malformed_peer[no_fd]`
+
+- Emulated: a hipFile process with a broken statistics server (workers/fake_stats_peer.py)
+
+### malformed-peer - `test_ais_stats_malformed_peer[non_memfd]`
+
+- Emulated: a hipFile process with a broken statistics server (workers/fake_stats_peer.py)
+
+### malformed-peer - `test_ais_stats_malformed_peer[short_header]`
+
+- Emulated: a hipFile process with a broken statistics server (workers/fake_stats_peer.py)
+
+### malformed-peer - `test_ais_stats_malformed_peer[wrong_version]`
+
+- Emulated: a hipFile process with a broken statistics server (workers/fake_stats_peer.py)
+- **REGRESSION:** ais-stats exited 0 against a malformed statistics peer (wrong_version) and printed: AIS-STATS Version: 99 | HipFile Stats Level: 0
+
+### profiler - `test_profiler_interception`
+
+- rocprofv3 --output-format csv writes no hipFILE trace file; hipFILE tracing needs the default rocpd (.db) output, as the tool warns
+
+### stalled-target - `test_ais_stats_stalled_target[sigstop]`
+
+- **REGRESSION:** ais-stats -p PID -i hung (>10 s) against a SIGSTOPped hipFile process
+
+### stalled-target - `test_ais_stats_stalled_target[stall]`
+
+- Emulated: a statistics server that accepts and never answers (fake_stats_peer.py)
+- **REGRESSION:** ais-stats -p PID -i hung (>10 s) against a statistics peer that never answers
+
+### stats-api - `test_stats_levels_and_async_gap`
+
+- ais-stats prints a per-GPU I/O-size histogram from the library's shared statistics, but hipFileGetStatsL2 returns read_size_kb_hist/write_size_kb_hist zero-filled: the library has the data and the API does not expose it
+- HIPFILE_STATS_LEVEL values that are not a decimal number (e.g. 'off') silently fall back to the default level 1, so statistics stay on with no warning; values above 3 (e.g. 7) are silently clamped to 3; only 0 disables collection
+- HIPFILE_STATS_LEVEL 2 and 3 are accepted (ais-stats shows them) but collect nothing more than level 1: level 1 already fills the Level 3 per-GPU data and the Level 2 histograms stay zero-filled at every level. The environment-variable reference documents only 0 and 1; the troubleshooting guide suggests '1 or 2'
+
+## KPIs
+
+| Scenario | KPI | Value | Unit | Baseline | Change |
+| --- | --- | --- | --- | --- | --- |
+| profiler | traced_api_count | 34 |  |  |  |
+| profiler-overhead | profiler_plain_median_s | 0.0088 | s |  |  |
+| profiler-overhead | profiler_traced_median_s | 0.0096 | s |  |  |
+| profiler-overhead | profiler_overhead_pct | 9.6 | % |  |  |
+| stats-api | counted_read_bytes | 10504176 | B |  |  |
+| stats-api | application_read_bytes | 10504176 | B |  |  |
+| stats-api | untracked_read_bytes | 0 | B |  |  |
+
+==============================================================================
+CONSOLE (console.txt)
+==============================================================================
+
+============================= test session starts ==============================
+platform linux -- Python 3.10.12, pytest-9.0.2, pluggy-1.6.0
+hipFile 0.8.0; ROCm 10.4.0; Ubuntu 22.04.5 LTS kernel 6.8.0-149-generic
+results: results/20261222-064638
+rootdir: <repo>/tests/e2e/hipFile/observability_tooling
+configfile: run.ini
+testpaths: tests
+plugins: anyio-4.14.2, xdist-3.8.0, rerunfailures-16.1, metadata-3.1.1, allure-pytest-2.15.3, json-report-1.5.0
+collected 34 items
+
+tests/test_observability.py FF.............FFFFFF.............           [100%]
+hipFile results: results/20261222-064638/summary.md
+
+=================================== FAILURES ===================================
+_______________________ test_ais_stats_attach_and_launch _______________________
+
+item = <Function test_ais_stats_attach_and_launch>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - ais-stats launch mode returned 0 for an application that exited 3; it does not pass the application's exit status on, so CI that wraps a program in ais-stats loses the program's result
+
+../common/hftest/plugin.py:280: AssertionError
+__________________________ test_ais_stats_edge_cases ___________________________
+
+item = <Function test_ais_stats_edge_cases>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - ais-stats -i -p PID (options in the other order) is not parsed as attach mode: the tool tries to launch a program called '-i' ('Failed to launch -i Failed to connect to target process.')
+
+../common/hftest/plugin.py:280: AssertionError
+__________________ test_ais_stats_malformed_peer[memfd_empty] __________________
+
+item = <Function test_ais_stats_malformed_peer[memfd_empty]>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - ais-stats crashed with signal 7 against a malformed statistics peer (memfd_empty)
+
+../common/hftest/plugin.py:280: AssertionError
+__________________ test_ais_stats_malformed_peer[memfd_short] __________________
+
+item = <Function test_ais_stats_malformed_peer[memfd_short]>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - ais-stats exited 0 against a malformed statistics peer (memfd_short) and printed: AIS-STATS Version: 72340172838076673 | HipFile Stats Level: 72340172838076673
+
+../common/hftest/plugin.py:280: AssertionError
+_________________ test_ais_stats_malformed_peer[memfd_corrupt] _________________
+
+item = <Function test_ais_stats_malformed_peer[memfd_corrupt]>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - ais-stats exited 0 against a malformed statistics peer (memfd_corrupt) and printed: AIS-STATS Version: 18446744073709551615 | HipFile Stats Level: 18446744073709551615
+
+../common/hftest/plugin.py:280: AssertionError
+_________________ test_ais_stats_malformed_peer[wrong_version] _________________
+
+item = <Function test_ais_stats_malformed_peer[wrong_version]>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - ais-stats exited 0 against a malformed statistics peer (wrong_version) and printed: AIS-STATS Version: 99 | HipFile Stats Level: 0
+
+../common/hftest/plugin.py:280: AssertionError
+____________________ test_ais_stats_stalled_target[sigstop] ____________________
+
+item = <Function test_ais_stats_stalled_target[sigstop]>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - ais-stats -p PID -i hung (>10 s) against a SIGSTOPped hipFile process
+
+../common/hftest/plugin.py:280: AssertionError
+_____________________ test_ais_stats_stalled_target[stall] _____________________
+
+item = <Function test_ais_stats_stalled_target[stall]>
+
+    @pytest.hookimpl(wrapper=True)
+    def pytest_runtest_call(item):
+        """Fail a test whose body recorded product regressions (rec.regression is a soft assert)."""
+        result = yield
+        entry = item.config._hf_recorder.entries.get(item.nodeid) or {}
+        hard = [x for x in entry.get("regressions", []) if not x.startswith("KPI")]
+        if hard:
+>           raise AssertionError("hipFile regressions:\n" + "\n".join(f"- {x}" for x in hard))
+E           AssertionError: hipFile regressions:
+E           - ais-stats -p PID -i hung (>10 s) against a statistics peer that never answers
+
+../common/hftest/plugin.py:280: AssertionError
+- generated xml file: <repo>/tests/e2e/hipFile/observability_tooling/results/20261222-064638/junit.xml -
+=========================== short test summary info ============================
+FAILED tests/test_observability.py::test_ais_stats_attach_and_launch - Assert...
+FAILED tests/test_observability.py::test_ais_stats_edge_cases - AssertionErro...
+FAILED tests/test_observability.py::test_ais_stats_malformed_peer[memfd_empty]
+FAILED tests/test_observability.py::test_ais_stats_malformed_peer[memfd_short]
+FAILED tests/test_observability.py::test_ais_stats_malformed_peer[memfd_corrupt]
+FAILED tests/test_observability.py::test_ais_stats_malformed_peer[wrong_version]
+FAILED tests/test_observability.py::test_ais_stats_stalled_target[sigstop] - ...
+FAILED tests/test_observability.py::test_ais_stats_stalled_target[stall] - As...
+======================== 8 failed, 26 passed in 56.80s =========================
