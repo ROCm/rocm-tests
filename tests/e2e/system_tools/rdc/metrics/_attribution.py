@@ -67,20 +67,23 @@ def parse_dmon(output: str) -> list[Sample]:
     return sorted(samples.values(), key=lambda s: (s.timestamp, s.gpu))
 
 
-def idle_floor(samples: Iterable[Sample]) -> float:
-    """Lowest active-cycle count among samples of idle GPUs.
-
-    The minimum still holds when some idle GPUs wrongly report a busy one.
-    """
-    return min(sample.cycles for sample in samples)
-
-
 def idle_baselines(samples: Iterable[Sample]) -> dict[int, float]:
     """Median active cycles of each GPU over its idle samples."""
     by_gpu: dict[int, list[float]] = {}
     for sample in samples:
         by_gpu.setdefault(sample.gpu, []).append(sample.cycles)
     return {gpu: statistics.median(values) for gpu, values in by_gpu.items()}
+
+
+def idle_reference(samples: Iterable[Sample]) -> float:
+    """Typical active-cycle count of an idle GPU: the median of the per-GPU medians.
+
+    One GPU with an odd reading, low or high, does not move it. With only two
+    GPUs the median is their mean, which a wrong GPU would raise, so the lower
+    one is used.
+    """
+    medians = list(idle_baselines(samples).values())
+    return min(medians) if len(medians) == 2 else statistics.median(medians)
 
 
 def check_sample(
@@ -102,9 +105,10 @@ def check_sample(
         simd_required: Whether a busy GPU must report SIMD utilization at all.
     """
     ratio = sample.cycles / max(baseline, 1.0)
+    cycles = f"{sample.cycles:.0f} active cycles is {ratio:.1f}x the idle baseline of {baseline:.0f}"
     if busy:
         if ratio < ACTIVE_MIN_RATIO:
-            return f"amd-smi busy, RDC idle: {sample.cycles:.0f} active cycles is {ratio:.1f}x idle"
+            return f"amd-smi busy, RDC idle: {cycles}"
         if check_simd and sample.simd is None and simd_required:
             return "amd-smi busy, RDC reports no SIMD utilization"
         if check_simd and sample.simd is not None and sample.simd < SIMD_ACTIVE_MIN:
@@ -112,7 +116,7 @@ def check_sample(
         return None
 
     if ratio > IDLE_MAX_RATIO:
-        return f"amd-smi idle, RDC busy: {sample.cycles:.0f} active cycles is {ratio:.1f}x idle"
+        return f"amd-smi idle, RDC busy: {cycles}"
     if check_simd and sample.simd is not None and sample.simd > SIMD_IDLE_MAX:
         return f"amd-smi idle, RDC SIMD utilization {sample.simd:.3f}"
     return None

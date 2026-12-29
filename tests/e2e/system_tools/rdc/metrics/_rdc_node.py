@@ -162,9 +162,11 @@ class RdcNode:
         pid_file = f"{pid_dir}/rdcd.pid"
         library_path = shlex.quote(self.ld_path["LD_LIBRARY_PATH"])
         # rdcd has to see every GPU, whatever the executor made visible to HIP.
+        # It runs as root without authentication, so it only listens on loopback.
         script = (
             f"echo $$ > {pid_file}; "
-            f"exec env -u ROCR_VISIBLE_DEVICES LD_LIBRARY_PATH={library_path} {shlex.quote(self.rdcd)} -u"
+            f"exec env -u ROCR_VISIBLE_DEVICES LD_LIBRARY_PATH={library_path} "
+            f"{shlex.quote(self.rdcd)} -u -a 127.0.0.1"
         )
         process = self.executor.start_background(
             f"exec sudo -n sh -c {shlex.quote(script)}",
@@ -290,12 +292,23 @@ class RdcNode:
 
         *loaded* is the GPU this test put a load on. Other busy GPUs run someone
         else's job, so only their active cycles are compared.
+
+        A GPU is not judged when amd-smi was unclear about it, or did not show
+        *loaded* busy: there is nothing reliable to compare RDC with.
         """
+        unclear = {gpu for gpu, busy in window.busy.items() if busy is None}
+        if loaded is not None and not window.busy[loaded.index]:
+            unclear.add(loaded.index)
+        if unclear:
+            logger.warning(
+                "amd-smi activity was unclear, not judging: %s", ", ".join(str(self.gpu(i)) for i in unclear)
+            )
+
         found = []
         for sample in window.samples:
-            busy = window.busy[sample.gpu]
-            if busy is None:
+            if sample.gpu in unclear:
                 continue
+            busy = bool(window.busy[sample.gpu])
             reason = check_sample(
                 sample,
                 busy=busy,
