@@ -2,8 +2,8 @@
 
 **Test name:** `miopen_hiprtc` (cold-cache HIPRTC via PyTorch)
 
-**Test type:** Functional / regression (positive path under `dev_tools`; expected
-compile-failure path under `clean`).
+**Test type:** Functional / regression (positive). Clean and `dev_tools` nodes
+are held to the same pass criteria.
 
 Functional tests for MIOpen kernels compiled at runtime through HIPRTC, starting
 from an empty kernel cache. Driven through PyTorch on a Windows node. The suite
@@ -18,13 +18,10 @@ flowchart TD
   B --> C{MIOpen enabled?}
   C -->|yes| D[Parse MIOpen log: API / miss / save / HIPRTC]
   C -->|no| E[Fallback: no MIOpen API or compile]
-  D --> F{Toolchain}
-  F -->|dev_tools| G[Assert compile success + numeric vs CPU]
-  F -->|clean| H[Expect HIPRTC failure + diagnostics attached]
-  E --> I[Assert operator still correct]
-  G --> J[Pass / Fail]
-  H --> J
-  I --> J
+  D --> F[Assert compile success + numeric vs CPU]
+  E --> G[Assert operator still correct]
+  F --> H[Pass / Fail with diagnostics]
+  G --> H
 ```
 
 ## What is covered
@@ -39,14 +36,17 @@ flowchart TD
 | `test_miopen_log_parser` (CPU-only) | Parser and pass/fail rules (no GPU) |
 
 Pytest collects **22** items from these cases (parametrization + 14 parser unit
-tests). TMS may list them as fewer logical subtests.
+tests).
+
+Operator coverage is BatchNorm2d, GRU and LSTM. BatchNorm1d and BatchNorm3d are
+not covered.
 
 ## Pass / fail criteria
 
-Outcomes depend on the node toolchain (`clean` vs `dev_tools`). Pin a job with
+The criteria are the same on `clean` and `dev_tools` nodes. Pin a job with
 `ROCM_TEST_WINDOWS_TOOLCHAIN` when needed.
 
-### Cold-cache cases under `dev_tools` (success path)
+### Cold-cache cases
 
 A cold-cache test **passes** only when all of the following hold:
 
@@ -64,15 +64,15 @@ A cold-cache test **passes** only when all of the following hold:
      every loss is finite, and the final loss is lower than the first.
 6. The temporary MIOpen cache is non-empty after a successful compile.
 
-### Cold-cache cases under `clean` (expected HIPRTC failure path)
+A cold-cache test **fails** when any of the above is false. The failure message
+includes HIPRTC options, include paths / include chain, compiler failure lines,
+toolchain label, environment snapshot, and a stderr tail.
 
-A clean install (no MSVC STL / Windows SDK headers) is **not** judged by the
-success criteria above. Cold-cache cases are expected to **fail** HIPRTC (for
-example missing `<type_traits>`). The job is acceptable only when the failure
-message / attachments include HIPRTC options, include paths, and compiler
-diagnostics.
+A HIPRTC error on a clean install (no MSVC STL / Windows SDK headers), such as a
+missing `<type_traits>`, is the regression this suite detects. MIOpen builds
+whose HIPRTC kernel includes still depend on host headers fail there.
 
-### MIOpen-disabled controls (both toolchains)
+### MIOpen-disabled controls
 
 **Pass** when the operator still runs correctly with
 `torch.backends.cudnn.enabled=False` and no MIOpen API call, kernel lookup, or
@@ -84,11 +84,11 @@ All `test_miopen_log_parser.py` cases **pass** without a GPU.
 
 ### Fail summary
 
-| Toolchain | Fail when |
-|-----------|-----------|
-| `dev_tools` | Missing MIOpen path, HIPRTC compile failure, numerical mismatch beyond the tolerances above, empty kernel cache after a reported compile, or toolchain pin mismatch |
-| `clean` | Cold-cache failure without the required HIPRTC diagnostics, or toolchain pin mismatch |
-| Either | MIOpen-disabled path still uses MIOpen, or parser unit tests fail |
+| Cases | Fail when |
+|-------|-----------|
+| Cold-cache | Missing MIOpen path, HIPRTC compile failure, numerical mismatch beyond the tolerances above, or empty kernel cache after a reported compile |
+| MIOpen-disabled | The operator fails, or MIOpen is still used |
+| Any GPU case | Toolchain pin mismatch |
 
 ## Layout
 
@@ -109,8 +109,8 @@ All `test_miopen_log_parser.py` cases **pass** without a GPU.
   interpreter; do not use `require_torch` / `torch_python` for this suite.
   Workloads still run through `target_executor`, not `subprocess`.
 - Toolchain jobs:
-  - `dev_tools`: Visual Studio Build Tools + Windows SDK present (success path).
-  - `clean`: no MSVC STL / Windows SDK headers (expected HIPRTC failure path).
+  - `dev_tools`: Visual Studio Build Tools + Windows SDK present.
+  - `clean`: no MSVC STL / Windows SDK headers.
 
 ## Environment variables
 
@@ -151,7 +151,8 @@ $env:ROCM_TEST_WINDOWS_TOOLCHAIN = "dev_tools"
 pytest tests/e2e/miopen_hiprtc -m "hw.gpu" --gpu-arch gfx1200 -v
 ```
 
-Remote Windows node (same flags; the workload script is staged through the executor):
+Remote Windows node (**untested**; the workload script is meant to be staged
+through the executor):
 
 ```bash
 pytest tests/e2e/miopen_hiprtc -m "hw.gpu" --remote-node host.yaml --gpu-arch gfx1200 -v
@@ -159,6 +160,15 @@ pytest tests/e2e/miopen_hiprtc -m "hw.gpu" --remote-node host.yaml --gpu-arch gf
 
 `os.windows` is evaluated on the machine running pytest. Drive the suite from a
 Windows host, or use a Windows coordinator, when collecting the GPU tests.
+
+## Validation status
+
+Still pending:
+
+- A passing cold-cache run on a `clean` node.
+- gfx1151.
+- Remote Windows nodes.
+- CI jobs for the `clean` and `dev_tools` configurations.
 
 ## Notes
 
