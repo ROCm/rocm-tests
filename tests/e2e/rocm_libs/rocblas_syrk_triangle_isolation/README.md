@@ -11,6 +11,17 @@ This test suite validates that rocBLAS SYRK/HERK operations maintain **memory is
 
 A defect was triggered at `k >= 500` (dispatch threshold), where rocBLAS's GEMM-based optimization path saved and restored the unselected triangle, breaking isolation under concurrent operations.
 
+```mermaid
+flowchart LR
+    A[Shared Device Matrix C<br/>filled with sentinel values] --> B[Stream 1: SYRK Lower Triangle]
+    A --> C[Stream 2: SYRK Upper Triangle]
+    B --> D[hipDeviceSynchronize]
+    C --> D
+    D --> E{Verify Isolation & Numerics}
+    E -->|Selected triangle matches ref<br/>Unselected sentinel intact| F[PASSED]
+    E -->|Corruption or mismatch| G[FAILED]
+```
+
 ---
 
 ## Quick Start
@@ -19,22 +30,22 @@ A defect was triggered at `k >= 500` (dispatch threshold), where rocBLAS's GEMM-
 
 ```bash
 # Collect tests (no GPU, syntax check)
-pytest tests/e2e/community/rocblas_syrk_triangle_isolation/ --collect-only -q --no-gpu
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ --collect-only -q --no-gpu
 
 # DryRun mode (synthetic executor, no GPU)
-pytest tests/e2e/community/rocblas_syrk_triangle_isolation/ --no-gpu -v
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ --no-gpu -v
 
 # Full GPU tests (requires ROCm 7.2.1+ with rocBLAS)
-pytest tests/e2e/community/rocblas_syrk_triangle_isolation/ -v --rock-dir=/opt/rocm-7.2.1
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ -v --rock-dir=/opt/rocm-7.2.1
 
 # Fast subset - Critical tests only (TC-1, TC-2, TC-3)
-pytest tests/e2e/community/rocblas_syrk_triangle_isolation/ -k "tc1 or tc2 or tc3" -v --no-gpu
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ -k "tc1 or tc2 or tc3" -v --no-gpu
 
 # rocSOLVER-enabled tests (requires librocsolver-dev)
-pytest tests/e2e/community/rocblas_syrk_triangle_isolation/ -k "tc6 or tc9" -v --rock-dir=/opt/rocm-7.2.1
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ -k "tc6 or tc9" -v --rock-dir=/opt/rocm-7.2.1
 
 # Stress test (nightly, up to 20 minutes)
-pytest tests/e2e/community/rocblas_syrk_triangle_isolation/test_rocblas_syrk_triangle_isolation.py::test_tc7_concurrent_stress -v --rock-dir=/opt/rocm-7.2.1
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/test_rocblas_syrk_triangle_isolation.py::test_tc7_concurrent_stress -v --rock-dir=/opt/rocm-7.2.1
 ```
 
 ---
@@ -70,9 +81,9 @@ pytest tests/e2e/community/rocblas_syrk_triangle_isolation/test_rocblas_syrk_tri
 ## Directory Structure
 
 ```
-tests/e2e/community/rocblas_syrk_triangle_isolation/
+tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/
 ├── README.md                                    (this file)
-├── NOTICE.md                                    (copyright & licensing)
+├── NOTICES.md                                    (copyright & licensing)
 ├── __init__.py                                  (pytest module marker)
 ├── conftest.py                                  (rocm-tests fixtures & CMake build)
 ├── test_rocblas_syrk_triangle_isolation.py      (9 pytest test functions)
@@ -115,7 +126,7 @@ tests/e2e/community/rocblas_syrk_triangle_isolation/
 rocblas_syrk_build_dir()  # Uses cmake_build_dir() to build via CMake
 ```
 - Auto-detects rocSOLVER availability
-- Builds to: `output/test-binaries/community/rocblas_syrk_triangle_isolation/`
+- Builds to: `output/test-binaries/rocm_libs/rocblas_syrk_triangle_isolation/`
 
 **Binary fixtures (one per test case):**
 - `tc1_concurrent_triangular_syrk_binary` through `tc9_rocALUTION_upstream_binary`
@@ -220,7 +231,7 @@ Different tests use different tolerances based on operation complexity:
 ### Nightly Test (Full Suite)
 
 ```bash
-pytest tests/e2e/community/rocblas_syrk_triangle_isolation/ \
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ \
   -v --rock-dir=/opt/rocm --gpu-arch gfx942
 ```
 
@@ -229,7 +240,7 @@ Expected: All 9 tests PASSED or SKIPPED (TC-6, TC-9 if rocSOLVER unavailable)
 ### PR Gate (Fast Subset)
 
 ```bash
-pytest tests/e2e/community/rocblas_syrk_triangle_isolation/ \
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ \
   -k "tc1 or tc2 or tc3" -v --no-gpu
 ```
 
@@ -238,7 +249,7 @@ Expected: 3 tests PASSED in < 1 minute (DryRun mode)
 ### Stress Testing (Nightly Extended)
 
 ```bash
-pytest tests/e2e/community/rocblas_syrk_triangle_isolation/test_rocblas_syrk_triangle_isolation.py::test_tc7_concurrent_stress \
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/test_rocblas_syrk_triangle_isolation.py::test_tc7_concurrent_stress \
   -v --rock-dir=/opt/rocm --gpu-arch gfx942
 ```
 
@@ -276,9 +287,9 @@ cmake -DCMAKE_PREFIX_PATH=/opt/rocm-7.2.1 ..
 **Error: `No GPU detected`**
 ```bash
 # Verify GPU visibility
-amd-smi static
-# Set specific GPU
-export HIP_VISIBLE_DEVICES=0
+amd-smi list
+# Pass target GPU architecture to pytest
+pytest tests/e2e/rocm_libs/rocblas_syrk_triangle_isolation/ --gpu-arch gfx942 -v
 ```
 
 **Test hangs (timeout)**
@@ -301,4 +312,4 @@ export HIP_VISIBLE_DEVICES=0
 
 **License:** MIT (SPDX-License-Identifier: MIT)
 
-See `NOTICE.md` for complete attribution and licensing information.
+See `NOTICES.md` for complete attribution and licensing information.

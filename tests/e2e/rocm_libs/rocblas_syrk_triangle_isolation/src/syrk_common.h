@@ -4,9 +4,6 @@
 /*
 syrk_common.h -- Shared utilities for rocBLAS SYRK triangle isolation test suite.
 
-Ported on:     2026-12-03
-OSS license:   MIT
-
 Provides GPU detection, device memory management, sentinel fill/verification,
 matrix comparison, and CPU reference SYRK implementation for testing.
 */

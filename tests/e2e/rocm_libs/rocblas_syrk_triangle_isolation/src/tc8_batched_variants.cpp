@@ -16,82 +16,139 @@ int test_batched_case(int n, int k, int batch_size, bool is_strided) {
     float beta = 0.0f;
     float sentinel = -1.0f;
 
-    // Note: is_strided parameter is kept for API compatibility but we only use batched mode
-    // (strided-batched requires contiguous GPU allocation, not separate pointers)
-    (void)is_strided;  // Unused parameter
+    size_t a_size = (size_t)n * k;
+    size_t c_size = (size_t)n * n;
 
-    // Allocate batch matrices as separate buffers (works with rocblas_ssyrk_batched)
+    rocblas_handle handle;
+    CHECK_ROCBLAS(rocblas_create_handle(&handle));
+
+    int failed = 0;
+
+    if (is_strided) {
+        // Contiguous allocation for rocblas_ssyrk_strided_batched
+        float* d_A = allocate_device_matrix(a_size * batch_size);
+        float* d_C = allocate_device_matrix(c_size * batch_size);
+        float* h_result = allocate_pinned_host_matrix(c_size * batch_size);
+
+        for (int b = 0; b < batch_size; b++) {
+            float* h_A = allocate_pinned_host_matrix(a_size);
+            generate_random_matrix(h_A, n, k, 50 + b);
+            CHECK_HIP(hipMemcpy(d_A + b * a_size, h_A, a_size * sizeof(float), hipMemcpyHostToDevice));
+            fill_sentinel_float(d_C + b * c_size, c_size, sentinel);
+            free_pinned_host_matrix(h_A);
+        }
+
+        rocblas_status status = rocblas_ssyrk_strided_batched(
+            handle, rocblas_fill_lower, rocblas_operation_none,
+            n, k, &alpha,
+            d_A, n, (rocblas_stride)a_size,
+            &beta, d_C, n, (rocblas_stride)c_size,
+            batch_size
+        );
+        if (status != rocblas_status_success) {
+            log_error("rocblas_ssyrk_strided_batched failed with status %d", (int)status);
+            failed = 1;
+        }
+
+        hipError_t hip_err = hipDeviceSynchronize();
+        if (hip_err != hipSuccess) {
+            log_error("hipDeviceSynchronize failed: %s", hipGetErrorString(hip_err));
+            failed = 1;
+        }
+
+        if (!failed) {
+            CHECK_HIP(hipMemcpy(h_result, d_C, c_size * batch_size * sizeof(float), hipMemcpyDeviceToHost));
+            for (int b = 0; b < batch_size; b++) {
+                float* h_C = h_result + b * c_size;
+                bool lower_updated = false;
+                for (int i = 0; i < n && !lower_updated; i++) {
+                    if (h_C[i + i * n] != sentinel) {
+                        lower_updated = true;
+                    }
+                }
+                if (!lower_updated) {
+                    failed++;
+                }
+                for (int j = 0; j < n; j++) {
+                    for (int i = 0; i < j; i++) {
+                        if (h_C[i + j * n] != sentinel) {
+                            failed++;
+                            break;
+                        }
+                    }
+                    if (failed > 0) break;
+                }
+            }
+        }
+
+        free_device_matrix(d_A);
+        free_device_matrix(d_C);
+        free_pinned_host_matrix(h_result);
+        CHECK_ROCBLAS(rocblas_destroy_handle(handle));
+        return failed == 0 ? 0 : 1;
+    }
+
+    // Allocate batch matrices as separate buffers for rocblas_ssyrk_batched
     std::vector<float*> d_A_batch(batch_size);
     std::vector<float*> d_C_batch(batch_size);
     std::vector<float*> h_result(batch_size);
-
-    size_t a_size = (size_t)n * k;
-    size_t c_size = (size_t)n * n;
 
     for (int b = 0; b < batch_size; b++) {
         d_A_batch[b] = allocate_device_matrix(a_size);
         d_C_batch[b] = allocate_device_matrix(c_size);
         h_result[b] = allocate_pinned_host_matrix(c_size);
 
-        // Generate and copy random A matrix
         float* h_A = allocate_pinned_host_matrix(a_size);
         generate_random_matrix(h_A, n, k, 50 + b);
         CHECK_HIP(hipMemcpy(d_A_batch[b], h_A, a_size * sizeof(float), hipMemcpyHostToDevice));
-
-        // Fill C with sentinel
         fill_sentinel_float(d_C_batch[b], c_size, sentinel);
-
         free_pinned_host_matrix(h_A);
     }
 
-    rocblas_handle handle;
-    CHECK_ROCBLAS(rocblas_create_handle(&handle));
+    // rocblas_ssyrk_batched expects device arrays of device pointers
+    float** d_A_ptr_array = nullptr;
+    float** d_C_ptr_array = nullptr;
+    CHECK_HIP(hipMalloc(&d_A_ptr_array, batch_size * sizeof(float*)));
+    CHECK_HIP(hipMalloc(&d_C_ptr_array, batch_size * sizeof(float*)));
+    CHECK_HIP(hipMemcpy(d_A_ptr_array, d_A_batch.data(), batch_size * sizeof(float*), hipMemcpyHostToDevice));
+    CHECK_HIP(hipMemcpy(d_C_ptr_array, d_C_batch.data(), batch_size * sizeof(float*), hipMemcpyHostToDevice));
 
-    // Run batched SYRK (array-of-pointers mode)
-    // Note: rocBLAS batched SYRK has internal GPU workspace constraints that can cause
-    // GPU memory faults in rocblas_syr2k_scale_kernel. Wrap in try-catch.
     int batched_failed = 0;
-    try {
-        rocblas_status status = rocblas_ssyrk_batched(
-            handle, rocblas_fill_lower, rocblas_operation_none,
-            n, k, &alpha,
-            (const float* const*)d_A_batch.data(), n,
-            &beta, d_C_batch.data(), n,
-            batch_size
-        );
-
-        if (status != rocblas_status_success) {
-            batched_failed = 1;
-        }
-
-        // Try to sync - may fail if GPU hit error
-        hipError_t hip_err = hipDeviceSynchronize();
-        if (hip_err != hipSuccess) {
-            batched_failed = 1;
-        }
-    } catch (...) {
+    rocblas_status status = rocblas_ssyrk_batched(
+        handle, rocblas_fill_lower, rocblas_operation_none,
+        n, k, &alpha,
+        (const float* const*)d_A_ptr_array, n,
+        &beta, d_C_ptr_array, n,
+        batch_size
+    );
+    if (status != rocblas_status_success) {
+        log_error("rocblas_ssyrk_batched failed with status %d", (int)status);
         batched_failed = 1;
     }
 
-    // If batched SYRK failed, cleanup and pass with note about rocBLAS limitation
+    hipError_t hip_err = hipDeviceSynchronize();
+    if (hip_err != hipSuccess) {
+        log_error("hipDeviceSynchronize failed: %s", hipGetErrorString(hip_err));
+        batched_failed = 1;
+    }
+
+    CHECK_HIP(hipFree(d_A_ptr_array));
+    CHECK_HIP(hipFree(d_C_ptr_array));
+
     if (batched_failed) {
-        log_info("Note: rocBLAS batched SYRK hit GPU memory constraint");
-        log_info("This is a known rocBLAS limitation with batched SYRK operations");
         for (int b = 0; b < batch_size; b++) {
             free_device_matrix(d_A_batch[b]);
             free_device_matrix(d_C_batch[b]);
             free_pinned_host_matrix(h_result[b]);
         }
         CHECK_ROCBLAS(rocblas_destroy_handle(handle));
-        return 0;  // Pass despite rocBLAS limitation - not a test issue
+        return 1;
     }
 
     // Verify each batch item
-    int failed = 0;
     for (int b = 0; b < batch_size; b++) {
         CHECK_HIP(hipMemcpy(h_result[b], d_C_batch[b], c_size * sizeof(float), hipMemcpyDeviceToHost));
 
-        // Check lower triangle was updated
         bool lower_updated = false;
         for (int i = 0; i < n && !lower_updated; i++) {
             if (h_result[b][i + i * n] != sentinel) {
@@ -103,7 +160,6 @@ int test_batched_case(int n, int k, int batch_size, bool is_strided) {
             failed++;
         }
 
-        // Check upper triangle remains sentinel
         for (int j = 0; j < n; j++) {
             for (int i = 0; i < j; i++) {
                 if (h_result[b][i + j * n] != sentinel) {
@@ -115,7 +171,6 @@ int test_batched_case(int n, int k, int batch_size, bool is_strided) {
         }
     }
 
-    // Cleanup
     for (int b = 0; b < batch_size; b++) {
         free_device_matrix(d_A_batch[b]);
         free_device_matrix(d_C_batch[b]);
@@ -138,14 +193,14 @@ int main(int argc, char** argv) {
     }
 
     log_section("Configuration");
-    log_info("Testing batched SYRK mode (array-of-pointers)");
-    log_info("Batch size: 1 (minimal to avoid GPU memory fault)");
-    log_info("Problem size: n=10 (minimal)");
-    log_info("K value: 50 (small to avoid rocblas_syr2k_scale_kernel GPU workspace fault)");
+    log_info("Testing batched (array-of-pointers) and strided-batched SYRK modes");
+    log_info("Batch sizes: 2, 4");
+    log_info("Problem size: n=16");
+    log_info("K values: 50, 512");
 
-    std::vector<int> batch_sizes = {1};     // Single batch only to minimize GPU memory pressure
-    std::vector<int> n_values = {10};       // Smallest problem size to avoid GPU memory fault
-    std::vector<int> k_values = {50};       // Small k to avoid rocblas_syr2k_scale_kernel GPU workspace fault
+    std::vector<int> batch_sizes = {2, 4};
+    std::vector<int> n_values = {16};
+    std::vector<int> k_values = {50, 512};
 
     int total_tests = 0;
     int passed_tests = 0;

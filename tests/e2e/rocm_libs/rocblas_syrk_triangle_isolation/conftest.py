@@ -36,6 +36,8 @@ def rocblas_syrk_build_dir(cmake_build_dir: Any, rock_dir: str, gpu_arch: str | 
         gpu_arch=gpu_arch,
         gpu_arch_var="AMDGPU_TARGETS",
         label="rocm_libs/rocblas_syrk_triangle_isolation",
+        sync_dirs=[_SRC_DIR],
+        artifact="tc1_concurrent_triangular_syrk",
     )
     logger.info("rocBLAS SYRK test suite built to: %s", build_dir)
     return build_dir
