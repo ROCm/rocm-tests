@@ -311,6 +311,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # MIOpen kernels compiled at runtime (HIPRTC) from an empty cache, driven through
+    # PyTorch on a Windows node; runtime.* is per test function.
+    "tests/e2e/miopen_hiprtc": [
+        "hw.gpu",
+        "layer.math_lib",
+        "ci.nightly",
+        "e2e.stack",
+        "os.windows",
+    ],
     "tests/e2e/rocm_examples": [
         "hw.gpu",
         "layer.runtime",
