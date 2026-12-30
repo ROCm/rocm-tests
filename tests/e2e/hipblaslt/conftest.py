@@ -544,3 +544,38 @@ def require_tensile_solution_selection(rock_dir: str, cmake_executor, gpu_arch: 
     if inspected:
         pytest.fail(reason)
     logger.warning("Could not inspect any of %s for %s; continuing", _TENSILE_SELECTION_LIBRARIES, needle)
+
+
+# ---------------------------------------------------------------------------
+# GEMM row coherence (PyTorch workload, no build step)
+# ---------------------------------------------------------------------------
+
+#: hipBLASLt guarantees a uniform summation order by default on this arch. It is
+#: off by default on gfx942, gfx11 and gfx120x, where split rows are expected.
+_ROW_COHERENCE_ARCH = "gfx950"
+
+
+@pytest.fixture(scope="session")
+def row_coherence_arch(gpu_arch: str | None) -> str:
+    """Return the only GPU arch the row-coherence tests support; skip early on any other ``--gpu-arch``.
+
+    ``--gpu-arch`` may be unset, and it does not filter remote nodes. The tests therefore
+    also compare this value with the arch of the GPU that ran the workload.
+    """
+    if gpu_arch and gpu_arch != _ROW_COHERENCE_ARCH:
+        pytest.skip(f"default GEMM row coherence is only guaranteed on {_ROW_COHERENCE_ARCH}, got {gpu_arch}")
+    return _ROW_COHERENCE_ARCH
+
+
+@pytest.fixture
+def row_coherence_python(request: pytest.FixtureRequest, row_coherence_arch: str) -> str:
+    """Return the shell command prefix that starts Python with ROCm PyTorch for the row-coherence tests.
+
+    With ``--container-mode`` this is the Python of ``--container-image``, so the image's own
+    PyTorch and hipBLASLt are tested. Otherwise it is the provisioned PyTorch environment.
+    """
+    if request.config.getoption("--container-mode", default=False):
+        return "python3"
+    request.getfixturevalue("require_torch")
+    ld = request.getfixturevalue("ld_path")["LD_LIBRARY_PATH"]
+    return f"env LD_LIBRARY_PATH={shlex.quote(ld)} {shlex.quote(request.getfixturevalue('torch_python'))}"
