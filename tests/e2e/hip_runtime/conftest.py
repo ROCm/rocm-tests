@@ -45,6 +45,9 @@ only the required target rather than compiling unrelated HIP runtime binaries:
 - ``capture_secondary_stream_event_wait_loop_binary`` — builds
   ``capture_secondary_stream_event_wait_loop`` (fork/join capture via
   secondary-stream ``hipStreamWaitEvent``; requires ``--gpu-arch``).
+- ``pageable_h2d_integrity_binary`` — builds ``pageable_h2d_integrity``
+  (concurrent host-to-device copies verified on the GPU, optionally
+  under host memory pressure; requires ``--gpu-arch``).
 
 Build output layout::
 
@@ -67,6 +70,7 @@ Build output layout::
     output/test-binaries/hip_runtime/xnack/<gfx_id>/{XANY,XON,...,SOFFXOFF}{,.s}
     output/test-binaries/hip_runtime/mlp_request_server/mlp_request_server
     output/test-binaries/hip_runtime/capture_secondary_stream_event_wait_loop/capture_secondary_stream_event_wait_loop
+    output/test-binaries/hip_runtime/pageable_h2d_integrity/pageable_h2d_integrity
 """
 
 from __future__ import annotations
@@ -101,6 +105,7 @@ _PARTITION_ISO_SUBDIR = "hip_runtime/partition_isolation"
 _XNACK_SRC = "tests/e2e/hip_runtime/src/xnack/bit_extract.cpp"
 _MLP_REQUEST_SERVER_SRC = "tests/e2e/hip_runtime/src/mlp_request_server.cpp"
 _CAPTURE_SECONDARY_STREAM_SRC = "tests/e2e/hip_runtime/src/capture_secondary_stream_event_wait_loop.cpp"
+_PAGEABLE_H2D_INTEGRITY_SRC = "tests/e2e/hip_runtime/src/pageable_h2d_integrity.cpp"
 
 # Target-id features per bit_extract variant; XANY is built for the plain gfx id.
 _XNACK_VARIANTS = {
@@ -623,6 +628,20 @@ def capture_secondary_stream_event_wait_loop_binary(compile_binary, require_gpu_
         opt="-O2",
         extra_flags=["-Wall", "-Wextra", "-pthread"],
         subdir="hip_runtime/capture_secondary_stream_event_wait_loop",
+    )
+
+
+@pytest.fixture(scope="session")
+def pageable_h2d_integrity_binary(compile_binary, require_gpu_arch_for) -> str:
+    """Compile ``pageable_h2d_integrity`` (host-to-device copies verified by a HIP kernel)."""
+    require_gpu_arch_for("hip_runtime/pageable_h2d_integrity")
+    return compile_binary(
+        src=_PAGEABLE_H2D_INTEGRITY_SRC,
+        output_name="pageable_h2d_integrity",
+        std="c++17",
+        opt="-O2",
+        extra_flags=["-Wall", "-Wextra", "-pthread"],
+        subdir="hip_runtime/pageable_h2d_integrity",
     )
 
 
