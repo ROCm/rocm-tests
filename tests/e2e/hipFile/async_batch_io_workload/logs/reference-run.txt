@@ -1,0 +1,244 @@
+==============================================================================
+SUMMARY (summary.md)
+==============================================================================
+
+# hipFile - Async and Batch Workloads
+
+- **scale:** smoke
+- **scratch:** /tmp/hftest-<user>
+- **hipfile_version:** 0.7.0
+- **gpu_count:** 8
+- **gpu_name:** AMD Instinct MI325X
+- **fastpath_ok:** True
+- **fastpath_error:** None
+- **integrity_error:** None
+- **hip_runtime_version:** 71826472
+- **os:** Ubuntu 22.04.5 LTS
+- **kernel:** 6.8.0-149-generic
+- **rocm:** 10.3.0
+- **amdgpu:** 7.2.6.31800000
+- **scratch_fs:** ext4
+- **sudo:** True
+- **gpus_used:** 8
+- **Outcomes:** passed=55, xfailed=2
+
+## Results
+
+| Scenario | Test | Outcome | Regressions | Findings |
+| --- | --- | --- | --- | --- |
+| HF-AB-01 | `test_async_roundtrip_example[roundtrip-async-1m]` | passed | 0 | 0 |
+| HF-AB-01 | `test_async_roundtrip_example[roundtrip-async-256m]` | passed | 0 | 0 |
+| HF-AB-01 | `test_async_roundtrip_example[roundtrip-async-nonblocking-stream-1m]` | passed | 0 | 0 |
+| HF-AB-01 | `test_async_roundtrip_example[roundtrip-async-nonblocking-stream-256m]` | passed | 0 | 0 |
+| HF-AB-01 | `test_default_stream_ordering[null-compat]` | passed | 0 | 0 |
+| HF-AB-01 | `test_default_stream_ordering[null-fastpath_strict]` | passed | 0 | 0 |
+| HF-AB-01 | `test_default_stream_ordering[per_thread-compat]` | passed | 0 | 0 |
+| HF-AB-01 | `test_default_stream_ordering[per_thread-fastpath_strict]` | passed | 0 | 0 |
+| HF-AB-01 | `test_null_stream_request_is_queued` | passed | 0 | 0 |
+| HF-AB-01 | `test_special_stream_handles` | xfailed | 0 | 2 |
+| HF-AB-02 | `test_concurrent_streams[compat]` | passed | 0 | 0 |
+| HF-AB-02 | `test_concurrent_streams[fastpath_strict]` | passed | 0 | 0 |
+| HF-AB-02 | `test_multi_stream_example[16x4m]` | passed | 0 | 0 |
+| HF-AB-02 | `test_multi_stream_example[4x1m]` | passed | 0 | 0 |
+| HF-AB-03 | `test_async_pipeline_host_blocking` | passed | 0 | 0 |
+| HF-AB-03 | `test_parameter_binding[compat]` | passed | 0 | 0 |
+| HF-AB-03 | `test_parameter_binding[fastpath_strict]` | passed | 0 | 0 |
+| HF-AB-03 | `test_registered_stream_example[16x4m]` | passed | 0 | 0 |
+| HF-AB-03 | `test_registered_stream_example[4x1m]` | passed | 0 | 0 |
+| HF-AB-03 | `test_registered_vs_unregistered_throughput` | passed | 0 | 1 |
+| HF-AB-03 | `test_stream_registration_api` | xfailed | 0 | 2 |
+| HF-AB-04 | `test_async_concurrency` | passed | 0 | 1 |
+| HF-AB-04 | `test_multi_drive_throughput` | passed (emulated) | 0 | 1 |
+| HF-AB-05 | `test_async_buffer_in_strict_mode` | passed | 0 | 0 |
+| HF-AB-05 | `test_async_buffer_size[0-auto]` | passed | 0 | 0 |
+| HF-AB-05 | `test_async_buffer_size[0-compat]` | passed | 0 | 1 |
+| HF-AB-05 | `test_async_buffer_size[1048576-auto]` | passed | 0 | 0 |
+| HF-AB-05 | `test_async_buffer_size[1048576-compat]` | passed | 0 | 1 |
+| HF-AB-05 | `test_async_buffer_size[1M-auto]` | passed | 0 | 0 |
+| HF-AB-05 | `test_async_buffer_size[1M-compat]` | passed | 0 | 1 |
+| HF-AB-05 | `test_async_buffer_size[4096-auto]` | passed | 0 | 0 |
+| HF-AB-05 | `test_async_buffer_size[4096-compat]` | passed | 0 | 1 |
+| HF-AB-05 | `test_async_buffer_size[67108864-auto]` | passed | 0 | 0 |
+| HF-AB-05 | `test_async_buffer_size[67108864-compat]` | passed | 0 | 1 |
+| HF-AB-05 | `test_async_buffer_size[99999999999999999999-auto]` | passed | 0 | 0 |
+| HF-AB-05 | `test_async_buffer_size[99999999999999999999-compat]` | passed | 0 | 1 |
+| HF-AB-05 | `test_async_buffer_size[None-auto]` | passed | 0 | 0 |
+| HF-AB-05 | `test_async_buffer_size[None-compat]` | passed | 0 | 1 |
+| HF-AB-05 | `test_async_fallback_write_durability` | passed | 0 | 0 |
+| HF-AB-06 | `test_batch_roundtrip_example[1048577-128]` | passed | 0 | 0 |
+| HF-AB-06 | `test_batch_roundtrip_example[12345-1]` | passed | 0 | 0 |
+| HF-AB-06 | `test_batch_roundtrip_example[4194304-16]` | passed | 0 | 0 |
+| HF-AB-06 | `test_batch_roundtrip_example[67108987-128]` | passed | 0 | 0 |
+| HF-AB-06 | `test_batch_roundtrip_example[8392703-7]` | passed | 0 | 0 |
+| HF-AB-06 | `test_batch_sliding_window[compat]` | passed | 0 | 0 |
+| HF-AB-06 | `test_batch_sliding_window[fastpath_strict]` | passed | 0 | 0 |
+| HF-AB-07 | `test_batch_limits` | passed | 0 | 2 |
+| HF-AB-08 | `test_batch_mixed_files[auto-True]` | passed | 0 | 0 |
+| HF-AB-08 | `test_batch_mixed_files[compat-True]` | passed | 0 | 0 |
+| HF-AB-08 | `test_batch_mixed_files[fastpath_strict-False]` | passed | 0 | 0 |
+| HF-AB-09 | `test_batch_cancel_and_timeout` | passed | 0 | 0 |
+| HF-AB-10 | `test_fastpath_failover[EINVAL]` | passed | 0 | 1 |
+| HF-AB-10 | `test_fastpath_failover[EIO]` | passed | 0 | 1 |
+| HF-AB-10 | `test_fastpath_failover[ENODEV]` | passed | 0 | 0 |
+| HF-AB-10 | `test_fastpath_failover[EREMOTEIO]` | passed | 0 | 0 |
+| HF-AB-11 | `test_strict_mode_unaligned[offset]` | passed | 0 | 0 |
+| HF-AB-11 | `test_strict_mode_unaligned[size]` | passed | 0 | 0 |
+
+## Regressions and findings
+
+### HF-AB-01 - `test_special_stream_handles`
+
+- Known defect hipStreamLegacy crashes hipFileStreamRegister and hipFileReadAsync (SIGSEGV): hipFileStreamRegister and hipFileReadAsync on hipStreamLegacy kill the process (signal 11); hipStreamSynchronize accepts the handle. hipStreamGetDevice(hipStreamLegacy) also crashes without hipFile (signal 11) and hipFile calls it for every async request and stream registration.
+- Known issue (xfailed): hipStreamLegacy crashes hipFileStreamRegister and hipFileReadAsync (SIGSEGV)
+
+### HF-AB-03 - `test_registered_vs_unregistered_throughput`
+
+- Submitting a request on an unregistered stream takes 0.007 ms (64 KiB) and 0.005 ms (4 MiB) (median), versus 0.009 ms and 0.009 ms on a registered stream. Reading on 4 streams: 64 KiB requests 0.484 GB/s unregistered, 0.75 GB/s registered (1.55 x); 4 MiB requests 4.632 GB/s unregistered, 6.106 GB/s registered (1.32 x)
+
+### HF-AB-03 - `test_stream_registration_api`
+
+- Known defect hipFile keeps stream registration state after the last hipFileDriverClose: hipfile.h: "If a call to hipFileDriverClose() results in the reference count transitioning from one to zero, the library's state will be destroyed." After the last hipFileDriverClose (use count 1 -> 0) the stream registration survives: registering the stream again after hipFileDriverOpen fails with InvalidValue.
+- Known issue (xfailed): hipFile keeps stream registration state after the last hipFileDriverClose
+
+### HF-AB-04 - `test_async_concurrency`
+
+- Async fastpath calls no longer run one after another: 8 async fastpath reads on 8 streams take 2.01 x the per-call delay and 8 reads on one stream per GPU (8 GPUs) 1.01 x (8 x if they did)
+
+### HF-AB-04 - `test_multi_drive_throughput`
+
+- Emulated: no NVMe namespace was cleared for destructive use: the files share the scratch filesystem, so the comparison shows API overhead rather than drive scaling
+- Reading 4 files (4 files on the scratch filesystem) in 4 MiB requests: sync from one thread 4.778 GB/s, sync from 4 threads 6.238 GB/s, async on one stream 4.272 GB/s, async on 4 registered streams 5.659 GB/s, one batch 6.207 GB/s; async on 4 streams reaches 0.91 x of sync from 4 threads
+
+### HF-AB-05 - `test_async_buffer_size[0-compat]`
+
+- HIPFILE_ASYNC_BUFFER_SIZE='0' (compat): 8.0 MiB stay pinned after 8 queued requests completed; they are released only when the stream is destroyed
+
+### HF-AB-05 - `test_async_buffer_size[1048576-compat]`
+
+- HIPFILE_ASYNC_BUFFER_SIZE='1048576' (compat): 8.0 MiB stay pinned after 8 queued requests completed; they are released only when the stream is destroyed
+
+### HF-AB-05 - `test_async_buffer_size[1M-compat]`
+
+- HIPFILE_ASYNC_BUFFER_SIZE='1M' (compat): 8.0 MiB stay pinned after 8 queued requests completed; they are released only when the stream is destroyed
+
+### HF-AB-05 - `test_async_buffer_size[4096-compat]`
+
+- HIPFILE_ASYNC_BUFFER_SIZE='4096' (compat): 8.0 MiB stay pinned after 8 queued requests completed; they are released only when the stream is destroyed
+
+### HF-AB-05 - `test_async_buffer_size[67108864-compat]`
+
+- HIPFILE_ASYNC_BUFFER_SIZE='67108864' (compat): 8.0 MiB stay pinned after 8 queued requests completed; they are released only when the stream is destroyed
+
+### HF-AB-05 - `test_async_buffer_size[99999999999999999999-compat]`
+
+- HIPFILE_ASYNC_BUFFER_SIZE='99999999999999999999' (compat): 8.0 MiB stay pinned after 8 queued requests completed; they are released only when the stream is destroyed
+
+### HF-AB-05 - `test_async_buffer_size[None-compat]`
+
+- HIPFILE_ASYNC_BUFFER_SIZE=None (compat): 8.0 MiB stay pinned after 8 queued requests completed; they are released only when the stream is destroyed
+
+### HF-AB-07 - `test_batch_limits`
+
+- Completed requests keep their batch slot until GetStatus reaps them: with 4 of 4 requests finished but not reaped, one more submission fails with BatchFull; the batch tutorial describes the capacity as 'the maximum number of requests that can be in flight'
+- GetStatus(min_nr=1, timeout=NULL) on an idle batch returns success with 0 events after 0.06 ms; the batch tutorial says 'A nullptr timeout blocks until at least min_nr events are available'
+
+### HF-AB-10 - `test_fastpath_failover[EINVAL]`
+
+- async request, every fastpath call failing with EINVAL: the async request reports the failure as -5030 (InternalError) and loses the cause, while hipFileRead reports errno EINVAL and the batch event reports -22
+
+### HF-AB-10 - `test_fastpath_failover[EIO]`
+
+- async request, every fastpath call failing with EIO: the async request reports the failure as -5030 (InternalError) and loses the cause, while hipFileRead reports errno EIO and the batch event reports -5
+
+## KPIs
+
+| Scenario | KPI | Value | Unit | Baseline | Change |
+| --- | --- | --- | --- | --- | --- |
+| HF-AB-01 | ab01_null_compat_enqueue_ms | 373.5 | ms |  |  |
+| HF-AB-01 | ab01_null_fastpath_strict_enqueue_ms | 305.2 | ms |  |  |
+| HF-AB-01 | ab01_per_thread_compat_enqueue_ms | 357.7 | ms |  |  |
+| HF-AB-01 | ab01_per_thread_fastpath_strict_enqueue_ms | 306.1 | ms |  |  |
+| HF-AB-02 | ab02_compat_8s_1t_unregistered_gbps | 0.463 | GB/s |  |  |
+| HF-AB-02 | ab02_compat_32s_4t_unregistered_gbps | 0.839 | GB/s |  |  |
+| HF-AB-02 | ab02_compat_32s_4t_registered_gbps | 1.355 | GB/s |  |  |
+| HF-AB-02 | ab02_fastpath_strict_8s_1t_unregistered_gbps | 1.468 | GB/s |  |  |
+| HF-AB-02 | ab02_fastpath_strict_32s_4t_unregistered_gbps | 2.24 | GB/s |  |  |
+| HF-AB-02 | ab02_fastpath_strict_32s_4t_registered_gbps | 3.144 | GB/s |  |  |
+| HF-AB-03 | ab03_pipeline_enqueue_ms_unreg_same | 0.29 | ms |  |  |
+| HF-AB-03 | ab03_pipeline_enqueue_ms_unreg_other | 0.105 | ms |  |  |
+| HF-AB-03 | ab03_pipeline_enqueue_ms_reg_same | 0.295 | ms |  |  |
+| HF-AB-03 | ab03_pipeline_enqueue_ms_reg_other | 0.137 | ms |  |  |
+| HF-AB-03 | ab03_64k_flags0_gbps | 0.75 | GB/s |  |  |
+| HF-AB-03 | ab03_64k_flags15_gbps | 0.747 | GB/s |  |  |
+| HF-AB-03 | ab03_64k_unregistered_gbps | 0.484 | GB/s |  |  |
+| HF-AB-03 | ab03_4096k_flags0_gbps | 6.106 | GB/s |  |  |
+| HF-AB-03 | ab03_4096k_flags15_gbps | 6.059 | GB/s |  |  |
+| HF-AB-03 | ab03_4096k_unregistered_gbps | 4.632 | GB/s |  |  |
+| HF-AB-04 | ab04_sync_threads_serialized_calls | 1.01 | calls |  |  |
+| HF-AB-04 | ab04_async_streams_serialized_calls | 2.01 | calls |  |  |
+| HF-AB-04 | ab04_async_one_stream_serialized_calls | 8.03 | calls |  |  |
+| HF-AB-04 | ab04_async_stream_per_gpu_serialized_calls | 1.01 | calls |  |  |
+| HF-AB-04 | ab04_batch_serialized_calls | 1.01 | calls |  |  |
+| HF-AB-04 | ab04_sync_1_gbps | 4.778 | GB/s |  |  |
+| HF-AB-04 | ab04_sync_k_gbps | 6.238 | GB/s |  |  |
+| HF-AB-04 | ab04_async_1_gbps | 4.272 | GB/s |  |  |
+| HF-AB-04 | ab04_async_k_gbps | 5.659 | GB/s |  |  |
+| HF-AB-04 | ab04_batch_k_gbps | 6.207 | GB/s |  |  |
+| HF-AB-05 | ab05_0_auto_read_gbps | 0.964 | GB/s |  |  |
+| HF-AB-05 | ab05_0_auto_write_gbps | 0.843 | GB/s |  |  |
+| HF-AB-05 | ab05_0_compat_read_gbps | 0.965 | GB/s |  |  |
+| HF-AB-05 | ab05_0_compat_write_gbps | 0.869 | GB/s |  |  |
+| HF-AB-05 | ab05_1048576_auto_read_gbps | 0.98 | GB/s |  |  |
+| HF-AB-05 | ab05_1048576_auto_write_gbps | 0.851 | GB/s |  |  |
+| HF-AB-05 | ab05_1048576_compat_read_gbps | 1.062 | GB/s |  |  |
+| HF-AB-05 | ab05_1048576_compat_write_gbps | 0.955 | GB/s |  |  |
+| HF-AB-05 | ab05_1M_auto_read_gbps | 0.968 | GB/s |  |  |
+| HF-AB-05 | ab05_1M_auto_write_gbps | 0.799 | GB/s |  |  |
+| HF-AB-05 | ab05_1M_compat_read_gbps | 1.03 | GB/s |  |  |
+| HF-AB-05 | ab05_1M_compat_write_gbps | 0.792 | GB/s |  |  |
+| HF-AB-05 | ab05_4096_auto_read_gbps | 0.979 | GB/s |  |  |
+| HF-AB-05 | ab05_4096_auto_write_gbps | 0.868 | GB/s |  |  |
+| HF-AB-05 | ab05_4096_compat_read_gbps | 1.021 | GB/s |  |  |
+| HF-AB-05 | ab05_4096_compat_write_gbps | 0.899 | GB/s |  |  |
+| HF-AB-05 | ab05_67108864_auto_read_gbps | 1.072 | GB/s |  |  |
+| HF-AB-05 | ab05_67108864_auto_write_gbps | 0.937 | GB/s |  |  |
+| HF-AB-05 | ab05_67108864_compat_read_gbps | 0.886 | GB/s |  |  |
+| HF-AB-05 | ab05_67108864_compat_write_gbps | 0.832 | GB/s |  |  |
+| HF-AB-05 | ab05_99999999999999999999_auto_read_gbps | 0.934 | GB/s |  |  |
+| HF-AB-05 | ab05_99999999999999999999_auto_write_gbps | 0.823 | GB/s |  |  |
+| HF-AB-05 | ab05_99999999999999999999_compat_read_gbps | 0.999 | GB/s |  |  |
+| HF-AB-05 | ab05_99999999999999999999_compat_write_gbps | 0.902 | GB/s |  |  |
+| HF-AB-05 | ab05_None_auto_read_gbps | 1.045 | GB/s |  |  |
+| HF-AB-05 | ab05_None_auto_write_gbps | 0.87 | GB/s |  |  |
+| HF-AB-05 | ab05_None_compat_read_gbps | 0.992 | GB/s |  |  |
+| HF-AB-05 | ab05_None_compat_write_gbps | 0.904 | GB/s |  |  |
+| HF-AB-06 | ab06_window_compat_read_gbps | 0.891 | GB/s |  |  |
+| HF-AB-06 | ab06_window_compat_write_gbps | 0.948 | GB/s |  |  |
+| HF-AB-06 | ab06_window_fastpath_strict_read_gbps | 0.468 | GB/s |  |  |
+| HF-AB-06 | ab06_window_fastpath_strict_write_gbps | 0.438 | GB/s |  |  |
+| HF-AB-09 | ab09_cancel_us | 21.9 | us |  |  |
+| HF-AB-09 | ab09_destroy_in_flight_s | 2.702 | s |  |  |
+
+==============================================================================
+CONSOLE (console.txt)
+==============================================================================
+
+============================= test session starts ==============================
+platform linux -- Python 3.10.12, pytest-9.0.2, pluggy-1.6.0
+hipFile 0.7.0; ROCm 10.3.0; Ubuntu 22.04.5 LTS kernel 6.8.0-149-generic
+results: results/20261215-011434
+rootdir: /home/<user>/NewTests_work/rocm-tests/tests/e2e/hipFile/async_batch_io_workload
+configfile: run.ini
+testpaths: tests
+plugins: anyio-4.14.2, xdist-3.8.0, rerunfailures-16.1, metadata-3.1.1, allure-pytest-2.15.3, json-report-1.5.0
+collected 57 items
+
+tests/test_async_batch_io.py .........x..........x...................... [ 75%]
+..............                                                           [100%]
+hipFile results: results/20261215-011434/summary.md
+
+- generated xml file: /home/<user>/NewTests_work/rocm-tests/tests/e2e/hipFile/async_batch_io_workload/results/20261215-011434/junit.xml -
+=========================== short test summary info ============================
+XFAIL tests/test_async_batch_io.py::test_special_stream_handles - hipStreamLegacy crashes hipFileStreamRegister and hipFileReadAsync (SIGSEGV)
+XFAIL tests/test_async_batch_io.py::test_stream_registration_api - hipFile keeps stream registration state after the last hipFileDriverClose
+================== 55 passed, 2 xfailed in 175.17s (0:02:55) ===================

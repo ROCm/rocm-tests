@@ -29,21 +29,22 @@ runtime.fast is declared explicitly.
 import pytest
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("dq_mode", [0, 1, 2])
 def test_hwq_null_stream_protection(
     target_executor,
-    ld_path: dict,
+    binary_cmd,
     hwq_null_stream_protection_binary: str,
     dq_mode: int,
 ):
     """Validate null stream queue integrity after heavy explicit-stream workload."""
-    ld = ld_path["LD_LIBRARY_PATH"]
     result = target_executor.run(
-        f"env LD_LIBRARY_PATH={ld}"
-        f" DEBUG_HIP_DYNAMIC_QUEUES={dq_mode}"
-        f" {hwq_null_stream_protection_binary}"
-        f" --n=8"
+        binary_cmd(
+            hwq_null_stream_protection_binary,
+            "--n=8",
+            env={"DEBUG_HIP_DYNAMIC_QUEUES": str(dq_mode)},
+        )
     )
     assert result.ok, (
         f"hwq_null_stream_protection dq_mode={dq_mode} failed"

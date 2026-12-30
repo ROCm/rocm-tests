@@ -35,7 +35,7 @@ import shlex
 
 import pytest
 
-from tests.e2e.roc_optiq.test_tooltip_column import (
+from tests.e2e.roc_optiq._workload import (
     _ensure_profile_app,
     _generate_compute_db,
     _run_ui_test,

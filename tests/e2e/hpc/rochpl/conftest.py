@@ -152,12 +152,12 @@ def _patch_rochpl_cmake_arch(rochpl_dir, gpu_arch: str, cmake_executor) -> None:
 
 
 @pytest.fixture(scope="session")
-def rochpl_mpi_runtime(external_build):
+def rochpl_mpi_runtime(external_build, cmake_executor):
     """Return an ``MpiRuntime`` (launcher + build/run env) for the rocHPL suite."""
     version = (
         os.environ.get("ROCM_TEST_ROCHPL_OPENMPI_VERSION") or os.environ.get("OPENMPI_VERSION") or _OPENMPI_VERSION
     )
-    return ensure_mpi_runtime(external_build, executor=None, version=version)
+    return ensure_mpi_runtime(external_build, executor=cmake_executor, version=version)
 
 
 @pytest.fixture(scope="session")
@@ -211,7 +211,6 @@ def rochpl_build(
         mpi_home = rochpl_mpi_runtime.env.get("MPI_HOME", "")
         # rocHPL's install.sh reads ROCM_PATH/MPI_HOME and prepends mpi bin + rocm bin
         # to PATH so cmake FindMPI resolves correctly. build_hpc_env_prefix covers this.
-        mpi_home = rochpl_mpi_runtime.env.get("MPI_HOME", "")
         env_prefix = build_hpc_env_prefix(rocm_path, rochpl_mpi_runtime)
 
         # --- idempotency: skip rebuild when the launcher already exists -------

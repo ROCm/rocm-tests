@@ -23,12 +23,12 @@ _SCENARIOS = ["malloc", "new", "per_thread", "per_block", "across_kernels"]
 _FAULT_MARKERS = ("FAILED", "HSA_STATUS_ERROR_EXCEPTION", "Memory access fault", "core dumped")
 
 
+@pytest.mark.os.both
 @pytest.mark.runtime.fast
 @pytest.mark.parametrize("scenario", _SCENARIOS)
-def test_deviceside_malloc(target_executor, ld_path: dict, device_side_alloc_binary: str, scenario: str):
+def test_deviceside_malloc(target_executor, binary_cmd, device_side_alloc_binary: str, scenario: str):
     """Validate one HIP device-side allocation scenario end-to-end."""
-    ld = ld_path["LD_LIBRARY_PATH"]
-    result = target_executor.run(f"env LD_LIBRARY_PATH={ld} {device_side_alloc_binary} {scenario}")
+    result = target_executor.run(binary_cmd(device_side_alloc_binary, scenario))
     assert result.ok, (
         f"device_side_alloc {scenario!r} failed (exit={result.exit_code}):\n"
         f"stdout: {result.stdout[:2000]}\nstderr: {result.stderr[:500]}"
