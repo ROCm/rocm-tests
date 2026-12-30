@@ -357,7 +357,9 @@ HOST_IDX_2:
   SSH_KEY:  ~/.ssh/ci_rsa
 ```
 
-All keys: `HOSTNAME` (required), `USERNAME`, `SSH_KEY`, `PASSWORD`, `GPU_ARCH` (all optional). Nodes are identified in logs and lock files by their `HOST_IDX_N` label.
+All keys: `HOSTNAME` (required), `USERNAME`, `SSH_KEY`, `PASSWORD`, `GPU_ARCH`, `OS` (all optional). Nodes are identified in logs and lock files by their `HOST_IDX_N` label.
+
+**Windows nodes.** `OS` is `linux` or `windows`. When it is omitted, the framework detects the node's OS over SSH the first time it needs it; set it explicitly to skip that probe or to override the result. A Windows node needs the OpenSSH server with `cmd.exe` as its default shell, and PowerShell on `PATH`. Commands are sent to `cmd.exe` as-is (there is no `bash` wrapper), file operations go through PowerShell, and `ROCR_VISIBLE_DEVICES` is not set because it is a ROCm-on-Linux variable.
 
 > **Security:** Passwords must not be stored statically. Obtain credentials from a secrets vault or `~/.env` at runtime. Prefer `SSH_KEY` over `PASSWORD` for automated pipelines.
 

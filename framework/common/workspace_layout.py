@@ -67,8 +67,13 @@ def remote_workspace_path(workspace_root: str, path: str | pathlib.PurePath, cat
         return posixpath.normpath(raw)
 
     root = category_root(category)
-    rel = _relative_part(raw, root) if pathlib.PurePosixPath(raw).is_absolute() else raw
+    rel = _relative_part(raw, root) if _is_absolute(raw) else raw
     return posixpath.join(workspace_root, root, _trim_category_prefix(rel, root))
+
+
+def _is_absolute(path: str) -> bool:
+    """Return True for an absolute POSIX path or a Windows drive/UNC path, whichever OS runs the coordinator."""
+    return pathlib.PurePosixPath(path).is_absolute() or pathlib.PureWindowsPath(path).is_absolute()
 
 
 def local_external_path(compiler_build_dir: str, *parts: str) -> pathlib.Path:

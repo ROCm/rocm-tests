@@ -6,6 +6,77 @@
 
 cmake_minimum_required(VERSION 3.21 FATAL_ERROR)
 
+# Windows 11 (HIP SDK / TheRock): build only the four standalone samples, with
+# hipcc directly, because the HIP SDK has no CMake HIP language support. The
+# GTest system tests (rocprim_tests) are not built on Windows. The Linux build
+# below is unchanged.
+if(CMAKE_HOST_WIN32)
+  project(rocprim_samples LANGUAGES NONE)
+  enable_testing()
+
+  if(NOT GPU_ARCH)
+    message(FATAL_ERROR "GPU_ARCH is not set. Pass -DGPU_ARCH=<arch> (e.g. gfx1100) to cmake.")
+  endif()
+  if(NOT DEFINED ROCM_PATH AND DEFINED ENV{ROCM_PATH})
+    set(ROCM_PATH "$ENV{ROCM_PATH}")
+  endif()
+  if(NOT ROCM_PATH)
+    message(FATAL_ERROR "ROCM_PATH is not set. Pass -DROCM_PATH=<rocm install dir>.")
+  endif()
+
+  find_program(HIPCC hipcc HINTS "${ROCM_PATH}/bin" REQUIRED)
+  if(NOT EXISTS "${ROCM_PATH}/include/rocprim/rocprim.hpp")
+    message(FATAL_ERROR "rocprim/rocprim.hpp not found under ${ROCM_PATH}/include.")
+  endif()
+
+  # Windows loads the exe folder and System32 before PATH. A HIP runtime installed
+  # by the display driver in System32 can differ from the SDK's and crash with an
+  # access violation. Put the SDK runtime DLLs next to the exes so they load first.
+  # The pytest build cache skips CMake entirely on a fingerprint hit, so it passes a digest of these DLLs
+  # (ROCM_TEST_RUNTIME_DLL_STAMP, see conftest._runtime_dll_stamp) to re-run this copy after an SDK upgrade.
+  message(STATUS "Runtime DLL stamp: ${ROCM_TEST_RUNTIME_DLL_STAMP}")
+  file(GLOB _rt_dlls "${ROCM_PATH}/bin/amdhip64*.dll" "${ROCM_PATH}/bin/amd_comgr*.dll")
+  if(NOT _rt_dlls)
+    message(WARNING "No amdhip64*.dll or amd_comgr*.dll found in ${ROCM_PATH}/bin.")
+  endif()
+
+  set(_samples
+      sample_etl_workflow
+      sample_topk_frequency
+      sample_running_statistics
+      sample_ml_feature_engineering)
+
+  set(_exes "")
+  foreach(_s IN LISTS _samples)
+    set(_exe "${CMAKE_CURRENT_BINARY_DIR}/${_s}.exe")
+    list(APPEND _exes "${_exe}")
+    add_custom_command(
+      OUTPUT "${_exe}"
+      COMMAND "${HIPCC}" -x hip --std=c++17 -O2 --offload-arch=${GPU_ARCH}
+              "-I${ROCM_PATH}/include" "-L${ROCM_PATH}/lib"
+              "${CMAKE_CURRENT_SOURCE_DIR}/samples/${_s}.cpp"
+              -o "${_exe}"
+      DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/samples/${_s}.cpp"
+      COMMENT "Building ${_s} with hipcc for ${GPU_ARCH}"
+      VERBATIM)
+    # Each sample prints "QA PASS: ..." or "QA FAIL: ..." and exits non-zero on failure.
+    add_test(NAME rocprim_${_s} COMMAND "${_exe}")
+    set_tests_properties(rocprim_${_s} PROPERTIES
+      PASS_REGULAR_EXPRESSION "QA PASS"
+      FAIL_REGULAR_EXPRESSION "QA FAIL"
+      TIMEOUT 300)
+  endforeach()
+
+  add_custom_target(rocprim_samples ALL DEPENDS ${_exes})
+  if(_rt_dlls)
+    # copy_if_different takes several files, so one command (not one per DLL) copies them all.
+    add_custom_command(TARGET rocprim_samples POST_BUILD
+      COMMAND ${CMAKE_COMMAND} -E copy_if_different ${_rt_dlls} "${CMAKE_CURRENT_BINARY_DIR}"
+      VERBATIM)
+  endif()
+  return()
+endif()
+
 # Shared ROCm path resolution and CMAKE_PREFIX_PATH setup.
 # Does NOT set compiler variables — the compiler is passed via -DCMAKE_CXX_COMPILER
 # from the conftest (mandatory; conftest calls pytest.fail if clang++ is absent).

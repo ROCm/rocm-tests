@@ -15,7 +15,7 @@ host.yaml format::
       SSH_KEY:  ~/.ssh/ci_rsa
       # PASSWORD: secret     # prefer SSH_KEY for automated pipelines
       # GPU_ARCH: gfx942     # optional architecture filter
-      # OS: windows          # optional remote OS; default "linux"
+      # OS: windows          # optional remote OS; omit to auto-detect
     HOST_IDX_2:
       HOSTNAME: gpu-node-02.example.com
       USERNAME: ci
@@ -28,6 +28,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import socket
+
+from framework.common.remote_shell import PLATFORMS
 
 
 @dataclass(frozen=True)
@@ -45,9 +47,10 @@ class NodeSpec:
         ssh_key:   Path to SSH private key; ``~`` is expanded by SshExecutor.
         gpu_arch:  Optional GFX architecture filter (e.g. ``"gfx942"``).
                    When set, only GPUs with matching arch are allocated.
-        platform:  Remote node's OS — ``"linux"`` (default) or ``"windows"``.
-                   Used to pick the correct GPU detector for SSH-based
-                   detection, since the coordinator's own OS (``sys.platform``)
+        platform:  Remote node's OS — ``"linux"`` or ``"windows"``; ``None`` (default,
+                   ``OS`` omitted from host.yaml) means auto-detect over SSH on
+                   first use. Used to pick the correct GPU detector and shell
+                   syntax, since the coordinator's own OS (``sys.platform``)
                    says nothing about a *remote* node's OS.
         label:     Human-readable node identifier used in log prefixes and
                    file-lock names (e.g. ``"HOST_IDX_1"`` or ``"localhost"``).
@@ -58,7 +61,7 @@ class NodeSpec:
     password: str | None = None
     ssh_key: str | None = None
     gpu_arch: str | None = None
-    platform: str = "linux"
+    platform: str | None = None
     label: str = "localhost"
 
     @property
@@ -134,9 +137,12 @@ class HostConfigLoader:
             if "HOSTNAME" not in entry:
                 raise KeyError(f"{label}: missing required key 'HOSTNAME'")
 
-            node_platform = str(entry.get("OS", "linux")).strip().lower()
-            if node_platform not in ("linux", "windows"):
-                raise ValueError(f"{label}: OS must be 'linux' or 'windows', got {node_platform!r}")
+            # OS is optional: when omitted the remote OS is auto-detected over SSH on first use.
+            node_platform: str | None = None
+            if entry.get("OS") is not None:
+                node_platform = str(entry["OS"]).strip().lower()
+                if node_platform not in PLATFORMS:
+                    raise ValueError(f"{label}: OS must be 'linux' or 'windows', got {node_platform!r}")
 
             nodes.append(
                 NodeSpec(
