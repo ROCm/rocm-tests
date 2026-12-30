@@ -92,8 +92,10 @@ pylint framework --fail-under=9.5
 ruff check --fix framework tests && black framework tests
 ```
 
-CodeQL (`security-extended` query suite, Python + Actions) runs automatically on every PR to
-`main` via `.github/workflows/codeql.yml` — no local setup required.
+Bandit, Gitleaks, Trivy, and Zizmor run automatically on every PR via
+`.github/workflows/pr-security-scan.yml`, and again on a weekly schedule with SARIF
+upload to the Security tab via `.github/workflows/weekly-security-scan.yml` — no
+local setup required.
 
 ### Branch creation and naming
 
