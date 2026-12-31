@@ -149,6 +149,13 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    "tests/e2e/hip_runtime/hip_graph_low_roi_collapse": [
+        "hw.gpu",
+        "layer.runtime",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # hipFile (GPU direct storage) system suites, built on the shared harness in
     # tests/e2e/hipFile/common. Weekly cadence: the storage scenarios wipe the NVMe
     # drives an operator lists and are marked gpu_state.mutating per test function.

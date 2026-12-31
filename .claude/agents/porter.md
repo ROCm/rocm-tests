@@ -61,6 +61,7 @@ Run this gate before transforming any code. It is mandatory regardless of how th
 | License file absent or cannot be verified | STOP before generating or copying any derived code. Report: "Upstream license could not be verified." Resume only after licensing and applicable obligations are confirmed by the responsible component owner or designated open-source approver |
 | Source contains references to proprietary, NDA-restricted, or internal-only identifiers | STOP — report the category and count only; do not echo the literal value; wait for approver sign-off before proceeding |
 | Source contains hardcoded credentials, API tokens, or webhook URLs | Strip entirely; document that `ROCM_TEST_*` env vars must be used instead |
+| Source is a third-party data file, test case, mesh, config, or script (even under a permissive license) | Do not copy it into the repo. Clone the upstream repo at runtime, pinned to a commit, call `assert_license_present()`, and record the license in `NOTICES.md`. Keep any needed patches in the repo and apply them at runtime. Pip-installable tools go into a throwaway venv at runtime, not into the repo |
 
 **Prohibited identifier patterns** (stop porting if found, alert user):
 
