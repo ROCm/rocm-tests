@@ -428,6 +428,15 @@ CATEGORY_PROFILES: dict[str, list[str]] = {
         "e2e.stack",
         "os.linux",
     ],
+    # ROCgdb stopping a kernel that prints through the hostcall path. multi_gpu with
+    # gpu_count("all"): a failed debug session can reset every linked GPU of the node.
+    "tests/e2e/system_tools/rocgdb_hostcall": [
+        "hw.multi_gpu",
+        "layer.debug_stack",
+        "ci.nightly",
+        "e2e.stack",
+        "os.linux",
+    ],
     # rocprof-compute roofline HTML stable-frame check: profiles two kernels and
     # verifies both reports share one machine-fixed decade-aligned frame.
     "tests/e2e/system_tools/rocprof_compute": [
