@@ -4,7 +4,6 @@
 # Framework
 /conftest.py          @ROCm/rocm-tests-admin
 /framework/           @ROCm/rocm-tests-framework
-/framework/plugins/   @ROCm/rocm-tests-admin
 
 # CI workflows, build, and scan tooling
 /.github/             @ROCm/rocm-tests-admin
@@ -17,3 +16,8 @@
 
 # Documents
 /docs/                @ROCm/rocm-tests-review
+/README.md            @ROCm/rocm-tests-framework
+/NOTICES.md           @ROCm/rocm-tests-framework
+
+# Dependencies
+/requirements*.txt    @ROCm/rocm-tests-framework
